@@ -40,8 +40,8 @@ export function fullUrl(id: number, encoding?: Encoding): string {
 }
 
 /** Column `x`, row `y` of `level`, where level 0 is full resolution and each level halves it. */
-export function tileUrl(id: number, level: number, x: number, y: number): string {
-  return `${base}img/${id}/tile?l=${level}&x=${x}&y=${y}`;
+export function tileUrl(id: number, level: number, x: number, y: number, encoding?: Encoding): string {
+  return `${base}img/${id}/tile?l=${level}&x=${x}&y=${y}${encoding ? `&enc=${encoding}` : ''}`;
 }
 
 /** Loads and decodes `url` off the main thread; resolves once it can paint. */

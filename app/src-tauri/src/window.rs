@@ -24,12 +24,14 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             std::env::consts::OS
         ));
 
-    // macOS keeps its native traffic lights inside our 44 px title bar.
+    // macOS keeps its native traffic lights inside our 44 px title bar. tao
+    // makes the title bar container y taller than a button, and the buttons
+    // sit 10 pt above its bottom, so y = 24 centers them on the bar.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
 
     // Windows and Linux get caption buttons drawn by the UI.
     #[cfg(not(target_os = "macos"))]

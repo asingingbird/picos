@@ -249,14 +249,16 @@ sequenceDiagram
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
    else (TIFF, HEIC, RAW, JPEG XL, and AVIF until its support is confirmed in
-   all three webviews; WKWebView decodes it on macOS 27.2 **[verified,
-   [p0.md](perf/p0.md)]**, WebView2 and WebKitGTK are **[to verify]**) is
-   decoded in Rust and served as a fast-compression PNG. In P0, raw RGBA
+   all three webviews) is decoded in Rust and served as a fast-compression
+   PNG. WKWebView decodes AVIF on macOS 27.2, but Ubuntu 22.04's WebKitGTK
+   is built without it **[verified, [p0.md](perf/p0.md)]**, so AVIF stays
+   in Rust; WebView2 is **[to verify]**. In P0, raw RGBA
    drawn through `createImageBitmap` was only 6 % faster for a 24 MP TIFF on
    WebView2 while moving 65 % more bytes, so PNG keeps a single `<img>` path
    for every format at display size ([measurements](perf/p0.md)). On
-   WKWebView raw was 9.5× faster (30 ms against 285 ms), which reopens that
-   choice for macOS.
+   WKWebView raw was 9.5× faster for the whole TIFF (33.5 ms against
+   286 ms), halved its display rendition (23 ms against 47.5 ms as JPEG),
+   and saved about 4 ms per tile, which reopens that choice for macOS.
 3. **Display rendition first.** The first bytes shown fit the window at the
    device pixel ratio, so a 50 MP photo appears as quickly as a small one.
    Full resolution loads only when zooming past that size. In P0 the
@@ -269,7 +271,10 @@ sequenceDiagram
    that Rust keeps until the user moves on: a 24 MP TIFF reached full
    resolution in 112–116 ms instead of 605–613 ms. For JPEG, tiles were
    about 40 ms slower and did not lower total memory, even at 100 MP
-   ([measurements](perf/p1.md)).
+   ([measurements](perf/p1.md)). On WKWebView the swapped-in original is
+   decoded again, synchronously on the page's main thread, the first time
+   it is painted, although the viewer awaited `img.decode()`: a 24 MP JPEG
+   blocks about 110 ms ([p0.md](perf/p0.md)).
 5. **Zoom and pan** use CSS transforms on `<img>` or `<canvas>`, not WebGL
    (see §3). Trackpad pinch, wheel zoom around the cursor, double-click to
    toggle fit/1:1, and inertial panning.
@@ -279,9 +284,11 @@ sequenceDiagram
 7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
    sRGB with `lcms2`. For natively decoded formats the webview applies the
    embedded profile. WKWebView does so for JPEG, PNG, WebP, and AVIF on
-   macOS 27.2, matching LittleCMS within 3 levels **[verified,
-   [p0.md](perf/p0.md)]**; WebView2 and WebKitGTK are **[to verify]** with
-   the same test images.
+   macOS 27.2, matching LittleCMS within 3 levels; Ubuntu 22.04's WebKitGTK
+   does so for JPEG and PNG but ignores profiles in WebP **[verified,
+   [p0.md](perf/p0.md)]**. On Linux a WebP with an embedded profile is
+   therefore shown unconverted unless Rust decodes it **[to decide]**.
+   WebView2 is **[to verify]** with the same test images.
 8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
 
 | Format | Decoder | Phase |
@@ -475,9 +482,8 @@ only on the NPU of Copilot+ PCs **[verified]**.
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
   native traffic lights at the left; picos draws everything else. On macOS
   27.2 dragging the bar, double-clicking it to zoom, and the three buttons
-  work **[verified in P0]**. The buttons' centres sit 20 pt from the top of
-  the 44 pt bar, about 2 pt above its middle, and in full screen, where
-  macOS hides them, the bar keeps their empty inset.
+  work, the buttons are centered on the 44 pt bar, and in full screen, where
+  macOS hides them, the bar drops their inset **[verified in P0]**.
 - **Windows and Linux:** `decorations: false` and picos draws minimize,
   maximize, and close at the right in its own style. Whether this loses the
   Windows 11 Snap Layouts flyout on the maximize button is **[to verify]**
@@ -622,7 +628,16 @@ footprint, so picos held over 100 MB it no longer used. The app's
 returns them at once for about 5 ms per large allocation.
 
 The P0 test release also gives the Linux installers: `.deb` and `.rpm`
-are 4.8 MiB, but the AppImage is 79.3 MiB, over the installer budget.
+are 4.8 MiB, but the AppImage is 79.3 MiB, over the installer budget. It
+bundles WebKitGTK, JavaScriptCore, and ICU, about 54 MiB compressed on
+their own, so no AppImage that bundles WebKitGTK can meet the budget;
+whether the budget covers the AppImage is **[to decide]**.
+
+A Linux data point from a container on the Mac, in software rendering
+([p0.md](perf/p0.md)), met the time and idle budgets and the one-image
+total (283 MiB private); the picos process held 71 MiB, over its 50 MB.
+It says nothing about frame rates on real GPUs; the reference Linux machine
+is still to be measured.
 
 ### 8.2 Security
 
@@ -660,7 +675,7 @@ are 4.8 MiB, but the AppImage is 79.3 MiB, over the installer budget.
 
 | OS | Minimum | Architectures | Webview | Notes |
 |---|---|---|---|---|
-| macOS | macOS 11 (decided, §3); Vision OCR needs 10.15+. Safari 16.6.1 shipped for macOS 11 **[verified, [TidBITS](https://tidbits.com/watchlist/safari-16-6-1)]**, so the UI build targets WebKit 16; running it on a macOS 11 machine is **[to verify]** | Apple Silicon and Intel, as separate builds (as in the `tauri-action` example) | WKWebView | Screen Recording permission for screenshots |
+| macOS | macOS 11 (decided, §3); Vision OCR needs 10.15+. Safari 16.6.1 shipped for macOS 11 **[verified, [TidBITS](https://tidbits.com/watchlist/safari-16-6-1)]**, so the UI build targets WebKit 16; a static check of the build passed in P0 ([p0.md](perf/p0.md)), but running it on a macOS 11 machine is **[to verify]** | Apple Silicon and Intel, as separate builds (as in the `tauri-action` example) | WKWebView | Screen Recording permission for screenshots |
 | Windows | Windows 10 version 1803 or later (Tauri prerequisites **[verified]**) | x64 first; arm64 later | WebView2 (Chromium) | Installer bootstraps WebView2 if missing |
 | Linux | Built on Ubuntu 22.04 so the binaries run on distributions with that glibc or newer | x86_64 first; aarch64 later | WebKitGTK 4.1 (`libwebkit2gtk-4.1` **[verified]**) | X11 and Wayland. Tauri documents NVIDIA workarounds such as `WEBKIT_DISABLE_DMABUF_RENDERER=1`; picos applies them only where a problem is confirmed |
 

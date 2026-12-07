@@ -48,9 +48,9 @@ impl Pyramid {
         self.full_bytes / 3 * 4
     }
 
-    /// The tile in column `x` and row `y` of `level`, encoded losslessly.
-    /// `None` when the level has no such tile.
-    pub fn tile(&self, level: u32, x: u32, y: u32) -> Result<Option<Encoded>> {
+    /// The tile in column `x` and row `y` of `level`, in `encoding`; the
+    /// viewer asks for lossless PNG. `None` when the level has no such tile.
+    pub fn tile(&self, level: u32, x: u32, y: u32, encoding: Encoding) -> Result<Option<Encoded>> {
         if level > MAX_LEVEL {
             return Ok(None);
         }
@@ -68,7 +68,7 @@ impl Pyramid {
             TILE_SIZE.min(width - left),
             TILE_SIZE.min(height - top),
         );
-        render::encode(&tile, Encoding::Png).map(Some)
+        render::encode(&tile, encoding).map(Some)
     }
 
     fn level(&self, level: u32) -> Result<Arc<DynamicImage>> {
@@ -113,34 +113,44 @@ mod tests {
     fn tiles_cut_the_full_resolution_image_and_clip_at_the_edges() {
         let pyramid = Pyramid::new(gradient(1100, 600));
 
-        let tile = pyramid.tile(0, 1, 0).unwrap().unwrap();
+        let tile = pyramid.tile(0, 1, 0, Encoding::Png).unwrap().unwrap();
         assert_eq!((tile.width, tile.height), (512, 512));
         assert_eq!(tile.mime_type, "image/png");
         assert_eq!(decode(&tile).get_pixel(0, 0), &Rgb([0, 0, 2]));
 
-        let corner = pyramid.tile(0, 2, 1).unwrap().unwrap();
+        let corner = pyramid.tile(0, 2, 1, Encoding::Png).unwrap().unwrap();
         assert_eq!((corner.width, corner.height), (1100 - 1024, 600 - 512));
         assert_eq!(
             decode(&corner).get_pixel(5, 7),
             &Rgb([(1029 % 256) as u8, 7, 6])
         );
 
-        assert!(pyramid.tile(0, 3, 0).unwrap().is_none());
-        assert!(pyramid.tile(0, 0, 2).unwrap().is_none());
-        assert!(pyramid.tile(0, u32::MAX, 0).unwrap().is_none());
+        assert!(pyramid.tile(0, 3, 0, Encoding::Png).unwrap().is_none());
+        assert!(pyramid.tile(0, 0, 2, Encoding::Png).unwrap().is_none());
+        assert!(
+            pyramid
+                .tile(0, u32::MAX, 0, Encoding::Png)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn deeper_levels_are_halved_copies() {
         let pyramid = Pyramid::new(gradient(1100, 600));
 
-        let tile = pyramid.tile(1, 1, 0).unwrap().unwrap();
+        let tile = pyramid.tile(1, 1, 0, Encoding::Png).unwrap().unwrap();
         assert_eq!((tile.width, tile.height), (550 - 512, 300));
 
-        let whole = pyramid.tile(2, 0, 0).unwrap().unwrap();
+        let whole = pyramid.tile(2, 0, 0, Encoding::Png).unwrap().unwrap();
         assert_eq!((whole.width, whole.height), (275, 150));
-        assert!(pyramid.tile(2, 1, 0).unwrap().is_none());
-        assert!(pyramid.tile(MAX_LEVEL + 1, 0, 0).unwrap().is_none());
+        assert!(pyramid.tile(2, 1, 0, Encoding::Png).unwrap().is_none());
+        assert!(
+            pyramid
+                .tile(MAX_LEVEL + 1, 0, 0, Encoding::Png)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -150,7 +160,10 @@ mod tests {
             10,
             image::Rgba([0, 0, 255, 0]),
         ));
-        let tile = Pyramid::new(image).tile(0, 0, 0).unwrap().unwrap();
+        let tile = Pyramid::new(image)
+            .tile(0, 0, 0, Encoding::Png)
+            .unwrap()
+            .unwrap();
         let decoded = image::load_from_memory(&tile.bytes).unwrap().to_rgba8();
         assert_eq!(decoded.get_pixel(3, 3)[3], 0);
     }

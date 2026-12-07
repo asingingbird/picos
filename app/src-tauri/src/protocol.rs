@@ -16,9 +16,9 @@
 //!   rendition; otherwise a full-resolution rendition decoded in Rust, used
 //!   by the measurement mode.
 //!
-//! `display` and `full` accept `enc=jpeg|png|raw` to force a rendition
-//! encoding. Raw RGBA responses report their size in `X-Picos-Width` and
-//! `X-Picos-Height`.
+//! `display`, `full`, and `tile` accept `enc=jpeg|png|raw` to force a
+//! rendition encoding. Raw RGBA responses report their size in
+//! `X-Picos-Width` and `X-Picos-Height`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -104,7 +104,10 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
         }
         Variant::Tile { level, x, y } => {
             let pyramid = app.state::<TileCache>().pyramid(route.id, &entry.path)?;
-            let tile = pyramid.tile(level, x, y)?.ok_or(ProtocolError::NotFound)?;
+            let encoding = route.encoding.unwrap_or(Encoding::Png);
+            let tile = pyramid
+                .tile(level, x, y, encoding)?
+                .ok_or(ProtocolError::NotFound)?;
             Ok(rendition(tile))
         }
     }
@@ -194,7 +197,7 @@ impl Route {
                 max_height: side(query_value(query, "h"))?,
             },
             "full" => Variant::Full,
-            "tile" if encoding.is_none() => {
+            "tile" => {
                 let level = tile_number(query_value(query, "l"))?;
                 if level > MAX_LEVEL {
                     return Err(ProtocolError::BadRequest("level out of range"));
@@ -371,6 +374,8 @@ mod tests {
                 y: 0
             }
         );
+        let raw_tile = parse("picos://localhost/img/5/tile?l=0&x=0&y=0&enc=raw").unwrap();
+        assert_eq!(raw_tile.encoding, Some(Encoding::RawRgba8));
     }
 
     #[test]
@@ -387,7 +392,6 @@ mod tests {
             "picos://localhost/img/1/tile?l=0&x=1",
             "picos://localhost/img/1/tile?l=17&x=0&y=0",
             "picos://localhost/img/1/tile?l=0&x=-1&y=0",
-            "picos://localhost/img/1/tile?l=0&x=0&y=0&enc=png",
             "picos://localhost/etc/passwd",
         ] {
             assert!(

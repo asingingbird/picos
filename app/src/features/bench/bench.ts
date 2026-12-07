@@ -6,7 +6,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import { api, type OpenedImage } from '../../lib/ipc/api';
-import { decodeImage, displayUrl, fullUrl } from '../../lib/ipc/protocol';
+import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
 import type { DisplayEvent } from '../viewer/types';
 import type { ViewerState } from '../viewer/viewer-state.svelte';
 import type { Size, View } from '../viewer/zoom';
@@ -192,15 +192,22 @@ async function browse(start: BenchStart, context: BenchContext, first: string) {
   return { mode: 'browse', finishedAt, steps };
 }
 
+/** Tiles of the 6000 × 4000 TIFF at full resolution, away from the corner used to build the pyramid. */
+const TIFF_TILES = [1, 2, 3, 4].flatMap((x) => [1, 2].map((y) => [x, y] as const));
+
 async function measureTiff(image: OpenedImage, deviceWidth: number, deviceHeight: number) {
   const result = {
     width: image.info.width,
     height: image.info.height,
     displayJpegMs: [] as number[],
+    displayPngMs: [] as number[],
+    displayRawMs: [] as number[],
     pngMs: [] as number[],
     pngBytes: 0,
     rawMs: [] as number[],
     rawBytes: 0,
+    tilePngMs: [] as number[],
+    tileRawMs: [] as number[],
   };
   for (let run = 0; run < 2; run++) {
     result.pngMs.push(
@@ -212,23 +219,42 @@ async function measureTiff(image: OpenedImage, deviceWidth: number, deviceHeight
     );
     result.rawMs.push(
       await time(async () => {
-        const response = await fetch(fullUrl(image.id, 'raw'));
-        const width = Number(response.headers.get('x-picos-width'));
-        const height = Number(response.headers.get('x-picos-height'));
-        const buffer = await response.arrayBuffer();
-        result.rawBytes = buffer.byteLength;
-        const pixels = new ImageData(new Uint8ClampedArray(buffer), width, height);
-        (await createImageBitmap(pixels)).close();
+        result.rawBytes = await rawBitmap(fullUrl(image.id, 'raw'));
       }),
     );
   }
   // Different sizes each run so the rendition cache cannot answer.
   for (const shrink of [0, 256]) {
-    result.displayJpegMs.push(
-      await time(() => decodeImage(displayUrl(image.id, deviceWidth - shrink, deviceHeight - shrink))),
+    const width = deviceWidth - shrink;
+    const height = deviceHeight - shrink;
+    result.displayJpegMs.push(await time(() => decodeImage(displayUrl(image.id, width, height))));
+    result.displayPngMs.push(await time(() => decodeImage(displayUrl(image.id, width, height, 'png'))));
+    result.displayRawMs.push(await time(() => rawBitmap(displayUrl(image.id, width, height, 'raw'))));
+  }
+  // Tiles are encoded on every request from the decoded image Rust keeps;
+  // the first request decodes it.
+  await (await fetch(tileUrl(image.id, 0, 0, 0))).arrayBuffer();
+  for (const [x, y] of TIFF_TILES) {
+    result.tilePngMs.push(
+      await time(async () => {
+        const blob = await (await fetch(tileUrl(image.id, 0, x, y, 'png'))).blob();
+        (await createImageBitmap(blob)).close();
+      }),
     );
+    result.tileRawMs.push(await time(() => rawBitmap(tileUrl(image.id, 0, x, y, 'raw'))));
   }
   return result;
+}
+
+/** Fetches a raw RGBA rendition and turns it into a bitmap; returns its size in bytes. */
+async function rawBitmap(url: string): Promise<number> {
+  const response = await fetch(url);
+  const width = Number(response.headers.get('x-picos-width'));
+  const height = Number(response.headers.get('x-picos-height'));
+  const buffer = await response.arrayBuffer();
+  const pixels = new ImageData(new Uint8ClampedArray(buffer), width, height);
+  (await createImageBitmap(pixels)).close();
+  return buffer.byteLength;
 }
 
 interface Base {
@@ -248,8 +274,8 @@ async function animate(
   const { view, viewport, dpr } = context.controls().snapshot();
   const base: Base = { ...view, viewport, dpr };
   const intervals: number[] = [];
+  const startedAt = performance.now();
   await new Promise<void>((resolve) => {
-    const startedAt = performance.now();
     let previous = startedAt;
     const tick = (now: number) => {
       if (now !== startedAt) intervals.push(now - previous);
@@ -263,13 +289,23 @@ async function animate(
   });
   const sorted = [...intervals].sort((a, b) => a - b);
   const mean = intervals.reduce((sum, value) => sum + value, 0) / Math.max(1, intervals.length);
+  // Where each dropped frame fell: its index and its start, in ms from the first frame.
+  const slowFrames: { index: number; atMs: number; ms: number }[] = [];
+  let elapsed = 0;
+  intervals.forEach((value, index) => {
+    if (value > DROPPED_FRAME_MS) slowFrames.push({ index, atMs: round(elapsed), ms: round(value) });
+    elapsed += value;
+  });
   return {
     image: `${image.info.width}×${image.info.height}`,
     frames: intervals.length,
     fps: round(1000 / mean),
     p95FrameMs: round(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
     maxFrameMs: round(sorted[sorted.length - 1] ?? 0),
-    droppedFrames: intervals.filter((value) => value > DROPPED_FRAME_MS).length,
+    droppedFrames: slowFrames.length,
+    slowFrames,
+    /** Wall-clock start, to line the slow frames up with external traces. */
+    startedAtEpochMs: Math.round(performance.timeOrigin + startedAt),
   };
 }
 

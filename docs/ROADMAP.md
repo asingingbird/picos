@@ -41,17 +41,18 @@ on it.
 - [x] Design-system base: `tokens.css`, Inter, Lucide, Button, IconButton,
       Tooltip; light and dark themes follow the OS (§7.3–7.4).
 - [ ] Window chrome: macOS overlay title bar (run on macOS 27.2: dragging,
-      double-click to zoom, and the traffic lights work; the lights sit about
-      2 pt above the bar's middle); custom caption buttons on Windows and
-      Linux (working on Windows). Still to check: Windows 11 Snap Layouts
-      (§7.2).
+      double-click to zoom, and the traffic lights work; the lights are
+      centered on the bar, and full screen drops their inset); custom caption
+      buttons on Windows and Linux (working on Windows). Still to check:
+      Windows 11 Snap Layouts (§7.2).
 - [x] Viewer spike: `picos://` async protocol with opaque IDs; open by dialog
       and drag and drop; display rendition, then full resolution; zoom and pan
       with CSS transforms; next and previous in the folder (§6.1).
 - [ ] Measure and record in `docs/perf/p0.md` — done on Windows and macOS,
-      Linux remains. macOS first missed cold start (3.2 s) and both
-      one-image memory targets; both causes are fixed (324 ms; picos 28 MB,
-      269–272 MB in total). The measurements:
+      with a Linux data point from a container on the Mac (software
+      rendering); the native Linux machine remains. macOS first missed cold
+      start (3.2 s) and both one-image memory targets; both causes are fixed
+      (324 ms; picos 28 MB, 269–272 MB in total). The measurements:
   - intermediate transport for Rust-decoded formats (raw RGBA versus fast PNG);
   - the image size above which tiles are needed, per webview (moved to P1:
     24 MP needs none);
@@ -60,8 +61,8 @@ on it.
 - [x] `ci.yml` (check, test, debug build on `ubuntu-22.04`, `windows-latest`,
       `macos-latest`) and `release.yml` (`tauri-action@v1`, draft release):
       `ci.yml` passed on all three OSes on its first run (2026-12-07, commit
-      `c43af83`). On `0c9a002` its macOS job never got a runner; Linux and
-      Windows passed, and the same steps passed locally on macOS. Tag
+      `c43af83`) and again on `24918d4`; on `0c9a002` between them its macOS
+      job never got a runner. Tag
       `v0.1.0` ran `release.yml` (2026-12-07): all four builds passed and
       the draft release has installers for every platform.
 

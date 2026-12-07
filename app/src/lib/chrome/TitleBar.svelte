@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import type { Snippet } from 'svelte';
+  import { onMount } from 'svelte';
 
   import { isMac } from '../platform';
   import CaptionButtons from './CaptionButtons.svelte';
@@ -15,11 +17,25 @@
   }
 
   let { title, detail, leading, trailing }: Props = $props();
+
+  // macOS hides the traffic lights in full screen, so their room goes too.
+  let fullscreen = $state(false);
+
+  onMount(() => {
+    if (!isMac) return;
+    const appWindow = getCurrentWindow();
+    const sync = async () => {
+      fullscreen = await appWindow.isFullscreen();
+    };
+    void sync();
+    const unlisten = appWindow.onResized(sync);
+    return () => void unlisten.then((stop) => stop());
+  });
 </script>
 
 <!-- Every non-interactive part carries the drag attribute: Tauri only
      starts a window drag on the element that has it. -->
-<header class="titlebar" class:mac={isMac} data-tauri-drag-region>
+<header class="titlebar" class:mac={isMac} class:fullscreen data-tauri-drag-region>
   <div class="side leading" data-tauri-drag-region>{@render leading?.()}</div>
   <div class="title" data-tauri-drag-region>
     <span class="name" data-tauri-drag-region>{title}</span>
@@ -56,7 +72,7 @@
   }
 
   /* Room for the traffic lights placed by the Rust side. */
-  .mac .leading {
+  .mac:not(.fullscreen) .leading {
     padding-left: 84px;
   }
 
