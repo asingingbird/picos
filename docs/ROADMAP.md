@@ -94,6 +94,9 @@ Carried over from P0:
 - [ ] The custom caption buttons work on a real Linux desktop (X11 and
       Wayland).
 
+Checks of P1 work that only a Mac can run are listed in
+[macos-checks.md](macos-checks.md).
+
 Viewer:
 
 - [ ] File associations, "Open with", command-line arguments, single instance.
