@@ -1,12 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <!-- Source for every app icon size: run `bun tauri icon app/icon.svg`. -->
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#0A84FF"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M262 382V318a56 56 0 0 1 56-56h64"/>
-    <path d="M642 262h64a56 56 0 0 1 56 56v64"/>
-    <path d="M762 642v64a56 56 0 0 1-56 56h-64"/>
-    <path d="M382 762h-64a56 56 0 0 1-56-56v-64"/>
+  <defs>
+    <clipPath id="photo"><rect x="-226" y="-161" width="452" height="322" rx="22"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#5E5CE6"/>
+  <g stroke="#5E5CE6" stroke-width="22">
+    <rect x="-260" y="-195" width="520" height="390" rx="48" fill="#FF9F0A" transform="translate(486 470) rotate(-12)"/>
+    <rect x="-260" y="-195" width="520" height="390" rx="48" fill="#FF375F" transform="translate(540 494) rotate(9)"/>
   </g>
-  <circle cx="602" cy="420" r="46" fill="#FFFFFF"/>
-  <path d="M332 672 452 527q14-17 28 0l80 97 44-52q14-16 28 0l98 100Z" fill="#FFFFFF"/>
+  <g transform="translate(512 595)">
+    <!-- The front photo keeps a white border so its edge never merges with the body. -->
+    <rect x="-260" y="-195" width="520" height="390" rx="48" fill="#FFFFFF" stroke="#5E5CE6" stroke-width="22"/>
+    <g clip-path="url(#photo)">
+      <circle cx="128" cy="-74" r="46" fill="#FF9F0A"/>
+      <path d="M-226 161-102-10q22-27 44 0L46 118l48-55q22-25 44 0L226 161Z" fill="#5E5CE6"/>
+    </g>
+  </g>
 </svg>

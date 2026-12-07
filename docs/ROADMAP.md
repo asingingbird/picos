@@ -55,7 +55,8 @@ on it.
   - whether each webview applies embedded ICC profiles and decodes AVIF (§6.1).
 - [ ] `ci.yml` (check, test, debug build on `ubuntu-22.04`, `windows-latest`,
       `macos-latest`) and `release.yml` (`tauri-action@v1`, draft release):
-      written; not yet run on GitHub.
+      `ci.yml` passed on all three OSes on its first run (2026-12-07, commit
+      `c43af83`); `release.yml` has not run yet.
 
 **Exit criteria**
 
