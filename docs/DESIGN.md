@@ -282,11 +282,15 @@ sequenceDiagram
    fit, and fill when the image already fits. Fill stays on from one image
    to the next, and both modes hold while the window resizes. The wheel
    zooms around the cursor; a trackpad pinch arrives as Ctrl + wheel in
-   WebView2, and as WebKit's gesture events in WKWebView **[to verify on a
-   Mac]**; WebKitGTK is **[to verify]**. Two fingers on a touchscreen pinch
-   and pan. Double-click toggles fit and 1:1. A released pan glides on and
-   slows down (speed falls to 1/e every 325 ms), stopping at the image's
-   edges; with the OS's reduce-motion setting it stops at once.
+   WebView2, and as WebKit's gesture events in WKWebView, with no Ctrl +
+   wheel alongside **[verified on macOS 27.2 with magnify events posted
+   through the system's event tap, [p1.md](perf/p1.md)]**; WebKitGTK is
+   **[to verify]**. A two-finger trackpad scroll zooms as the wheel does,
+   where Preview pans; whether picos should pan is **[to decide]**. Two
+   fingers on a touchscreen pinch and pan. Double-click toggles fit and
+   1:1. A released pan glides on and slows down (speed falls to 1/e every
+   325 ms), stopping at the image's edges; with the OS's reduce-motion
+   setting it stops at once.
 6. **Caching.** A memory LRU of decoded renditions with a configurable byte
    budget, plus the disk thumbnail cache (§5.7). The viewer decodes one
    display rendition at a time and always ends on the newest image: images
@@ -622,7 +626,7 @@ bytes.
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
 | Memory of the picos process | ≤ 50 MB private | 10 MB | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
 | Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB | 269–272 MB after the same fix; 382–387 MB before it |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | Not measured yet (P1) |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 410–500 MB in P1, met; most in WebContent, 99 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
@@ -634,8 +638,8 @@ it in WebView2's processes.
 In P1 the browse figure moved to 15 s after the last image, once decode
 buffers are freed. Chromium's cache of recently drawn images did not shrink
 within 60 s, so it, not picos, sets most of that figure, and the target was
-raised from 600 to 1,000 MB for every platform. It is revisited once macOS
-and Linux are measured.
+raised from 600 to 1,000 MB for every platform. macOS meets it with room
+to spare; Linux is still to be measured.
 
 On macOS, P0 first missed three targets ([p0.md](perf/p0.md)); both causes
 are fixed. Cold start: the UI waited for a frame that

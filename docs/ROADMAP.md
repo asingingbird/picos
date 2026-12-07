@@ -103,15 +103,23 @@ Viewer:
       Built: a file or folder from the command line or a second launch
       (the second process hands over and exits), macOS "Opened" events,
       and associations for the seven formats in `tauri.conf.json`. Checked
-      on Windows from the command line; installers and macOS not yet run.
+      on Windows from the command line, and on macOS 27.2: Finder's Open
+      With lists picos for all seven formats without making it the default,
+      opens the file at its place in the folder whether or not picos runs
+      (a running picos switches its one window), and a folder, a file from
+      the command line, a second launch that hands over, and an empty
+      folder all behave as designed ([p1.md](perf/p1.md)). The Windows and
+      Linux installers are not yet run.
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).
 - [x] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
       Checked in Chromium with the IPC faked: fill and fit, a fling that
       glides and one that does not under reduced motion, a two-finger touch
-      pinch, and a synthesized WebKit gesture. A real trackpad pinch on
-      macOS and on Linux is still to check.
+      pinch, and a synthesized WebKit gesture. Checked on macOS 27.2 with
+      events posted through the system's event tap: the same, plus a pinch
+      through WebKit's gesture events ([p1.md](perf/p1.md)). A pinch on a
+      physical trackpad, on macOS and on Linux, is still to check.
 - [ ] Rotate and flip the view; fullscreen; slideshow.
 - [ ] Filmstrip backed by the disk thumbnail cache (§5.7).
 - [ ] Info panel: dimensions, file size, EXIF, color profile.
@@ -125,7 +133,8 @@ Viewer:
       Rust; formats the webview decodes swap in the original. Windows meets
       the raised 1,000 MB target at 865–868 MB ([p1.md](perf/p1.md)), almost
       all in the WebView2 GPU process, whose cache does not shrink on its
-      own. macOS and Linux are not measured yet.
+      own. macOS meets it at 410–500 MB ([p1.md](perf/p1.md)); Linux is not
+      measured yet.
 - [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with
