@@ -77,14 +77,24 @@ on it.
 - **Gate (R1):** zoom and pan are smooth on the Linux NVIDIA machine without
   WebGL. If not, stop and revisit the UI framework before P1.
 
-**Blocked outside the development PC (2026-12-07).** The gate and the other
-items in [p0.md, "Still to measure"](perf/p0.md#still-to-measure) need
-other hardware or the user; the macOS runs were done on an Apple Silicon
-Mac the same day. Until they are done, P1 proceeds with work that does not
-depend on the UI framework (Rust core, file handling, measurements) and
-with fixes to problems P0 measured; new UI surfaces wait for the gate.
+**Closed on 2026-12-07, with exceptions.** Every exit criterion holds on
+Windows and macOS. Three checks need hardware that was not at hand, and P1
+started without them by decision: the R1 gate, picos on macOS 11, and the
+custom caption buttons on a real Linux desktop. They are carried into P1
+below. If the gate fails, the Svelte UI built in P1 may have to be redone in
+another framework (R1); the Rust core carries over unchanged.
 
 ## P1 — Viewer (§4, §6.1)
+
+Carried over from P0:
+
+- [ ] **Gate (R1):** zoom and pan are smooth in WebKitGTK on a Linux
+      machine with NVIDIA's driver, without WebGL.
+- [ ] picos runs on macOS 11.
+- [ ] The custom caption buttons work on a real Linux desktop (X11 and
+      Wayland).
+
+Viewer:
 
 - [ ] File associations, "Open with", command-line arguments, single instance.
       Built: a file or folder from the command line or a second launch
