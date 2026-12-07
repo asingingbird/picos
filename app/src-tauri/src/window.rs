@@ -7,8 +7,9 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 pub const MAIN: &str = "main";
 
 /// The UI shows the window after its first paint, which avoids a blank
-/// flash. If the UI fails to load, the window is shown anyway after this
-/// delay so the app never stays invisible.
+/// flash, or before it where the webview paints nothing for a hidden window
+/// (WKWebView). If the UI fails to load, the window is shown anyway after
+/// this delay so the app never stays invisible.
 const SHOW_FALLBACK: Duration = Duration::from_secs(3);
 
 pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {

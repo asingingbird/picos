@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged by the Tauri bundler into the app's Info.plist. -->
+<plist version="1.0">
+<dict>
+	<!--
+	macOS's malloc keeps freed large blocks, such as the buffers of a decoded
+	photo, mapped and dirty for reuse, so picos held over 100 MB it no longer
+	used (docs/perf/p0.md). MallocLargeCache=0 makes free() return them to the
+	system at once. LaunchServices sets it when picos starts from Finder, the
+	Dock, or `open`; a binary started from a shell runs without it.
+	-->
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocLargeCache</key>
+		<string>0</string>
+	</dict>
+</dict>
+</plist>

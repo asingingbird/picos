@@ -40,23 +40,30 @@ on it.
       10.13 floor.
 - [x] Design-system base: `tokens.css`, Inter, Lucide, Button, IconButton,
       Tooltip; light and dark themes follow the OS (§7.3–7.4).
-- [ ] Window chrome: macOS overlay title bar (built, not yet run on a Mac);
-      custom caption buttons on Windows and Linux (working on Windows). Still
-      to check: Windows 11 Snap Layouts (§7.2).
+- [ ] Window chrome: macOS overlay title bar (run on macOS 27.2: dragging,
+      double-click to zoom, and the traffic lights work; the lights sit about
+      2 pt above the bar's middle); custom caption buttons on Windows and
+      Linux (working on Windows). Still to check: Windows 11 Snap Layouts
+      (§7.2).
 - [x] Viewer spike: `picos://` async protocol with opaque IDs; open by dialog
       and drag and drop; display rendition, then full resolution; zoom and pan
       with CSS transforms; next and previous in the folder (§6.1).
-- [ ] Measure and record in `docs/perf/p0.md` — done on Windows; macOS and
-      Linux remain:
+- [ ] Measure and record in `docs/perf/p0.md` — done on Windows and macOS,
+      Linux remains. macOS first missed cold start (3.2 s) and both
+      one-image memory targets; both causes are fixed (324 ms; picos 28 MB,
+      269–272 MB in total). The measurements:
   - intermediate transport for Rust-decoded formats (raw RGBA versus fast PNG);
   - the image size above which tiles are needed, per webview (moved to P1:
     24 MP needs none);
   - zoom and pan frame rate, cold start, memory, installer size (§8.1);
   - whether each webview applies embedded ICC profiles and decodes AVIF (§6.1).
-- [ ] `ci.yml` (check, test, debug build on `ubuntu-22.04`, `windows-latest`,
+- [x] `ci.yml` (check, test, debug build on `ubuntu-22.04`, `windows-latest`,
       `macos-latest`) and `release.yml` (`tauri-action@v1`, draft release):
       `ci.yml` passed on all three OSes on its first run (2026-12-07, commit
-      `c43af83`); `release.yml` has not run yet.
+      `c43af83`). On `0c9a002` its macOS job never got a runner; Linux and
+      Windows passed, and the same steps passed locally on macOS. Tag
+      `v0.1.0` ran `release.yml` (2026-12-07): all four builds passed and
+      the draft release has installers for every platform.
 
 **Exit criteria**
 
@@ -68,11 +75,11 @@ on it.
 - **Gate (R1):** zoom and pan are smooth on the Linux NVIDIA machine without
   WebGL. If not, stop and revisit the UI framework before P1.
 
-**Blocked outside the development PC (2026-12-07).** The gate, the macOS
-runs, and the other items in
-[p0.md, "Still to measure"](perf/p0.md#still-to-measure) need other
-hardware or the user. Until they are done, P1 proceeds with work that does
-not depend on the UI framework (Rust core, file handling, measurements) and
+**Blocked outside the development PC (2026-12-07).** The gate and the other
+items in [p0.md, "Still to measure"](perf/p0.md#still-to-measure) need
+other hardware or the user; the macOS runs were done on an Apple Silicon
+Mac the same day. Until they are done, P1 proceeds with work that does not
+depend on the UI framework (Rust core, file handling, measurements) and
 with fixes to problems P0 measured; new UI surfaces wait for the gate.
 
 ## P1 — Viewer (§4, §6.1)

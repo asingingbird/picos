@@ -249,11 +249,14 @@ sequenceDiagram
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
    else (TIFF, HEIC, RAW, JPEG XL, and AVIF until its support is confirmed in
-   all three webviews **[to verify]**) is decoded in Rust and served as a
-   fast-compression PNG. In P0, raw RGBA drawn through `createImageBitmap`
-   was only 6 % faster for a 24 MP TIFF while moving 65 % more bytes, so
-   PNG keeps a single `<img>` path for every format at display size
-   ([measurements](perf/p0.md)).
+   all three webviews; WKWebView decodes it on macOS 27.2 **[verified,
+   [p0.md](perf/p0.md)]**, WebView2 and WebKitGTK are **[to verify]**) is
+   decoded in Rust and served as a fast-compression PNG. In P0, raw RGBA
+   drawn through `createImageBitmap` was only 6 % faster for a 24 MP TIFF on
+   WebView2 while moving 65 % more bytes, so PNG keeps a single `<img>` path
+   for every format at display size ([measurements](perf/p0.md)). On
+   WKWebView raw was 9.5× faster (30 ms against 285 ms), which reopens that
+   choice for macOS.
 3. **Display rendition first.** The first bytes shown fit the window at the
    device pixel ratio, so a 50 MP photo appears as quickly as a small one.
    Full resolution loads only when zooming past that size. In P0 the
@@ -275,8 +278,10 @@ sequenceDiagram
    cancels any decode still running for the previous image.
 7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
    sRGB with `lcms2`. For natively decoded formats the webview applies the
-   embedded profile; that each engine does so is **[to verify]** in P0 with
-   a wide-gamut test image.
+   embedded profile. WKWebView does so for JPEG, PNG, WebP, and AVIF on
+   macOS 27.2, matching LittleCMS within 3 levels **[verified,
+   [p0.md](perf/p0.md)]**; WebView2 and WebKitGTK are **[to verify]** with
+   the same test images.
 8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
 
 | Format | Decoder | Phase |
@@ -468,7 +473,11 @@ only on the NPU of Copilot+ PCs **[verified]**.
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
-  native traffic lights at the left; picos draws everything else.
+  native traffic lights at the left; picos draws everything else. On macOS
+  27.2 dragging the bar, double-clicking it to zoom, and the three buttons
+  work **[verified in P0]**. The buttons' centres sit 20 pt from the top of
+  the 44 pt bar, about 2 pt above its middle, and in full screen, where
+  macOS hides them, the bar keeps their empty inset.
 - **Windows and Linux:** `decorations: false` and picos draws minimize,
   maximize, and close at the right in its own style. Whether this loses the
   Windows 11 Snap Layouts flyout on the maximize button is **[to verify]**
@@ -575,20 +584,22 @@ an open decision (§13).
 
 Measured in P0 and P1 on three reference machines: the development Windows
 PC, an Apple Silicon Mac, and a Linux PC with an NVIDIA GPU (the riskiest
-webview setup, §12). Windows results from P0 are in
-[perf/p0.md](perf/p0.md); macOS and Linux are still to be measured.
+webview setup, §12). Windows and macOS results from P0 are in
+[perf/p0.md](perf/p0.md); Linux is still to be measured. macOS memory is
+the physical footprint, which is not the same measure as Windows private
+bytes.
 
-| Metric | Target | Windows (P0 unless noted) |
-|---|---|---|
-| Installer size, without models | ≤ 15 MB | 2.68 MiB |
-| Cold start to a visible window | ≤ 500 ms | 299 ms |
-| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms |
-| Next image when prefetched | ≤ 50 ms | 1.3 ms |
-| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms |
-| Memory of the picos process | ≤ 50 MB private | 10 MB |
-| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
-| CPU while idle | 0 % | ≤ 0.8 % of one core |
+| Metric | Target | Windows (P0 unless noted) | macOS (P0) |
+|---|---|---|---|
+| Installer size, without models | ≤ 15 MB | 2.68 MiB | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
+| Cold start to a visible window | ≤ 500 ms | 299 ms | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
+| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms | 122 ms |
+| Next image when prefetched | ≤ 50 ms | 1.3 ms | 2 ms |
+| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
+| Memory of the picos process | ≤ 50 MB private | 10 MB | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB | 269–272 MB after the same fix; 382–387 MB before it |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | Not measured yet (P1) |
+| CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
 142 MB WebView2 baseline from a published test
@@ -601,6 +612,17 @@ buffers are freed. Chromium's cache of recently drawn images did not shrink
 within 60 s, so it, not picos, sets most of that figure, and the target was
 raised from 600 to 1,000 MB for every platform. It is revisited once macOS
 and Linux are measured.
+
+On macOS, P0 first missed three targets ([p0.md](perf/p0.md)); both causes
+are fixed. Cold start: the UI waited for a frame that
+WKWebView does not paint while the window is hidden. Memory: macOS's malloc
+keeps freed large blocks, such as decode buffers, in the process
+footprint, so picos held over 100 MB it no longer used. The app's
+`Info.plist` now sets `MallocLargeCache=0` through `LSEnvironment`, which
+returns them at once for about 5 ms per large allocation.
+
+The P0 test release also gives the Linux installers: `.deb` and `.rpm`
+are 4.8 MiB, but the AppImage is 79.3 MiB, over the installer budget.
 
 ### 8.2 Security
 

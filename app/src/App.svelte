@@ -51,6 +51,10 @@
     if (path) await viewer.openPath(path);
   }
 
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (hasMod(event) && event.key.toLowerCase() === 'o') {
       event.preventDefault();
@@ -101,29 +105,34 @@
       return stop;
     });
 
-    // The window starts hidden (window.rs); show it once a frame is painted.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(async () => {
-        await getCurrentWindow().show();
-        const start = await benchConfig();
-        if (start && viewerView) {
-          const controls = viewerView;
-          void runBench(start, {
-            viewer,
-            controls: () => controls,
-            nextDisplay: (accept) =>
-              new Promise((resolve) => {
-                const listener = (event: DisplayEvent) => {
-                  if (!accept(event)) return;
-                  displayListeners.delete(listener);
-                  resolve(event);
-                };
-                displayListeners.add(listener);
-              }),
-          });
-        }
-      }),
-    );
+    // The window starts hidden (window.rs) and is shown once a frame is
+    // painted, so it never shows an empty page. WKWebView paints nothing for
+    // a hidden window and reports the page as hidden; there the window is
+    // shown first, or it would wait for the fallback in window.rs.
+    void (async () => {
+      const paintsWhileHidden = document.visibilityState === 'visible';
+      if (!paintsWhileHidden) await getCurrentWindow().show();
+      await nextFrame();
+      await nextFrame();
+      if (paintsWhileHidden) await getCurrentWindow().show();
+      const start = await benchConfig();
+      if (start && viewerView) {
+        const controls = viewerView;
+        void runBench(start, {
+          viewer,
+          controls: () => controls,
+          nextDisplay: (accept) =>
+            new Promise((resolve) => {
+              const listener = (event: DisplayEvent) => {
+                if (!accept(event)) return;
+                displayListeners.delete(listener);
+                resolve(event);
+              };
+              displayListeners.add(listener);
+            }),
+        });
+      }
+    })();
 
     return () => {
       void unlisten.then((stop) => stop());
