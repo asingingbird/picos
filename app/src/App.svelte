@@ -159,6 +159,7 @@
       {viewer}
       onopen={openDialog}
       ondisplay={(event) => displayListeners.forEach((listener) => listener(event))}
+      {dropping}
     />
 
     {#if dropping}

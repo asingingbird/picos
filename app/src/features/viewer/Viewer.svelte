@@ -27,9 +27,14 @@
     onopen: () => void;
     /** Fires when a rendition reaches the screen (used by the P0 measurements). */
     ondisplay?: (event: DisplayEvent) => void;
+    /**
+     * A file is being dragged over the window; the empty state and error
+     * messages step aside so they do not show through the drop prompt.
+     */
+    dropping?: boolean;
   }
 
-  let { viewer, onopen, ondisplay }: Props = $props();
+  let { viewer, onopen, ondisplay, dropping = false }: Props = $props();
 
   /** What the `<img>` element shows: the display rendition, or the original. */
   interface Shown {
@@ -333,7 +338,7 @@
     {ondblclick}
   >
     {#if viewer.error || failed}
-      <div class="message">
+      <div class="message" class:covered={dropping}>
         <TriangleExclamationPoint size={32} strokeWidth={1.25} />
         <p>{t(errorKey)}</p>
       </div>
@@ -372,7 +377,7 @@
         </div>
       {/if}
     {:else if !viewer.current}
-      <div class="message"><EmptyState {onopen} /></div>
+      <div class="message" class:covered={dropping}><EmptyState {onopen} /></div>
     {/if}
   </div>
 
@@ -446,6 +451,11 @@
     height: 100%;
     color: var(--text-secondary);
     text-align: center;
+    transition: opacity var(--duration-fast) var(--ease);
+  }
+
+  .covered {
+    opacity: 0;
   }
 
   .message p {
