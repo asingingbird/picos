@@ -69,6 +69,12 @@
       case 'ArrowLeft':
         void viewer.go(-1);
         break;
+      case 'Home':
+        void viewer.goTo(0);
+        break;
+      case 'End':
+        void viewer.goTo(viewer.entries.length - 1);
+        break;
       case '+':
       case '=':
         viewerView?.zoomIn();

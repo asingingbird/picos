@@ -66,10 +66,14 @@ export class ViewerState {
   }
 
   /** Moves `offset` images through the folder. */
-  async go(offset: number): Promise<void> {
-    const index = this.index + offset;
+  go(offset: number): Promise<void> {
+    return this.goTo(this.index + offset);
+  }
+
+  /** Shows the image at `index` in the folder; outside it, or on the current image, nothing happens. */
+  async goTo(index: number): Promise<void> {
     const entry = this.entries[index];
-    if (!entry) return;
+    if (!entry || index === this.index) return;
     const request = ++this.#request;
     this.index = index;
     await this.#show(entry.path, request);

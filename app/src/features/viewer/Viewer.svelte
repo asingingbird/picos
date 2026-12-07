@@ -7,6 +7,7 @@
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
+  import { LatestLoader, SKIPPED } from './latest';
   import { tileLevel, visibleTiles } from './tiles';
   import type { DisplayEvent } from './types';
   import type { ViewerState } from './viewer-state.svelte';
@@ -46,6 +47,8 @@
   }
 
   const HUD_HIDE_DELAY_MS = 1600;
+  /** Neighbors whose display renditions are decoded ahead, nearest first. */
+  const PREFETCH_OFFSETS = [1, -1, 2, -2];
 
   let canvas: HTMLDivElement;
   let viewport = $state<Size>({ width: 0, height: 0 });
@@ -60,6 +63,8 @@
 
   /** Increments per image so results for an image no longer selected are dropped. */
   let loadToken = 0;
+  /** Display renditions, one at a time: images skipped past are never decoded. */
+  const displays = new LatestLoader(decodeImage);
   let fullRequestedFor = -1;
   /** The image whose decoded pixels Rust keeps for its tiles. */
   let tiledImage: number | null = null;
@@ -160,7 +165,7 @@
     untrack(() => {
       const width = viewport.width * dpr;
       const height = viewport.height * dpr;
-      for (const offset of [1, -1]) {
+      for (const offset of PREFETCH_OFFSETS) {
         viewer
           .neighbor(offset)
           ?.then((next) => decodeImage(displayUrl(next.id, width, height)))
@@ -175,8 +180,8 @@
     loadedTiles = new Set();
     const url = displayUrl(image.id, viewport.width * dpr, viewport.height * dpr);
     try {
-      const bitmap = await decodeImage(url);
-      if (token !== loadToken) return;
+      const bitmap = await displays.request(url);
+      if (bitmap === SKIPPED || token !== loadToken) return;
       failed = false;
       fitting = true;
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };

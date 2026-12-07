@@ -280,8 +280,11 @@ sequenceDiagram
    (see §3). Trackpad pinch, wheel zoom around the cursor, double-click to
    toggle fit/1:1, and inertial panning.
 6. **Caching.** A memory LRU of decoded renditions with a configurable byte
-   budget, plus the disk thumbnail cache (§5.7). Navigating to a neighbor
-   cancels any decode still running for the previous image.
+   budget, plus the disk thumbnail cache (§5.7). The viewer decodes one
+   display rendition at a time and always ends on the newest image: images
+   skipped past while one decodes are never decoded, and a decode already
+   running finishes and is dropped. After an image shows, its neighbors ±2
+   are decoded ahead ([measurements](perf/p1.md)).
 7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
    sRGB with `lcms2`. For natively decoded formats the webview applies the
    embedded profile. WKWebView on macOS 27.2 and WebView2 158 on Windows do

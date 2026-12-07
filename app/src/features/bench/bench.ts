@@ -38,6 +38,9 @@ const TIMEOUT_MS = 20_000;
 const ANIMATION_MS = 3_000;
 /** Frames slower than this count as dropped at 60 Hz. */
 const DROPPED_FRAME_MS = 25;
+/** Interval of a held key's repeats at Windows' default repeat rate. */
+const KEY_REPEAT_MS = 33;
+const HELD_STEPS = 8;
 
 export function benchConfig(): Promise<BenchStart | null> {
   return invoke<BenchStart | null>('bench_config');
@@ -114,6 +117,15 @@ async function measure(start: BenchStart, context: BenchContext): Promise<Record
     );
   }
 
+  // 3b. Two presses of → in quick succession: the image two ahead was
+  // prefetched too. 3c. → held for HELD_STEPS repeats: only the image the
+  // user stops on should be decoded, so it shows about one decode after the
+  // last repeat.
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const twoAheadMs = await pressRepeatedly(context, 2);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const heldKeyLastMs = await pressRepeatedly(context, HELD_STEPS);
+
   // 4. Frame times while panning at 100 % and while zooming.
   const current = context.viewer.current!;
   const fullShown = context.nextDisplay(
@@ -148,11 +160,31 @@ async function measure(start: BenchStart, context: BenchContext): Promise<Record
     strategy,
     openToFirstPixelsMs,
     nextPrefetchedMs,
+    twoAheadMs,
+    heldKeyLastMs,
     fullResolutionMs,
     pan,
     zoom,
     tiff: tiffReport,
   };
+}
+
+/**
+ * Presses → `steps` times, `KEY_REPEAT_MS` apart, and returns the time from
+ * the last press until the image it lands on is on screen.
+ */
+async function pressRepeatedly(context: BenchContext, steps: number): Promise<number | null> {
+  const target = context.viewer.entries[context.viewer.index + steps];
+  if (!target) return null;
+  const displayed = context.nextDisplay((event) => event.image.path === target.path);
+  for (let step = 1; step < steps; step++) {
+    void context.viewer.go(1);
+    await new Promise((resolve) => setTimeout(resolve, KEY_REPEAT_MS));
+  }
+  return time(async () => {
+    void context.viewer.go(1);
+    await withTimeout(displayed);
+  });
 }
 
 /** Time on each image at 100 %, roughly how long a user looks at it. */

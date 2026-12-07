@@ -101,7 +101,9 @@ Viewer:
       (the second process hands over and exits), macOS "Opened" events,
       and associations for the seven formats in `tauri.conf.json`. Checked
       on Windows from the command line; installers and macOS not yet run.
-- [ ] Folder navigation with ±2 prefetch and cancellation of stale decodes.
+- [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
+      first and last in the folder with `Home` / `End`
+      ([p1.md](perf/p1.md)).
 - [ ] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
 - [ ] Rotate and flip the view; fullscreen; slideshow.
 - [ ] Filmstrip backed by the disk thumbnail cache (§5.7).
