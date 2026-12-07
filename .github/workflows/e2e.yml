@@ -1,0 +1,87 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly, 03:17 UTC.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: End-to-end tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # nasm assembles rav1d's x86_64 code (AVIF decoding). xvfb: WebdriverIO
+      # starts a virtual X display for the app (wdio.conf.ts sets
+      # `displayServer: 'xvfb'`). The embedded WebDriver provider needs no
+      # WebKitWebDriver (webkit2gtk-driver).
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils nasm xvfb
+
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '3.02'
+          $zip = "$env:RUNNER_TEMP\nasm.zip"
+          Invoke-WebRequest "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '161D0BFAFF53C2F9E9F3E69FD0672323EBABAFD1268976A5CEC11BE92A19AEE7') { throw 'NASM download checksum mismatch' }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\nasm-$version" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install Rust (version pinned in rust-toolchain.toml)
+        shell: bash
+        run: |
+          toolchain="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy
+
+      # Test builds have a target directory of their own (e2e/launches.ts).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target/e2e'
+
+      - uses: oven-sh/setup-bun@v2
+
+      # WebdriverIO 10 needs Node 24.22.1 or later on the 24 line; the
+      # runner images' preinstalled Node can be older.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the test app and run the end-to-end tests
+        run: bun run test:e2e
+        env:
+          RUST_BACKTRACE: '1'
+          # Keeps GTK from looking for an accessibility bus Xvfb doesn't have.
+          NO_AT_BRIDGE: '1'
+
+      - name: Upload WebdriverIO and app logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs-${{ matrix.os }}
+          path: target/e2e/logs
+          if-no-files-found: ignore

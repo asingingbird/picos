@@ -1,34 +1,44 @@
 /*
  * Design tokens (DESIGN.md §7.3). Components use these variables only;
  * they never hard-code colors, sizes, or timings.
+ *
+ * `lib/settings.svelte.ts` drives them from the user's settings on the root
+ * element: `data-theme` (`system`, `light`, `dark`), `--ui-scale`, and the
+ * accent and canvas values for each scheme (`--accent-light`,
+ * `--accent-dark`, `--on-accent-light`, `--on-accent-dark`, `--canvas-light`,
+ * `--canvas-dark`). The fallbacks below are the defaults, in effect until
+ * the settings load.
  */
 :root {
   color-scheme: light dark;
 
+  /* Chrome size (Settings ▸ Appearance), 0.9 to 1.3. The image never scales. */
+  --ui-scale: 1;
+
   /* Typography: Inter everywhere, system CJK fonts as fallback. */
   --font-ui: 'Inter Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
     'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', system-ui, sans-serif;
-  --text-caption: 500 11px/14px var(--font-ui);
-  --text-footnote: 400 12px/16px var(--font-ui);
-  --text-body: 400 13px/18px var(--font-ui);
-  --text-headline: 600 13px/18px var(--font-ui);
-  --text-callout: 500 15px/20px var(--font-ui);
-  --text-title3: 600 17px/22px var(--font-ui);
-  --text-title2: 600 22px/28px var(--font-ui);
+  --text-caption: 500 calc(11px * var(--ui-scale)) / calc(14px * var(--ui-scale)) var(--font-ui);
+  --text-footnote: 400 calc(12px * var(--ui-scale)) / calc(16px * var(--ui-scale)) var(--font-ui);
+  --text-body: 400 calc(13px * var(--ui-scale)) / calc(18px * var(--ui-scale)) var(--font-ui);
+  --text-headline: 600 calc(13px * var(--ui-scale)) / calc(18px * var(--ui-scale)) var(--font-ui);
+  --text-callout: 500 calc(15px * var(--ui-scale)) / calc(20px * var(--ui-scale)) var(--font-ui);
+  --text-title3: 600 calc(17px * var(--ui-scale)) / calc(22px * var(--ui-scale)) var(--font-ui);
+  --text-title2: 600 calc(22px * var(--ui-scale)) / calc(28px * var(--ui-scale)) var(--font-ui);
 
   /* Spacing: 4-point grid. */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
+  --space-1: calc(4px * var(--ui-scale));
+  --space-2: calc(8px * var(--ui-scale));
+  --space-3: calc(12px * var(--ui-scale));
+  --space-4: calc(16px * var(--ui-scale));
+  --space-5: calc(20px * var(--ui-scale));
+  --space-6: calc(24px * var(--ui-scale));
+  --space-8: calc(32px * var(--ui-scale));
 
-  /* Shape. */
-  --radius-control: 6px;
-  --radius-popover: 10px;
-  --radius-sheet: 14px;
+  /* Shape. Hairline borders stay 1px at every scale. */
+  --radius-control: calc(6px * var(--ui-scale));
+  --radius-popover: calc(10px * var(--ui-scale));
+  --radius-sheet: calc(14px * var(--ui-scale));
   --radius-pill: 999px;
 
   /* Motion. */
@@ -37,9 +47,12 @@
   --duration-slow: 300ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Layout. */
+  /* Layout. The title bar does not scale: macOS centers its traffic lights on it. */
   --titlebar-height: 44px;
-  --control-height: 28px;
+  --control-height: calc(28px * var(--ui-scale));
+  --icon-size: calc(16px * var(--ui-scale));
+  --inspector-width: calc(280px * var(--ui-scale));
+  --filmstrip-height: calc(72px * var(--ui-scale));
 
   /* Color: light theme. */
   --bg: #ffffff;
@@ -49,20 +62,54 @@
   --text: #1d1d1f;
   --text-secondary: #6e6e73;
   --text-tertiary: #a1a1a6;
-  --accent: #007aff;
-  --on-accent: #ffffff;
+  --accent: var(--accent-light, #007aff);
+  --on-accent: var(--on-accent-light, #ffffff);
   --success: #34c759;
   --warning: #ff9f0a;
   --danger: #ff3b30;
-  --canvas: #f5f5f7;
+  /* Text on --danger, in both themes. */
+  --on-danger: #ffffff;
+  /* A `background` value: a color, or a pattern for the checkerboard. */
+  --canvas: var(--canvas-light, #f5f5f7);
   --fill-hover: rgba(0, 0, 0, 0.05);
   --fill-pressed: rgba(0, 0, 0, 0.09);
+  --scrim: rgba(0, 0, 0, 0.18);
   --shadow-floating: 0 4px 16px rgba(0, 0, 0, 0.12);
   --shadow-modal: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+/*
+ * Dark theme: chosen in Settings, or the system's when the theme is
+ * `system`. The two blocks hold the same values; change both together.
+ */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --surface: #232325;
+  --surface-raised: #2c2c2e;
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #f5f5f7;
+  --text-secondary: #98989d;
+  --text-tertiary: #636366;
+  --accent: var(--accent-dark, #0a84ff);
+  --on-accent: var(--on-accent-dark, #ffffff);
+  --success: #30d158;
+  --warning: #ff9f0a;
+  --danger: #ff453a;
+  --canvas: var(--canvas-dark, #000000);
+  --fill-hover: rgba(255, 255, 255, 0.07);
+  --fill-pressed: rgba(255, 255, 255, 0.12);
+  --scrim: rgba(0, 0, 0, 0.45);
+  --shadow-floating: 0 4px 16px rgba(0, 0, 0, 0.36);
+  --shadow-modal: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #1c1c1e;
     --surface: #232325;
     --surface-raised: #2c2c2e;
@@ -70,13 +117,15 @@
     --text: #f5f5f7;
     --text-secondary: #98989d;
     --text-tertiary: #636366;
-    --accent: #0a84ff;
+    --accent: var(--accent-dark, #0a84ff);
+    --on-accent: var(--on-accent-dark, #ffffff);
     --success: #30d158;
     --warning: #ff9f0a;
     --danger: #ff453a;
-    --canvas: #000000;
+    --canvas: var(--canvas-dark, #000000);
     --fill-hover: rgba(255, 255, 255, 0.07);
     --fill-pressed: rgba(255, 255, 255, 0.12);
+    --scrim: rgba(0, 0, 0, 0.45);
     --shadow-floating: 0 4px 16px rgba(0, 0, 0, 0.36);
     --shadow-modal: 0 12px 40px rgba(0, 0, 0, 0.5);
   }

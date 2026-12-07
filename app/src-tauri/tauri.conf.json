@@ -14,14 +14,14 @@
       "csp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
-        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost https://api.github.com",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       },
       "devCsp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
-        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost ws://localhost:1420 http://localhost:1420",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost https://api.github.com ws://localhost:1420 http://localhost:1420",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       }
@@ -95,6 +95,14 @@
         "name": "picos.tiff",
         "description": "TIFF image",
         "mimeType": "image/tiff",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["avif"],
+        "name": "picos.avif",
+        "description": "AVIF image",
+        "mimeType": "image/avif",
         "role": "Viewer",
         "rank": "Alternate"
       }

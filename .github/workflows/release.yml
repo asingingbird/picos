@@ -43,11 +43,28 @@ jobs:
             exit 1
           fi
 
+      # nasm assembles rav1d's x86_64 code (AVIF decoding); every x86_64
+      # target needs it, including the Intel macOS build on an ARM runner.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils nasm
+
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '3.02'
+          $zip = "$env:RUNNER_TEMP\nasm.zip"
+          Invoke-WebRequest "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '161D0BFAFF53C2F9E9F3E69FD0672323EBABAFD1268976A5CEC11BE92A19AEE7') { throw 'NASM download checksum mismatch' }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\nasm-$version" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install NASM (macOS Intel target)
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: brew install nasm
 
       - name: Install Rust (version pinned in rust-toolchain.toml)
         shell: bash

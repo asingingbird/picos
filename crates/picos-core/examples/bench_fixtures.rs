@@ -1,8 +1,10 @@
-//! Generates the image set used by the P0 measurements (docs/perf/p0.md):
-//! 24 photo-sized JPEGs (6000 × 4000, quality 90) and one 6000 × 4000 TIFF.
+//! Generates the image set used by the P0 and P1 measurements
+//! (docs/perf/p0.md, docs/perf/p1.md): photo-sized JPEGs (6000 × 4000,
+//! quality 90; 24 unless a count is given) and one 6000 × 4000 TIFF.
 //!
 //! ```sh
-//! bun run bench:fixtures bench-fixtures
+//! bun run bench:fixtures bench-fixtures        # the P0 set: 24 JPEGs
+//! bun run bench:fixtures bench-fixtures-50 50  # the P1 exit criterion
 //! ```
 //!
 //! The content is synthetic but photo-like: smooth gradients, texture, and
@@ -16,17 +18,18 @@ use rayon::prelude::*;
 
 const WIDTH: u32 = 6000;
 const HEIGHT: u32 = 4000;
-const JPEG_COUNT: u32 = 24;
+const DEFAULT_JPEG_COUNT: u32 = 24;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let out = PathBuf::from(
-        std::env::args()
-            .nth(1)
-            .unwrap_or_else(|| "bench-fixtures".into()),
-    );
+    let mut args = std::env::args().skip(1);
+    let out = PathBuf::from(args.next().unwrap_or_else(|| "bench-fixtures".into()));
+    let count: u32 = match args.next() {
+        Some(count) => count.parse()?,
+        None => DEFAULT_JPEG_COUNT,
+    };
     std::fs::create_dir_all(&out)?;
 
-    (0..JPEG_COUNT)
+    (0..count)
         .into_par_iter()
         .try_for_each(|index| {
             let path = out.join(format!("photo_{:02}.jpg", index + 1));
@@ -38,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| error.to_string())?;
 
     let tiff = out.join("scan.tiff");
-    synthetic(JPEG_COUNT).save_with_format(&tiff, ImageFormat::Tiff)?;
+    synthetic(count).save_with_format(&tiff, ImageFormat::Tiff)?;
     println!("wrote {}", tiff.display());
     Ok(())
 }

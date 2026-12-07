@@ -44,6 +44,14 @@ export function tileUrl(id: number, level: number, x: number, y: number, encodin
   return `${base}img/${id}/tile?l=${level}&x=${x}&y=${y}${encoding ? `&enc=${encoding}` : ''}`;
 }
 
+/** Longest side of a thumbnail in pixels; Rust serves this one size. */
+export const THUMB_SIDE = 256;
+
+/** The thumbnail of a folder entry (`FolderEntry.thumb`), from the disk cache. */
+export function thumbUrl(thumb: number): string {
+  return `${base}thumb/${thumb}`;
+}
+
 /** Loads and decodes `url` off the main thread; resolves once it can paint. */
 export async function decodeImage(url: string): Promise<HTMLImageElement> {
   const image = new Image();

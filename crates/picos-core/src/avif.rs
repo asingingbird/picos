@@ -1,0 +1,524 @@
+//! AVIF still images, parsed with `avif-parse` and decoded with
+//! `avif-decode` (rav1d). Neither reads the item properties that rotate,
+//! mirror, or describe the color of the image, so this module reads the
+//! primary item's `ispe`, `irot`, `imir`, and `colr` properties itself
+//! (ISO/IEC 23008-12 § 6.5, ISO/IEC 14496-12 § 4.2).
+
+use std::io::{self, Read};
+
+use avif_decode::Image;
+use image::error::{DecodingError, ImageFormatHint, UnsupportedError, UnsupportedErrorKind};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageBuffer, ImageError, Pixel};
+
+use crate::{Error, Result};
+
+/// What the container and the AV1 sequence header say about an AVIF file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Header {
+    /// Stored width, before `orientation` is applied.
+    pub width: u32,
+    /// Stored height, before `orientation` is applied.
+    pub height: u32,
+    pub orientation: Orientation,
+    /// Bits per channel: 8, 10, or 12.
+    pub bit_depth: u8,
+    pub monochrome: bool,
+    pub alpha: bool,
+}
+
+/// Reads a whole file; AVIF is parsed from memory.
+pub(crate) fn read_all(mut reader: impl Read) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    reader.read_to_end(&mut data)?;
+    Ok(data)
+}
+
+/// Parses the AVIF file `data` without decoding its pixels. Fails for
+/// files `avif-decode` cannot decode, such as image grids and sequences.
+pub(crate) fn read_header(data: &[u8]) -> Result<Header> {
+    let avif = avif_parse::read_avif(&mut &data[..]).map_err(parse_error)?;
+    let av1 = avif.primary_item_metadata().map_err(parse_error)?;
+    let properties = Properties::of_primary_item(data);
+    let (width, height) = properties
+        .size
+        .unwrap_or((av1.max_frame_width.get(), av1.max_frame_height.get()));
+    Ok(Header {
+        width,
+        height,
+        orientation: properties.orientation,
+        bit_depth: av1.bit_depth,
+        monochrome: av1.monochrome,
+        alpha: avif.alpha_item.is_some(),
+    })
+}
+
+/// Decodes the AVIF file `data` with its rotation and mirroring applied.
+pub(crate) fn decode(data: &[u8]) -> Result<DynamicImage> {
+    let decoded = avif_decode::Decoder::from_avif(data)
+        .and_then(avif_decode::Decoder::to_image)
+        .map_err(decode_error)?;
+    let mut image = match decoded {
+        Image::Rgb8(image) => DynamicImage::ImageRgb8(buffer(image.into_contiguous_buf())?),
+        Image::Rgb16(image) => DynamicImage::ImageRgb16(buffer(image.into_contiguous_buf())?),
+        Image::Rgba8(image) => DynamicImage::ImageRgba8(buffer(image.into_contiguous_buf())?),
+        Image::Rgba16(image) => DynamicImage::ImageRgba16(buffer(image.into_contiguous_buf())?),
+        Image::Gray8(image) => DynamicImage::ImageLuma8(buffer(image.into_contiguous_buf())?),
+        Image::Gray16(image) => DynamicImage::ImageLuma16(buffer(image.into_contiguous_buf())?),
+    };
+    image.apply_orientation(Properties::of_primary_item(data).orientation);
+    Ok(image)
+}
+
+/// The ICC profile in the `colr` property of the AVIF file `data`.
+pub(crate) fn icc_profile(data: &[u8]) -> Option<&[u8]> {
+    Properties::of_primary_item(data).icc_profile
+}
+
+/// The pixels `avif-decode` returns, reinterpreted without a copy as an
+/// image buffer of the same layout.
+fn buffer<T: bytemuck::Pod, P: Pixel>(
+    (pixels, width, height): (Vec<T>, usize, usize),
+) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+where
+    P::Subpixel: bytemuck::Pod,
+{
+    let samples = bytemuck::allocation::try_cast_vec(pixels).map_err(|_| layout_error())?;
+    let width = u32::try_from(width).map_err(|_| layout_error())?;
+    let height = u32::try_from(height).map_err(|_| layout_error())?;
+    ImageBuffer::from_raw(width, height, samples).ok_or_else(layout_error)
+}
+
+fn layout_error() -> Error {
+    decoding("decoded pixels do not match the image size")
+}
+
+fn decoding(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+    Error::Decode(ImageError::Decoding(DecodingError::new(
+        ImageFormatHint::Exact(image::ImageFormat::Avif),
+        message,
+    )))
+}
+
+fn unsupported(feature: &str) -> Error {
+    Error::Decode(ImageError::Unsupported(
+        UnsupportedError::from_format_and_kind(
+            ImageFormatHint::Exact(image::ImageFormat::Avif),
+            UnsupportedErrorKind::GenericFeature(feature.to_owned()),
+        ),
+    ))
+}
+
+fn parse_error(error: avif_parse::Error) -> Error {
+    match error {
+        avif_parse::Error::Io(error) => Error::Io(error),
+        avif_parse::Error::Unsupported(feature) => unsupported(feature),
+        error => decoding(error.to_string()),
+    }
+}
+
+fn decode_error(error: avif_decode::Error) -> Error {
+    match error {
+        avif_decode::Error::Io(error) => Error::Io(error),
+        avif_decode::Error::Avif(error) => parse_error(error),
+        avif_decode::Error::Unsupported(feature) => unsupported(feature),
+        error => decoding(error.to_string()),
+    }
+}
+
+/// The primary item properties `avif-parse` does not report. Properties
+/// that are missing or malformed keep their defaults.
+#[derive(Debug, PartialEq, Eq)]
+struct Properties<'a> {
+    /// `ispe`: the image's width and height.
+    size: Option<(u32, u32)>,
+    /// `irot` and `imir`, combined in the order the file lists them.
+    orientation: Orientation,
+    /// `colr` of type `prof` or `rICC`.
+    icc_profile: Option<&'a [u8]>,
+}
+
+impl<'a> Properties<'a> {
+    fn of_primary_item(file: &'a [u8]) -> Self {
+        let mut size = None;
+        let mut transform = Transform::default();
+        let mut icc_profile = None;
+        for property in primary_item_properties(file).unwrap_or_default() {
+            let body = property.body;
+            match &property.kind {
+                // A full box: version and flags, then width and height.
+                b"ispe" => size = be_u32(body, 4).zip(be_u32(body, 8)),
+                // Quarter turns anticlockwise.
+                b"irot" => {
+                    if let Some(angle) = body.first() {
+                        transform.rotate_clockwise(4 - angle % 4);
+                    }
+                }
+                // Axis 0 swaps top and bottom, axis 1 left and right
+                // (ISO/IEC 23008-12:2022 § 6.5.12; EXIF orientation 4 and
+                // 2). libheif shows axis 1 as a left-right swap too.
+                b"imir" => {
+                    if let Some(axis) = body.first() {
+                        transform.mirror(axis & 1 == 0);
+                    }
+                }
+                b"colr" => {
+                    if let Some((b"prof" | b"rICC", profile)) = body.split_first_chunk::<4>() {
+                        icc_profile = Some(profile);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            size,
+            orientation: transform.orientation(),
+            icc_profile,
+        }
+    }
+}
+
+/// Quarter turns clockwise followed by an optional left-right flip; every
+/// combination of `irot` and `imir` reduces to one of these.
+#[derive(Debug, Default, Clone, Copy)]
+struct Transform {
+    clockwise: u8,
+    flipped: bool,
+}
+
+impl Transform {
+    fn rotate_clockwise(&mut self, quarter_turns: u8) {
+        // A rotation after a flip equals the opposite rotation before it.
+        let turns = if self.flipped {
+            4 - quarter_turns % 4
+        } else {
+            quarter_turns
+        };
+        self.clockwise = (self.clockwise + turns) % 4;
+    }
+
+    /// Swaps left and right, or top and bottom when `top_to_bottom`, which
+    /// is a half turn followed by a left-right flip.
+    fn mirror(&mut self, top_to_bottom: bool) {
+        if top_to_bottom {
+            self.rotate_clockwise(2);
+        }
+        self.flipped = !self.flipped;
+    }
+
+    fn orientation(self) -> Orientation {
+        match (self.clockwise, self.flipped) {
+            (0, false) => Orientation::NoTransforms,
+            (1, false) => Orientation::Rotate90,
+            (2, false) => Orientation::Rotate180,
+            (_, false) => Orientation::Rotate270,
+            (0, true) => Orientation::FlipHorizontal,
+            (1, true) => Orientation::Rotate90FlipH,
+            (2, true) => Orientation::FlipVertical,
+            (_, true) => Orientation::Rotate270FlipH,
+        }
+    }
+}
+
+/// One ISOBMFF box: its four-character type and its payload.
+#[derive(Debug, Clone, Copy)]
+struct Atom<'a> {
+    kind: [u8; 4],
+    body: &'a [u8],
+}
+
+/// The boxes that follow one another in `data`, up to the first one that
+/// does not fit.
+fn boxes(data: &[u8]) -> impl Iterator<Item = Atom<'_>> {
+    let mut rest = data;
+    std::iter::from_fn(move || {
+        let kind = rest.get(4..8)?.try_into().ok()?;
+        let (header, size) = match be_u32(rest, 0)? {
+            0 => (8, rest.len()),
+            1 => (16, usize::try_from(be_u64(rest, 8)?).ok()?),
+            size => (8, usize::try_from(size).ok()?),
+        };
+        let body = rest.get(header..size)?;
+        rest = &rest[size..];
+        Some(Atom { kind, body })
+    })
+}
+
+fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    boxes(data)
+        .find(|atom| &atom.kind == kind)
+        .map(|atom| atom.body)
+}
+
+/// The properties (`ipco` entries) the `ipma` box associates with the
+/// primary item (`pitm`), in the order it lists them.
+fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
+    // `meta`, `pitm`, and `ipma` are full boxes: version and flags first.
+    let meta = find(file, b"meta")?.get(4..)?;
+    let pitm = find(meta, b"pitm")?;
+    let primary = match pitm.first()? {
+        0 => u32::from(be_u16(pitm, 4)?),
+        _ => be_u32(pitm, 4)?,
+    };
+    let iprp = find(meta, b"iprp")?;
+    let container: Vec<Atom<'_>> = boxes(find(iprp, b"ipco")?).collect();
+    let ipma = find(iprp, b"ipma")?;
+    let wide_ids = *ipma.first()? >= 1;
+    let index_size = if ipma.get(3)? & 1 == 1 { 2 } else { 1 };
+
+    let mut at = 8;
+    for _ in 0..be_u32(ipma, 4)? {
+        let item = if wide_ids {
+            at += 4;
+            be_u32(ipma, at - 4)?
+        } else {
+            at += 2;
+            u32::from(be_u16(ipma, at - 2)?)
+        };
+        let count = usize::from(*ipma.get(at)?);
+        let associations = ipma.get(at + 1..at + 1 + count * index_size)?;
+        at += 1 + count * index_size;
+        if item != primary {
+            continue;
+        }
+        let properties = associations
+            .chunks_exact(index_size)
+            .filter_map(|association| {
+                // The top bit marks essential properties; the rest is a
+                // one-based index into `ipco`, 0 meaning none.
+                let index = match association {
+                    [high, low] => usize::from(u16::from_be_bytes([high & 0x7F, *low])),
+                    [index] => usize::from(index & 0x7F),
+                    _ => 0,
+                };
+                container.get(index.checked_sub(1)?).copied()
+            })
+            .collect();
+        return Some(properties);
+    }
+    None
+}
+
+fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use image::{GenericImageView, RgbImage};
+
+    use super::*;
+
+    // Fixtures made once with ImageMagick 7.1.2-21 (libheif 1.21.2). The
+    // quadrant images are 64 × 48: red top-left, lime bottom-right, blue
+    // elsewhere; libheif writes the requested orientation as `irot`/`imir`:
+    //
+    //   magick -size 64x48 xc:blue -fill red -draw "rectangle 0,0 31,23" \
+    //     -fill lime -draw "rectangle 32,24 63,47" -alpha off \
+    //     -orient TopLeft|TopRight|RightBottom -quality 70 out.avif
+    //   magick -size 32x32 xc:none -fill "rgba(255,0,0,1)" \
+    //     -draw "circle 16,16 16,6" -quality 70 alpha.avif
+    pub(crate) const QUADRANTS: &[u8] = include_bytes!("../fixtures/quadrants.avif");
+    pub(crate) const MIRRORED: &[u8] = include_bytes!("../fixtures/quadrants-mirrored.avif");
+    pub(crate) const TRANSVERSE: &[u8] = include_bytes!("../fixtures/quadrants-transverse.avif");
+    pub(crate) const ALPHA: &[u8] = include_bytes!("../fixtures/alpha.avif");
+
+    /// The dominant channel of a pixel: 'r', 'g', or 'b'.
+    fn hue(image: &DynamicImage, x: u32, y: u32) -> char {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        if r > 200 && g < 60 && b < 60 {
+            'r'
+        } else if g > 200 && r < 60 && b < 60 {
+            'g'
+        } else if b > 200 && r < 60 && g < 60 {
+            'b'
+        } else {
+            '?'
+        }
+    }
+
+    /// Top-left, top-right, bottom-left, and bottom-right hues.
+    fn corners(image: &DynamicImage) -> String {
+        let (right, bottom) = (image.width() - 1, image.height() - 1);
+        [(0, 0), (right, 0), (0, bottom), (right, bottom)]
+            .into_iter()
+            .map(|(x, y)| hue(image, x, y))
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_header_without_decoding() {
+        let header = read_header(QUADRANTS).unwrap();
+        assert_eq!(
+            header,
+            Header {
+                width: 64,
+                height: 48,
+                orientation: Orientation::NoTransforms,
+                // ImageMagick's Q16 build writes 12-bit AVIF.
+                bit_depth: 12,
+                monochrome: false,
+                alpha: false,
+            }
+        );
+        assert_eq!(
+            read_header(MIRRORED).unwrap().orientation,
+            Orientation::FlipHorizontal
+        );
+        let transverse = read_header(TRANSVERSE).unwrap();
+        assert_eq!((transverse.width, transverse.height), (64, 48));
+        assert_eq!(transverse.orientation, Orientation::Rotate270FlipH);
+        assert!(read_header(ALPHA).unwrap().alpha);
+    }
+
+    #[test]
+    fn decodes_with_the_orientation_libheif_shows() {
+        // Corners as `magick file.avif` (libheif) decodes them.
+        let plain = decode(QUADRANTS).unwrap();
+        assert_eq!(plain.dimensions(), (64, 48));
+        assert_eq!(corners(&plain), "rbbg");
+
+        let mirrored = decode(MIRRORED).unwrap();
+        assert_eq!(mirrored.dimensions(), (64, 48));
+        assert_eq!(corners(&mirrored), "brgb");
+
+        let transverse = decode(TRANSVERSE).unwrap();
+        assert_eq!(transverse.dimensions(), (48, 64));
+        assert_eq!(corners(&transverse), "gbbr");
+    }
+
+    #[test]
+    fn decodes_alpha() {
+        let image = decode(ALPHA).unwrap();
+        assert!(image.color().has_alpha());
+        assert!(image.get_pixel(0, 0)[3] < 8);
+        let center = image.get_pixel(16, 16);
+        assert!(center[3] > 247 && hue(&image, 16, 16) == 'r', "{center:?}");
+    }
+
+    #[test]
+    fn damaged_files_are_errors() {
+        let truncated = [&QUADRANTS[..QUADRANTS.len() / 2], &QUADRANTS[..40]];
+        for data in truncated.into_iter().chain([&b"\0\0\0\x0cftypavif"[..]]) {
+            assert!(read_header(data).is_err());
+            assert!(decode(data).is_err());
+        }
+    }
+
+    /// An ISOBMFF box.
+    fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A file whose `meta` box lists `properties`, associates item 2 with
+    /// none of them and the primary item 1 with `indices` (one-based, the
+    /// top bit marking essential ones).
+    fn with_properties(properties: &[Vec<u8>], indices: &[u8]) -> Vec<u8> {
+        let mut ipma = vec![0, 0, 0, 0, 0, 0, 0, 2]; // version 0, two entries
+        ipma.extend_from_slice(&[0, 2, 1, 1]); // item 2: one property
+        ipma.extend_from_slice(&[0, 1, u8::try_from(indices.len()).unwrap()]);
+        ipma.extend_from_slice(indices);
+        let mut iprp = atom(b"ipco", &properties.concat());
+        iprp.extend(atom(b"ipma", &ipma));
+
+        let mut meta = vec![0; 4]; // version and flags
+        meta.extend(atom(b"hdlr", &[0; 24]));
+        meta.extend(atom(b"pitm", &[0, 0, 0, 0, 0, 1]));
+        meta.extend(atom(b"iprp", &iprp));
+        let mut file = atom(b"ftyp", b"avif\0\0\0\0mif1avif");
+        file.extend(atom(b"meta", &meta));
+        file
+    }
+
+    #[test]
+    fn reads_the_primary_item_properties() {
+        let ispe = atom(b"ispe", &[0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 20]);
+        let irot = atom(b"irot", &[1]); // a quarter turn anticlockwise
+        let imir = atom(b"imir", &[0]); // top and bottom swap
+        let mut colr = b"prof".to_vec();
+        colr.extend_from_slice(b"ICC bytes");
+        let colr = atom(b"colr", &colr);
+
+        let file = with_properties(&[ispe, irot, imir, colr], &[0x81, 2, 3, 0, 4, 9]);
+        let properties = Properties::of_primary_item(&file);
+        assert_eq!(properties.size, Some((30, 20)));
+        // Turning anticlockwise and then flipping top and bottom equals
+        // turning clockwise and then flipping left and right.
+        assert_eq!(properties.orientation, Orientation::Rotate90FlipH);
+        assert_eq!(properties.icc_profile, Some(&b"ICC bytes"[..]));
+
+        let nclx = atom(b"colr", b"nclx\0\x01\0\x0d\0\x06\x80");
+        let file = with_properties(&[nclx], &[1]);
+        assert_eq!(
+            Properties::of_primary_item(&file),
+            Properties {
+                size: None,
+                orientation: Orientation::NoTransforms,
+                icc_profile: None,
+            }
+        );
+        assert_eq!(Properties::of_primary_item(b"").size, None);
+    }
+
+    #[test]
+    fn transforms_compose_like_the_operations_they_stand_for() {
+        #[derive(Clone, Copy, Debug)]
+        enum Step {
+            /// `irot`: quarter turns anticlockwise.
+            Rotate(u8),
+            /// `imir`: axis 0 swaps top and bottom, 1 left and right.
+            Mirror(u8),
+        }
+        let steps = [
+            Step::Rotate(1),
+            Step::Rotate(2),
+            Step::Rotate(3),
+            Step::Mirror(0),
+            Step::Mirror(1),
+        ];
+        let start = DynamicImage::ImageRgb8(RgbImage::from_fn(3, 2, |x, y| {
+            image::Rgb([x as u8, y as u8, 0])
+        }));
+        for first in steps {
+            for second in steps {
+                let mut transform = Transform::default();
+                let mut expected = start.clone();
+                for step in [first, second] {
+                    match step {
+                        Step::Rotate(turns) => {
+                            transform.rotate_clockwise(4 - turns);
+                            for _ in 0..turns {
+                                expected = expected.rotate270();
+                            }
+                        }
+                        Step::Mirror(axis) => {
+                            transform.mirror(axis == 0);
+                            expected = if axis == 0 {
+                                expected.flipv()
+                            } else {
+                                expected.fliph()
+                            };
+                        }
+                    }
+                }
+                let mut actual = start.clone();
+                actual.apply_orientation(transform.orientation());
+                assert_eq!(actual, expected, "{first:?} then {second:?}");
+            }
+        }
+    }
+}

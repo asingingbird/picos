@@ -220,11 +220,18 @@ implementation.
 
 | Data | Location | Format |
 |---|---|---|
-| Settings | OS config directory | JSON with a schema version, migrated on load |
+| Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
 | Window state | OS config directory | `tauri-plugin-window-state` |
-| Recent files | OS data directory | JSON, capped list |
-| Thumbnail cache | OS cache directory | WebP files keyed by a BLAKE3 hash of path, size, and modification time; capped size, least-recently-used eviction |
+| Recent files | OS data directory, `recent.json` | `{ "version": 1, "paths": [...] }`, newest first, deduplicated, capped at 20. Paths that no longer exist stay (a removable drive may come back) but are not offered. Written atomically. |
+| Thumbnail cache | OS cache directory, `thumbnails/` | One file per thumbnail (longest side 256 px; JPEG at quality 80, or PNG for images with alpha — the `image` crate encodes WebP only losslessly), named by a BLAKE3 hash of the path, size, modification time, side, and a cache-format version. 128 MB budget; over it, the least recently used files go until 90 % is left, with each file's modification time recording its last use so the order survives restarts. |
 | Models | OS data directory | ONNX files with a SHA-256 manifest |
+
+Every write goes to a temporary file that is flushed, then renamed over
+the old one. Setting `PICOS_PROFILE_DIR` moves all of the above, and the
+webview's own data on Windows and Linux, into `$PICOS_PROFILE_DIR/{config,
+data,cache,webview}`; tests, benchmarks, and the end-to-end suite use it so
+they never touch the user's profile. WKWebView on macOS ignores the webview
+part.
 
 ## 6. Subsystems
 
@@ -245,15 +252,24 @@ sequenceDiagram
 ```
 
 1. **Probe.** Rust reads the header only: format, dimensions, EXIF
-   orientation, embedded color profile, frame count.
+   orientation, and whether a GIF or WebP is animated (a GIF's block
+   structure is walked for a second image without decoding it; a WebP's
+   VP8X header carries an animation flag). The info panel's details (EXIF,
+   color profile, channels, frame count) come from a separate
+   `image_metadata` command, read only when the panel is open.
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
-   else (TIFF, HEIC, RAW, JPEG XL, and AVIF until its support is confirmed in
-   all three webviews) is decoded in Rust and served as a fast-compression
-   PNG. WKWebView (macOS 27.2) and WebView2 (158) decode AVIF, but Ubuntu
-   22.04's WebKitGTK is built without it **[verified, [p0.md](perf/p0.md)]**,
-   so AVIF stays in Rust unless the transport is chosen per platform
-   **[to decide]**. In P0, raw RGBA
+   else (TIFF, AVIF, and later HEIC, RAW, JPEG XL) is decoded in Rust and
+   served as a fast-compression PNG. AVIF is decoded in Rust on every OS
+   (`avif-decode` over `rav1d`): WKWebView (macOS 27.2) and WebView2 (158)
+   decode it, but Ubuntu 22.04's WebKitGTK is built without it **[verified,
+   [p0.md](perf/p0.md)]**, and thumbnails and metadata need a Rust decoder
+   anyway. AVIF grids, image sequences, and files whose main brand is not
+   `avif` are not supported (`avif-parse` refuses them); the `clap` crop is
+   ignored. picos reads AVIF's `irot`, `imir`, and `colr` boxes itself,
+   because neither crate does. An animated GIF or WebP is always served as
+   its original file, even when it is larger than the window, so the
+   webview plays it. In P0, raw RGBA
    drawn through `createImageBitmap` was only 6 % faster for a 24 MP TIFF on
    WebView2 while moving 65 % more bytes, so PNG keeps a single `<img>` path
    for every format at display size ([measurements](perf/p0.md)). On
@@ -265,7 +281,10 @@ sequenceDiagram
    Full resolution loads only when zooming past that size. In P0 the
    rendition reached the screen in 154 ms against 132 ms for the original
    24 MP JPEG, but the original costs the webview a 96 MB bitmap instead of
-   about 10 MB, so the rendition stays.
+   about 10 MB, so the rendition stays. Decoding JPEGs at reduced scale
+   (`jpeg-decoder`'s 1/2 to 1/8 IDCT scaling) was measured in P1 and was no
+   faster than zune-jpeg's full decode plus Lanczos3, so it is not used
+   ([p1.md](perf/p1.md)).
 4. **Full resolution.** Zooming past the display rendition swaps in the
    original for formats the webview decodes. Formats decoded in Rust get
    512-pixel tiles of the visible region instead, cut from the decoded image
@@ -298,19 +317,53 @@ sequenceDiagram
    running finishes and is dropped. After an image shows, its neighbors ±2
    are decoded ahead ([measurements](perf/p1.md)).
 7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
-   sRGB with `lcms2`. For natively decoded formats the webview applies the
-   embedded profile. WKWebView on macOS 27.2 and WebView2 158 on Windows do
-   so for JPEG, PNG, WebP, and AVIF, matching LittleCMS within 3 levels;
-   Ubuntu 22.04's WebKitGTK does so for JPEG and PNG but ignores profiles in
-   WebP **[verified, [p0.md](perf/p0.md)]**. On Linux a WebP with an
-   embedded profile is therefore shown unconverted unless Rust decodes it
-   **[to decide]**.
+   sRGB with `lcms2` **[not built yet: today the PNG and JPEG renditions
+   Rust encodes, including display renditions of JPEGs larger than the
+   window, carry no profile, so a wide-gamut photo shows its colors as sRGB
+   until zoom swaps in the original]**. For natively decoded formats the
+   webview applies the embedded profile. WKWebView on macOS 27.2 and
+   WebView2 158 on Windows do so for JPEG, PNG, WebP, and AVIF, matching
+   LittleCMS within 3 levels; Ubuntu 22.04's WebKitGTK does so for JPEG and
+   PNG but ignores profiles in WebP **[verified, [p0.md](perf/p0.md)]**. On
+   Linux a WebP with an embedded profile is therefore shown unconverted
+   unless Rust decodes it **[to decide]**.
 8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
+9. **Rotate and flip** change the view only, never the file; every image
+   opens upright. The orientation is quarter turns plus a mirror, applied as
+   a CSS `matrix()` after the view's translate and scale, so zoom, pan, fit,
+   fill, and tiles all work on the turned image
+   (`features/viewer/orientation.ts`). A turn keeps the fit or fill mode, or
+   else the zoom and the point at the window's center. Saving a rotation is
+   P2's `Rotate90` and `Flip` operations.
+10. **Full screen** hides the title bar and the filmstrip, and the pointer
+    with the HUD when it rests; the title bar slides in while the pointer
+    is at the top edge. `Esc` leaves. The slideshow enters full screen
+    (and leaves it when it entered it), advances every
+    `slideshowSeconds` (Settings, 2–60 s, default 4) counted from when each
+    image reaches the screen, wraps at the end of the folder, pauses on
+    `Space`, and stops on `Esc` or when full screen ends.
+11. **Filmstrip and thumbnails.** The filmstrip (72 px, along the bottom)
+    lists the folder from `list_folder`, whose entries carry a thumbnail ID
+    per file version, served by `picos://…/thumb/{id}` from the disk cache
+    (§5.7). It is virtualized, mounting only the visible cells plus four on
+    each side, and a cell asks for its thumbnail only once scrolling has
+    settled for 120 ms or it has been on screen for 150 ms. Rust generates
+    at most max(1, min(3, cores / 2)) thumbnails at once and merges
+    concurrent requests for the same one.
+12. **Info panel** (280 px, at the right): file (name, kind, dimensions,
+    size, modified, folder), camera, exposure, date taken, color (profile,
+    channels, bit depth, alpha), animation frames, GPS location, artist,
+    copyright, software; empty sections are hidden. It keeps the previous
+    image's details until the new ones arrive, and after 200 ms shows the
+    new file's basics alone. EXIF comes from `kamadak-exif`; the ICC
+    profile's description is parsed by picos (`desc` in version 2, `mluc`
+    in version 4).
 
 | Format | Decoder | Phase |
 |---|---|---|
 | JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO, SVG | Webview (Rust for thumbnails and edits) | P1 |
-| TIFF, AVIF | Rust (`image` crate) | P1 |
+| TIFF | Rust (`image` crate) | P1 |
+| AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
 | JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0) | P5 |
 | HEIC / HEIF | `libheif-rs` (MIT) over libheif (LGPL); HEVC patent exposure — see §12 | P5 |
 | RAW (display only) | `rawler` (LGPL-2.1); show the embedded preview first, full decode on demand | P5 |
@@ -479,27 +532,36 @@ only on the NPU of Copilot+ PCs **[verified]**.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ● ● ●   ‹  ›   IMG_0231.jpg   6000 × 4000          ⌕   ⓘ   ✎   ⋯ │ title bar, 44 px, draggable
+│ ● ● ●   ▭   IMG_0231.jpg   6000 × 4000 · 3 of 24       ⌕   ⓘ   ⋯ │ title bar, 44 px, draggable
 ├────────────────────────────────────────────────────┬─────────────┤
-│                                                    │  Inspector  │
-│                                                    │  280 px     │
-│                    image canvas                    │  (edit      │
-│                                                    │   modes     │
-│                                                    │   only)     │
+│                                                    │  Info panel │
+│                                                    │  280 px,    │
+│                    image canvas                    │  toggled    │
+│                                                    │  (`I`); the │
+│                                                    │  inspector  │
+│                                                    │  in edit    │
+│                                                    │  modes (P2) │
 │          ┌────────────────────────────────┐        │             │
-│          │  −  100 %  +   ⤢   ⟲   ✂   ✎  ⋯ │        │             │ floating HUD, auto-hides
+│          │  ‹  −  100 %  +  ⤢  ⟳  ›       │        │             │ floating HUD, auto-hides
 │          └────────────────────────────────┘        │             │
 ├────────────────────────────────────────────────────┴─────────────┤
-│  ▢  ▢  ▢  ▣  ▢  ▢  ▢  ▢  ▢                                       │ filmstrip, 72 px, optional
+│  ▢  ▢  ▢  ▣  ▢  ▢  ▢  ▢  ▢                                       │ filmstrip, 72 px, toggled (`T`)
 └──────────────────────────────────────────────────────────────────┘
 ```
+
+The title bar holds Open (▭) at the leading edge and, at the trailing edge,
+the command palette (⌕), the info panel toggle (ⓘ), and the ⋯ menu with the
+remaining actions; the HUD carries previous, zoom, fit or fill, rotate, and
+next. In full screen the title bar, the filmstrip, and the info panel step
+aside (§6.1, item 10).
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
   native traffic lights at the left; picos draws everything else. On macOS
   27.2 dragging the bar, double-clicking it to zoom, and the three buttons
-  work, the buttons are centered on the 44 pt bar, and in full screen, where
-  macOS hides them, the bar drops their inset **[verified in P0]**.
+  work, the buttons are centered on the 44 pt bar **[verified in P0]**. In
+  full screen picos's bar is hidden and slides in at the top edge, over
+  which macOS shows the traffic lights itself **[to verify on a Mac]**.
 - **Windows:** the native title bar, with the system's minimize, maximize,
   and close buttons, sits above picos's bar. picos's own buttons lost
   Windows 11's Snap Layouts flyout: Windows shows it only when the window
@@ -530,9 +592,24 @@ components never hard-code values.
 | `--text` | `#1D1D1F` | `#F5F5F7` |
 | `--text-secondary` | `#6E6E73` | `#98989D` |
 | `--text-tertiary` | `#A1A1A6` | `#636366` |
-| `--accent` (default; user-selectable) | `#007AFF` | `#0A84FF` |
+| `--accent` (Settings: blue, purple, pink, red, orange, yellow, green, graphite — Apple's system colors, each with a light and a dark value) | `#007AFF` | `#0A84FF` |
 | `--success` / `--warning` / `--danger` | `#34C759` / `#FF9F0A` / `#FF3B30` | `#30D158` / `#FF9F0A` / `#FF453A` |
-| `--canvas` (behind the image; user-selectable: black, dark, light, checkerboard) | `#F5F5F7` | `#000000` |
+| `--on-accent` (text on the accent: white, or black where white falls below 3:1, e.g. on yellow) | `#FFFFFF` | `#FFFFFF` |
+| `--canvas` (behind the image; a `background` value, since one choice is a pattern; Settings: auto, black, dark gray `#1C1C1E`, light gray `#F5F5F7`, an 8 px checkerboard) | `#F5F5F7` | `#000000` |
+
+**Theme** — Settings → Appearance: system, light, or dark. `<html
+data-theme>` holds the choice, and `system` follows
+`prefers-color-scheme`, so the dark palette appears twice in
+`tokens.css` and both copies must stay the same. The native window theme
+(`setTheme`) follows too, so Windows' title bar and macOS's traffic lights
+match. The settings load before the first frame, so the window never
+flashes the wrong theme.
+
+**UI scale** — Settings → Appearance: 90–130 % in steps of 10, as
+`--ui-scale`. Type, spacing, radii, control heights, and `--icon-size`
+(16 px scaled) are `calc(<px> * var(--ui-scale))`; the 44 px title bar
+(where macOS places its traffic lights), hairlines, durations, and the
+image canvas do not scale.
 
 **Typography** — Inter, bundled (`@fontsource-variable/inter`, OFL-1.1
 **[verified]**). Numbers that change (zoom, dimensions) use tabular figures.
@@ -572,24 +649,35 @@ CommandPalette, Kbd.
 ### 7.5 Keyboard shortcuts
 
 `Mod` is ⌘ on macOS and Ctrl on Windows and Linux. Every shortcut is
-rebindable in Settings.
+rebindable in Settings → Shortcuts, which also lists them all (`?` opens it).
+The actions, their default chords, and the command palette's entries come
+from one registry, `app/src/lib/shortcuts.ts`; a rebinding replaces an
+action's defaults with one chord or with none. Taking a chord another
+action uses asks first, then removes that chord from the other action.
+Single-letter shortcuts never fire while typing in a field, a menu, or a
+dialog.
 
-| Action | Shortcut |
-|---|---|
-| Open | `Mod+O` |
-| Next / previous image | `→` / `←` |
-| First / last in folder | `Home` / `End` |
-| Zoom in / out | `+` / `−` |
-| Fit, then fill / actual size | `0` (again: fill) / `1` |
-| Fullscreen | `F` |
-| Rotate right / left | `R` / `Shift+R` |
-| Crop / annotate | `C` / `A` |
-| Copy image | `Mod+C` |
-| Save / Export | `Mod+S` / `Mod+Shift+S` |
-| Undo / redo | `Mod+Z` / `Mod+Shift+Z` |
-| Move to trash | `Mod+Backspace` (macOS), `Delete` (Windows, Linux) |
-| Command palette | `Mod+K` |
-| Screenshot (global) | None by default; the user sets it when enabling the feature |
+| Action | Shortcut | Phase |
+|---|---|---|
+| Open | `Mod+O` | P1 |
+| Next / previous image | `→` / `←` | P1 |
+| First / last in folder | `Home` / `End` | P1 |
+| Zoom in / out | `+` (or `=`) / `−` | P1 |
+| Fit, then fill / actual size | `0` (again: fill) / `1` | P1 |
+| Rotate right / left (the view only) | `R` / `Shift+R` | P1 |
+| Flip horizontal / vertical (the view only) | `H` / `V` | P1 |
+| Full screen; leave it | `F`; `Esc` | P1 |
+| Slideshow; pause; stop | `S`; `Space`; `Esc` | P1 |
+| Info panel / filmstrip | `I` / `T` | P1 |
+| Copy image / copy path | `Mod+C` / `Mod+Shift+C` | P1 |
+| Show in Finder / File Explorer / folder | None by default | P1 |
+| Move to trash | `Mod+Backspace` (macOS), `Delete` (Windows, Linux) | P1 |
+| Command palette | `Mod+K` | P1 |
+| Settings / keyboard shortcuts | `Mod+,` / `?` | P1 |
+| Crop / annotate | `C` / `A` | P2, P3 |
+| Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
+| Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
+| Screenshot (global) | None by default; the user sets it when enabling the feature | P4 |
 
 ### 7.6 Accessibility
 
@@ -619,14 +707,14 @@ bytes.
 
 | Metric | Target | Windows (P0 unless noted) | macOS (P0) |
 |---|---|---|---|
-| Installer size, without models | ≤ 15 MB | 2.68 MiB | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
-| Cold start to a visible window | ≤ 500 ms | 299 ms | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
-| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms | 122 ms |
-| Next image when prefetched | ≤ 50 ms | 1.3 ms | 2 ms |
-| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
-| Memory of the picos process | ≤ 50 MB private | 10 MB | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
-| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB | 269–272 MB after the same fix; 382–387 MB before it |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 410–500 MB in P1, met; most in WebContent, 99 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
+| Installer size, without models | ≤ 15 MB | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
+| Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
+| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms |
+| Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms |
+| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
+| Memory of the picos process | ≤ 50 MB private | 10 MB; 12 MB in P1 at rest, 242 MB at peak while three thumbnails decode | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 410–500 MB in P1 (24 JPEGs, before the filmstrip), met; most in WebContent, 99 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
@@ -665,9 +753,15 @@ is still to be measured.
 
 - **Least privilege.** Tauri capabilities grant each window only the commands
   it needs; capture overlays and pin windows cannot touch the file system.
-- **Content Security Policy** forbids remote content and `eval`.
+- **Content Security Policy** forbids remote content and `eval`. Its one
+  remote origin is `https://api.github.com` in `connect-src`, for the
+  update check.
 - **The `picos://` protocol** serves only resource IDs registered for files
-  the user opened; it never accepts a path.
+  the user opened, and thumbnail IDs for the files `list_folder` listed next
+  to them; it never accepts a path. File actions (copy, reveal, trash) take
+  the same IDs. The JavaScript side may open only
+  `https://github.com/asingingbird/picos/*` in the browser
+  (`opener:allow-open-url`, scoped).
 - **Untrusted input.** Every image file is untrusted. Decoders run with size
   and memory limits to stop decompression bombs. The C libraries behind some
   formats (libheif, Little CMS) are the main attack surface, so the decoders
@@ -683,15 +777,24 @@ is still to be measured.
 ### 8.3 Privacy
 
 - No telemetry or analytics.
-- Network requests: the update check (the user chooses on first run) and
-  model downloads (only after the user confirms). Nothing else.
+- Network requests: the update check and model downloads (only after the
+  user confirms). Nothing else. The update check asks once, on the first
+  launch (a card, "Check for updates automatically?"); when allowed, each
+  launch fetches `api.github.com/repos/asingingbird/picos/releases/latest`
+  4 s after start (10 s timeout, failures silent) and, if its tag is newer,
+  shows a toast that opens the release page. Settings → General turns it on
+  or off. Installing updates is P6's updater.
 - Logs stay on the local disk; the user can attach them to a GitHub issue.
 
 ### 8.4 Reliability
 
 - Atomic writes (temporary file, then rename).
-- "Delete" moves files to the OS trash (`trash` crate).
-- Settings carry a schema version and migrate forward on load.
+- "Delete" moves files to the OS trash (`trash` crate) after a
+  confirmation that names the file; its button starts focused, so Return
+  confirms and Escape cancels. A toast names the file afterwards.
+- Settings carry a schema version and migrate forward on load. Changes are
+  saved 300 ms after the last one, and a pending change is saved before the
+  window closes.
 
 ## 9. Platform support
 
@@ -718,6 +821,7 @@ picos is hosted on GitHub. GitHub Actions builds, tests, and releases it.
 | Tauri CLI / API | 2.13.0 | `@tauri-apps/cli`, `@tauri-apps/api` |
 | Svelte / Vite | 5.60.2 / 8.4.1 | With `@sveltejs/vite-plugin-svelte` 7.3.3 |
 | TypeScript | 6.0.3 | `svelte-check` 4.7.9 accepts `^5 \|\| ^6` only; move to 7 once it does |
+| NASM | 2.x or 3.x on `PATH` for x86_64 builds | `rav1d` (AVIF) assembles its x86 code with it; Arm builds do not need it. CI installs it (apt on Linux, the official zip checked by SHA-256 on Windows, Homebrew for the Intel macOS target). On the Windows development PC it is the portable zip in `%LOCALAPPDATA%\picos-dev\nasm`, put on `PATH` per shell |
 
 Versions are the npm and crates.io releases current on 2026-12-07. Project
 scripts:
@@ -727,6 +831,7 @@ scripts:
 | `bun run dev` | `tauri dev` with hot reload |
 | `bun run check` | `cargo fmt --check`, `cargo clippy -D warnings`, `svelte-check` |
 | `bun run test` | `cargo test` and `vitest` |
+| `bun run test:e2e` | Builds the e2e binary and runs the WebdriverIO suite (§10.2) |
 | `bun run build` | `tauri build` for the current OS |
 
 ### 10.2 Testing
@@ -739,14 +844,14 @@ scripts:
 | Fuzzing | `cargo-fuzz`, scheduled | Decoders and metadata parsers |
 | Frontend logic | `vitest`, `svelte-check` | State classes, IPC wrappers, types |
 | UI components | Playwright against the Vite dev server with Tauri's IPC mocks | Design-system components and views in Chromium and WebKit, the engine families behind the desktop webviews |
-| End to end | WebdriverIO with the Tauri service | Real app on all three OSes. Its embedded WebDriver plugin is what makes macOS work; `tauri-driver` alone supports only Windows and Linux **[verified]**. The plugin is compiled into test builds only. |
+| End to end | WebdriverIO 10.2 with `@wdio/tauri-service` 2.0.0-next.1 and the embedded WebDriver plugin `tauri-plugin-wdio-webdriver` 2.0.0-next.1 | Real app on all three OSes, through the embedded provider everywhere: it is what makes macOS work (`tauri-driver` alone supports only Windows and Linux **[verified]**), and it needs no msedgedriver or WebKitWebDriver. The plugin is compiled in only with the `e2e` cargo feature. The pre-releases are needed because plugin 1.5.1 links GTK 0.18 while Tauri 2.13 links 0.19. `e2e/run.ts` builds into `target/e2e` with the identifier `io.github.asingingbird.picos.e2e` (the single-instance lock is keyed on it, so a running picos cannot swallow the test's launch), generates fixtures at run time, and launches the app once per scenario with a fresh `PICOS_PROFILE_DIR`. Specs read expected text from the message catalogs, so they pass in either language. |
 
 ### 10.3 GitHub Actions workflows
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
 | `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. |
-| `e2e.yml` | Pull requests to `main`, nightly | WebdriverIO end-to-end tests on the three OSes |
+| `e2e.yml` | Push to `main`, pull requests, nightly (03:17 UTC), manual | WebdriverIO end-to-end tests on the three OSes (Linux under Xvfb); uploads `target/e2e/logs` on failure |
 | `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
 | `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
@@ -794,6 +899,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Resize | `fast_image_resize` | 6.2.0 | MIT OR Apache-2.0 |
 | EXIF read | `kamadak-exif` | 0.6.2 | BSD-2-Clause |
+| AVIF decode | `avif-decode` over `rav1d` (a Rust port of dav1d) and `avif-parse` | 3.0.0, 1.1.0, 2.1.0 | BSD-3-Clause, BSD-2-Clause, **MPL-2.0** (file-level copyleft: its source, as published on crates.io, stays available; picos does not modify it) |
+| YUV to RGB (via `avif-decode`) | `yuv` | 0.8.21 | BSD-3-Clause OR Apache-2.0 |
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
 | Color management | `lcms2` | 6.3.0 | MIT (wraps Little CMS, MIT) |
 | 2D rendering | `tiny-skia` | 0.12.0 | BSD-3-Clause |
@@ -815,6 +922,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Icons | `@lucide/svelte` | 1.88.0 | ISC |
 | Font | `@fontsource-variable/inter` | 5.3.1 | OFL-1.1 |
 | Tests | `vitest`, `@playwright/test` | 5.1.2, 1.65.2 | MIT, Apache-2.0 |
+| End-to-end tests (dev only) | `webdriverio` and `@wdio/*`, `@wdio/tauri-service`, `tauri-plugin-wdio-webdriver` | 10.2.0, 2.0.0-next.1, 2.0.0-next.1 | MIT |
+| Reduced-scale JPEG measurement (dev only) | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |
 
 ## 12. Risks
 
@@ -830,6 +939,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | R8 | `tauri-specta` or TypeScript 7 does not work with the current tooling | **Resolved in P0:** `tauri-specta` stable targets Tauri 1; `svelte-check` rejects TypeScript 7 | Hand-written IPC types; TypeScript pinned to 6.0 | P0 |
 | R9 | Losing the updater signing key | Tauri docs: updates cannot be published to existing installs without it | Offline backup; documented recovery procedure | P6 |
 | R10 | Scope creep toward a full editor | — | The non-goals in §2 | Ongoing |
+| R11 | The end-to-end harness depends on pre-releases | `tauri-plugin-wdio-webdriver` 1.5.1 cannot link with Tauri 2.13 (GTK 0.18 against 0.19), so the suite pins 2.0.0-next.1 of the plugin and the service | Test builds only, behind the `e2e` feature; move to the stable 2.x releases when they ship | P1 |
+| R12 | AVIF makes every x86_64 build need NASM and adds 3.6 MB to the binary | `rav1d`'s default `asm` feature, which `avif-decode` enables on x86; [p1.md](perf/p1.md) | NASM installed in every workflow; the installer is 4.2 MiB against the 15 MB budget | P1 |
 
 ## 13. Open decisions
 
@@ -842,4 +953,6 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Code signing at launch | None / macOS only / both | Decide before P6 |
 | HEIC and RAW support | Built in / optional download / skip | Optional, after the license and patent review |
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
-| Update checks | On by default / ask on first run | Ask on first run |
+| Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |
+| AVIF transport | The webview where it decodes AVIF / Rust everywhere | Rust everywhere, as the P1 roadmap item says; built in P1 (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
+| Two-finger trackpad scroll | Zoom (today, like the wheel) / pan, as in Preview | Open: see §6.1, item 5 |

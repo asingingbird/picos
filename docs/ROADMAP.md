@@ -102,8 +102,9 @@ Viewer:
 - [ ] File associations, "Open with", command-line arguments, single instance.
       Built: a file or folder from the command line or a second launch
       (the second process hands over and exits), macOS "Opened" events,
-      and associations for the seven formats in `tauri.conf.json`. Checked
-      on Windows from the command line, and on macOS 27.2: Finder's Open
+      and associations for the formats in `tauri.conf.json` (eight since
+      AVIF joined in P1). Checked on Windows from the command line, and on
+      macOS 27.2: Finder's Open
       With lists picos for all seven formats without making it the default,
       opens the file at its place in the folder whether or not picos runs
       (a running picos switches its one window), and a folder, a file from
@@ -120,22 +121,62 @@ Viewer:
       events posted through the system's event tap: the same, plus a pinch
       through WebKit's gesture events ([p1.md](perf/p1.md)). A pinch on a
       physical trackpad, on macOS and on Linux, is still to check.
-- [ ] Rotate and flip the view; fullscreen; slideshow.
-- [ ] Filmstrip backed by the disk thumbnail cache (§5.7).
-- [ ] Info panel: dimensions, file size, EXIF, color profile.
-- [ ] Animated GIF and WebP; TIFF and AVIF through Rust.
-- [ ] Copy image or path, reveal in folder, move to trash, recent files.
-- [ ] Settings: theme, accent, canvas color, UI scale, update-check choice.
-- [ ] Command palette and the shortcut table (§7.5).
-- [ ] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`.
+- [x] Rotate and flip the view; full screen; slideshow (§6.1, items 9–10).
+      Unit tests for the orientation geometry (all eight orientations), the
+      tiles under a turned view, and the slideshow timer; the end-to-end
+      suite turns, mirrors, and moves on to an upright next image on
+      Windows. Full screen and the slideshow were checked by hand only in
+      Chromium with the IPC faked; on macOS, full screen is on the Mac list.
+- [x] Filmstrip backed by the disk thumbnail cache (§5.7, §6.1 item 11).
+      Thumbnails: 0.66 s cold and 2–9 ms warm for 20 of the 24 MP JPEGs
+      ([p1.md](perf/p1.md)); a folder of 5,000 entries mounts at most 30
+      cells (Chromium, IPC faked); the end-to-end suite loads them and
+      selects by click on Windows.
+- [x] Info panel: dimensions, file size, EXIF, color profile (§6.1,
+      item 12). EXIF, ICC names, CMYK, and frame counts were checked against
+      ImageMagick on real files; the end-to-end suite reads a generated
+      EXIF JPEG's model and exposure on Windows.
+- [x] Animated GIF and WebP; TIFF and AVIF through Rust (§6.1, item 2).
+      Frame detection matched ImageMagick on real GIF and WebP files; the
+      end-to-end suite plays a GIF larger than the window and opens an
+      AVIF on Windows. AVIF grids and sequences are not supported.
+- [x] Copy image or path, reveal in folder, move to trash, recent files.
+      Each command was run against a real file on Windows (clipboard read
+      back, Explorer opened with the file selected, the file in the Recycle
+      Bin); moving to the trash asks first (Return confirms, Escape keeps
+      the file), and the end-to-end suite checks both answers on a
+      throwaway file. On macOS the `trash` crate asks Finder, which needs
+      Automation permission: on the Mac list.
+- [x] Settings: theme, accent, canvas color, UI scale, update-check choice
+      (§7.3, §8.3). The store, the appearance mapping, and the semver
+      compare are unit-tested; the sheet was checked in Chromium in both
+      themes at 90–130 %; the end-to-end suite saves the Dark theme to
+      `settings.json` on Windows. The native window theme on macOS is on
+      the Mac list.
+- [x] Command palette and the shortcut table (§7.5), with every shortcut
+      rebindable in Settings → Shortcuts (`?` opens it). Unit tests for
+      chords and labels on both platforms and for bindings and conflicts;
+      the end-to-end suite runs an action from the palette, and rebinds
+      Rotate Right from `R` to `K` in Settings, after which `K` turns the
+      image, `R` no longer does, and `settings.json` keeps the change, on
+      Windows.
+- [x] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`
+      (§10.2): 23 tests over 12 launches pass on Windows (the 20 of the
+      first version passed 3 runs in a row, 78–87 s; of the 3 added, the
+      rebinding tests passed 2 runs and the Escape-keeps-the-file test 1).
+      The macOS and Linux jobs have not run yet.
 - [ ] Keep memory under the revised §8.1 budget while browsing, read 15 s
       after the last image. Tiles are built and used for formats decoded in
       Rust; formats the webview decodes swap in the original. Windows meets
-      the raised 1,000 MB target at 865–868 MB ([p1.md](perf/p1.md)), almost
-      all in the WebView2 GPU process, whose cache does not shrink on its
-      own. macOS meets it at 410–500 MB ([p1.md](perf/p1.md)); Linux is not
+      the raised 1,000 MB target at 931–942 MB for the exit criterion's 50
+      JPEGs with the filmstrip (865–868 MB for 24 before it), almost all in
+      the WebView2 GPU process, whose cache does not shrink on its own
+      ([p1.md](perf/p1.md)). macOS met it at 410–500 MB for 24 JPEGs before
+      the filmstrip; the 50-image run is on the Mac list. Linux is not
       measured yet.
-- [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
+- [x] Evaluate faster display renditions, such as reduced-scale JPEG
+      decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
+      the current path, so it is not used ([p1.md](perf/p1.md)).
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with
 a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.

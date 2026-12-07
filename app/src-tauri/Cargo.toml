@@ -13,14 +13,25 @@ publish = false
 tauri-build.workspace = true
 
 [dependencies]
+blake3.workspace = true
 lru.workspace = true
 picos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true
+tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
+tauri-plugin-wdio-webdriver = { workspace = true, optional = true }
+tempfile.workspace = true
 thiserror.workspace = true
+trash.workspace = true
+
+[features]
+# Compiles the embedded WebDriver server for the end-to-end tests into test
+# builds only: `bun tauri build --debug --no-bundle --features e2e`.
+e2e = ["dep:tauri-plugin-wdio-webdriver"]
 
 [dev-dependencies]
 image.workspace = true

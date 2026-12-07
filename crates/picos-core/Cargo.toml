@@ -10,14 +10,21 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+avif-decode.workspace = true
+avif-parse.workspace = true
+bytemuck.workspace = true
 fast_image_resize.workspace = true
 image.workspace = true
+kamadak-exif.workspace = true
 natord.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# Only `examples/jpeg_scaling.rs`, which measures reduced-scale decoding.
+jpeg-decoder.workspace = true
 rayon.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

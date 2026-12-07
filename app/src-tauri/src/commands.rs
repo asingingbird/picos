@@ -8,6 +8,7 @@ use serde::{Serialize, Serializer};
 use tauri::State;
 
 use crate::registry::Registry;
+use crate::thumbnails::{Source, Thumbnails};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
@@ -15,6 +16,17 @@ pub enum CommandError {
     Core(#[from] picos_core::Error),
     #[error("background task failed: {0}")]
     Task(#[from] tauri::Error),
+    /// The UI passed an image ID the registry never handed out.
+    #[error("no open image has the ID {0}")]
+    UnknownImage(u64),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("could not use the clipboard: {0}")]
+    Clipboard(#[from] tauri_plugin_clipboard_manager::Error),
+    #[error("could not show the file in its folder: {0}")]
+    Reveal(#[from] tauri_plugin_opener::Error),
+    #[error("could not move the file to the trash: {0}")]
+    Trash(#[from] trash::Error),
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -27,9 +39,14 @@ impl Serialize for CommandError {
         }
         let kind = match self {
             Self::Core(picos_core::Error::UnsupportedFormat) => "unsupportedFormat",
-            Self::Core(picos_core::Error::Io(_)) => "io",
+            Self::Core(picos_core::Error::Io(_))
+            | Self::Io(_)
+            | Self::Reveal(tauri_plugin_opener::Error::Io(_))
+            | Self::Trash(_) => "io",
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
-            Self::Task(_) => "internal",
+            Self::Task(_) | Self::UnknownImage(_) | Self::Clipboard(_) | Self::Reveal(_) => {
+                "internal"
+            }
         };
         Wire {
             kind,
@@ -78,10 +95,28 @@ pub async fn open_image(
     })
 }
 
+/// Reads what the info panel shows about an opened image: pixel layout,
+/// color profile, frame count, and EXIF summary.
+#[tauri::command]
+pub async fn image_metadata(
+    id: u64,
+    registry: State<'_, Registry>,
+) -> Result<picos_core::metadata::Metadata, CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    let metadata = tauri::async_runtime::spawn_blocking(move || {
+        picos_core::metadata::read_metadata(&entry.path)
+    })
+    .await??;
+    Ok(metadata)
+}
+
 #[derive(Debug, Serialize)]
 pub struct FolderEntry {
     pub path: String,
     pub name: String,
+    /// Opaque ID of this version of the file's thumbnail, for
+    /// `picos://…/thumb/{id}`. A file that changes gets a new one.
+    pub thumb: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,23 +127,28 @@ pub struct FolderListing {
 }
 
 /// Lists the images next to `path`, or inside it when `path` is a folder,
-/// in natural order.
+/// in natural order, and registers each one's thumbnail.
 #[tauri::command]
-pub async fn list_folder(path: String) -> Result<FolderListing, CommandError> {
-    let (paths, index) = tauri::async_runtime::spawn_blocking(move || {
+pub async fn list_folder(
+    path: String,
+    thumbnails: State<'_, Thumbnails>,
+) -> Result<FolderListing, CommandError> {
+    let (sources, index) = tauri::async_runtime::spawn_blocking(move || {
         let path = Path::new(&path);
-        if path.is_dir() {
-            picos_core::folder::list_images(path).map(|paths| (paths, None))
+        let (paths, index) = if path.is_dir() {
+            (picos_core::folder::list_images(path)?, None)
         } else {
-            picos_core::folder::siblings(path)
-        }
+            picos_core::folder::siblings(path)?
+        };
+        Ok::<_, picos_core::Error>((Source::stat_all(paths), index))
     })
     .await??;
-    let entries = paths
+    let entries = sources
         .into_iter()
-        .map(|path| FolderEntry {
-            name: file_name(&path),
-            path: path.to_string_lossy().into_owned(),
+        .map(|source| FolderEntry {
+            name: file_name(&source.path),
+            path: source.path.to_string_lossy().into_owned(),
+            thumb: thumbnails.register(source),
         })
         .collect();
     Ok(FolderListing { entries, index })
@@ -120,7 +160,8 @@ pub fn supported_extensions() -> Vec<&'static str> {
     picos_core::format::supported_extensions().collect()
 }
 
-fn file_name(path: &Path) -> String {
+/// The last component of `path`, for display.
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()

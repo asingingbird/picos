@@ -1,6 +1,7 @@
 //! Window creation. picos draws its own title bar, with the system's window
 //! buttons on macOS and Windows (DESIGN.md §7.2).
 
+use std::path::Path;
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
@@ -13,8 +14,13 @@ pub const MAIN: &str = "main";
 /// this delay so the app never stays invisible.
 const SHOW_FALLBACK: Duration = Duration::from_secs(3);
 
-pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+/// Creates the hidden main window. `webview_data` replaces the webview's
+/// default data directory (`Profile::webview`).
+pub fn create_main<R: Runtime>(
+    app: &AppHandle<R>,
+    webview_data: Option<&Path>,
+) -> tauri::Result<()> {
+    let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("picos")
         .inner_size(1120.0, 760.0)
         // Microsoft asks for 500 effective pixels at most so the window fits
@@ -26,6 +32,9 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "window.__PICOS__ = {{ platform: {:?} }};",
             std::env::consts::OS
         ));
+    if let Some(dir) = webview_data {
+        builder = builder.data_directory(dir.to_owned());
+    }
 
     // macOS keeps its native traffic lights inside our 44 px title bar. tao
     // makes the title bar container y taller than a button, and the buttons

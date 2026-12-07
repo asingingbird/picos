@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FolderOpen, ImageDown } from '@lucide/svelte';
+  import { FolderOpen, ImageDown, Info, Search } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -8,31 +8,213 @@
   import { onMount } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
+  import Filmstrip from './features/filmstrip/Filmstrip.svelte';
+  import Inspector from './features/inspector/Inspector.svelte';
+  import CommandPalette from './features/palette/CommandPalette.svelte';
+  import MoreMenu from './features/palette/MoreMenu.svelte';
+  import type { PaletteItem } from './features/palette/types';
+  import SettingsSheet from './features/settings/SettingsSheet.svelte';
+  import { startUpdateChecks } from './features/settings/updates';
+  import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
   import Viewer from './features/viewer/Viewer.svelte';
   import { ViewerState } from './features/viewer/viewer-state.svelte';
   import TitleBar from './lib/chrome/TitleBar.svelte';
   import IconButton from './lib/design/IconButton.svelte';
-  import { t } from './lib/i18n/index.svelte';
-  import { api, OPEN_REQUESTED } from './lib/ipc/api';
-  import { hasMod, modLabel } from './lib/shortcuts';
+  import ConfirmDialog from './lib/design/ConfirmDialog.svelte';
+  import Toast from './lib/design/Toast.svelte';
+  import { t, type MessageKey } from './lib/i18n/index.svelte';
+  import { api, OPEN_REQUESTED, type OpenedImage, type RecentFile } from './lib/ipc/api';
+  import { platform } from './lib/platform';
+  import { settings } from './lib/settings.svelte';
+  import {
+    ACTIONS,
+    actionFor,
+    chordFromEvent,
+    chordLabel,
+    shortcutLabel,
+    type ActionId,
+  } from './lib/shortcuts';
+  import { showToast } from './lib/toast.svelte';
 
+  type SettingsTab = 'general' | 'appearance' | 'shortcuts';
+
+  const appWindow = getCurrentWindow();
   const viewer = new ViewerState();
   let viewerView = $state<ReturnType<typeof Viewer>>();
   let dropping = $state(false);
+  let fullscreen = $state(false);
+  let paletteOpen = $state(false);
+  let settingsOpen = $state(false);
+  let settingsTab = $state<SettingsTab>('general');
+  /** The image the trash confirmation asks about; the dialog shows while it is set. */
+  let trashTarget = $state<OpenedImage | null>(null);
+  let confirmingTrash = $state(false);
+  /** Recent files offered by the palette, loaded each time it opens. */
+  let recent = $state<RecentFile[]>([]);
+  /** Whether the window was in full screen before the slideshow took it there. */
+  let fullscreenBeforeSlideshow = false;
+  /** In full screen, the title bar slides in while the pointer is at the top edge. */
+  let barRevealed = $state(false);
+  let menuOpen = $state(false);
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
+  const slideshow = new Slideshow({
+    seconds: () => settings.value.slideshowSeconds,
+    advance: () => (viewer.hasNext ? viewer.go(1) : viewer.goTo(0)),
+  });
+
+  const overrides = $derived(settings.value.shortcuts);
+  const image = $derived(viewer.error ? null : viewer.current);
   const title = $derived(viewer.current?.name ?? 'picos');
   const detail = $derived.by(() => {
-    const image = viewer.current;
-    if (!image) return undefined;
-    const size = `${image.info.width} × ${image.info.height}`;
+    const current = viewer.current;
+    if (!current) return undefined;
+    const size = `${current.info.width} × ${current.info.height}`;
     if (viewer.index < 0 || viewer.entries.length < 2) return size;
     const position = t('viewer.position', {
       index: viewer.index + 1,
       total: viewer.entries.length,
     });
     return `${size}  ·  ${position}`;
+  });
+  const showFilmstrip = $derived(settings.value.filmstrip && !fullscreen && viewer.entries.length > 1);
+  const showInspector = $derived(settings.value.inspector && !fullscreen);
+
+  function available(id: ActionId): boolean {
+    switch (id) {
+      case 'previous':
+        return viewer.hasPrevious;
+      case 'next':
+        return viewer.hasNext;
+      case 'first':
+      case 'last':
+      case 'slideshow':
+        return viewer.entries.length > 1;
+      case 'zoomIn':
+      case 'zoomOut':
+      case 'fit':
+      case 'actualSize':
+      case 'rotateRight':
+      case 'rotateLeft':
+      case 'flipHorizontal':
+      case 'flipVertical':
+      case 'copyImage':
+      case 'copyPath':
+      case 'reveal':
+      case 'trash':
+        return image !== null;
+      default:
+        return true;
+    }
+  }
+
+  function run(id: ActionId): void {
+    switch (id) {
+      case 'open':
+        return void openDialog();
+      case 'previous':
+        return void viewer.go(-1);
+      case 'next':
+        return void viewer.go(1);
+      case 'first':
+        return void viewer.goTo(0);
+      case 'last':
+        return void viewer.goTo(viewer.entries.length - 1);
+      case 'zoomIn':
+        return viewerView?.zoomIn();
+      case 'zoomOut':
+        return viewerView?.zoomOut();
+      case 'fit':
+        return viewerView?.toggleFit();
+      case 'actualSize':
+        return viewerView?.actualSize();
+      case 'rotateRight':
+        return viewerView?.turn(1);
+      case 'rotateLeft':
+        return viewerView?.turn(-1);
+      case 'flipHorizontal':
+        return viewerView?.flip('horizontal');
+      case 'flipVertical':
+        return viewerView?.flip('vertical');
+      case 'fullscreen':
+        return void setFullscreen(!fullscreen);
+      case 'slideshow':
+        return void (slideshow.playing ? stopSlideshow() : startSlideshow());
+      case 'info':
+        return settings.update({ inspector: !settings.value.inspector });
+      case 'filmstrip':
+        return settings.update({ filmstrip: !settings.value.filmstrip });
+      case 'copyImage':
+        return void fileAction('copyImage');
+      case 'copyPath':
+        return void fileAction('copyPath');
+      case 'reveal':
+        return void fileAction('reveal');
+      case 'trash':
+        return askToTrash();
+      case 'commandPalette':
+        paletteOpen = true;
+        return;
+      case 'settings':
+        return openSettings('general');
+      case 'shortcuts':
+        return openSettings('shortcuts');
+    }
+  }
+
+  function openSettings(tab: SettingsTab): void {
+    settingsTab = tab;
+    settingsOpen = true;
+  }
+
+  const actionItems = $derived<PaletteItem[]>(
+    ACTIONS.map((action) => ({
+      id: action.id,
+      label: t(action.label),
+      group: t(`action.group.${action.group}`),
+      shortcut: shortcutLabel(action.id, overrides),
+      disabled: !available(action.id),
+      run: () => run(action.id),
+    })),
+  );
+
+  const paletteItems = $derived<PaletteItem[]>([
+    ...actionItems,
+    ...recent.map((file) => ({
+      id: `recent:${file.path}`,
+      label: file.name,
+      group: t('recent.title'),
+      detail: file.path,
+      keywords: [file.path],
+      run: () => void openFrom(file.path, true),
+    })),
+  ]);
+
+  /** The ⋯ menu: everything except what the title bar and HUD already show. */
+  const MENU: readonly ActionId[] = [
+    'rotateLeft',
+    'rotateRight',
+    'flipHorizontal',
+    'flipVertical',
+    'fullscreen',
+    'slideshow',
+    'filmstrip',
+    'copyImage',
+    'copyPath',
+    'reveal',
+    'trash',
+    'settings',
+    'shortcuts',
+  ];
+  const menuItems = $derived(actionItems.filter((item) => MENU.includes(item.id as ActionId)));
+
+  $effect(() => {
+    if (!paletteOpen) return;
+    api
+      .recentFiles()
+      .then((files) => (recent = files))
+      .catch(() => (recent = []));
   });
 
   async function openDialog(): Promise<void> {
@@ -42,56 +224,132 @@
       directory: false,
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path === 'string') await viewer.openFile(path);
+    if (typeof path === 'string') await openFrom(path, false);
+  }
+
+  /**
+   * Opens what the user chose (the dialog, a drop, a recent file, "Open
+   * with"); `resolve` also accepts a folder. The file shown is remembered as
+   * recent.
+   */
+  async function openFrom(path: string, resolve: boolean): Promise<void> {
+    await (resolve ? viewer.openPath(path) : viewer.openFile(path));
+    const opened = viewer.current;
+    if (opened && !viewer.error) void api.addRecent(opened.path).catch(() => {});
   }
 
   /** Opens a file picos was asked to open by the OS or a second launch. */
   async function openPending(): Promise<void> {
     const path = await api.takePendingOpen();
-    if (path) await viewer.openPath(path);
+    if (path) await openFrom(path, true);
+  }
+
+  async function setFullscreen(on: boolean): Promise<void> {
+    await appWindow.setFullscreen(on);
+    fullscreen = on;
+    barRevealed = false;
+    if (!on && slideshow.playing) slideshow.stop();
+  }
+
+  async function startSlideshow(): Promise<void> {
+    fullscreenBeforeSlideshow = fullscreen;
+    if (!fullscreen) await setFullscreen(true);
+    slideshow.start();
+    showToast(t('slideshow.started', { key: chordLabel('Escape') }));
+  }
+
+  async function stopSlideshow(): Promise<void> {
+    slideshow.stop();
+    if (!fullscreenBeforeSlideshow && fullscreen) await setFullscreen(false);
+  }
+
+  type FileAction = 'copyImage' | 'copyPath' | 'reveal';
+
+  const FILE_ACTIONS: Record<FileAction, { call: (id: number) => Promise<void>; done?: MessageKey; failed: MessageKey }> = {
+    copyImage: { call: api.copyImage, done: 'toast.copiedImage', failed: 'toast.copyFailed' },
+    copyPath: { call: api.copyPath, done: 'toast.copiedPath', failed: 'toast.copyFailed' },
+    reveal: { call: api.revealInFolder, failed: 'toast.revealFailed' },
+  };
+
+  async function fileAction(kind: FileAction): Promise<void> {
+    const target = image;
+    if (!target) return;
+    const { call, done, failed } = FILE_ACTIONS[kind];
+    try {
+      await call(target.id);
+      if (done) showToast(t(done));
+    } catch {
+      showToast(t(failed));
+    }
+  }
+
+  /** Moving to the trash asks first; the trash can undo it, but a stray key should not. */
+  function askToTrash(): void {
+    if (!image) return;
+    trashTarget = image;
+    confirmingTrash = true;
+  }
+
+  async function moveToTrash(target: OpenedImage): Promise<void> {
+    try {
+      await api.moveToTrash(target.id);
+    } catch {
+      showToast(t('toast.trashFailed'));
+      return;
+    }
+    showToast(t(platform === 'windows' ? 'toast.trashedWindows' : 'toast.trashed', { name: target.name }));
+    await viewer.remove(target.path);
   }
 
   function nextFrame(): Promise<void> {
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
   }
 
+  /** Keys typed into fields, menus, and dialogs belong to them, not to the viewer. */
+  function ownsKeys(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="alertdialog"]',
+      ) !== null
+    );
+  }
+
   function onkeydown(event: KeyboardEvent): void {
-    if (hasMod(event) && event.key.toLowerCase() === 'o') {
+    if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || ownsKeys(event.target)) return;
+    if (event.key === 'Escape' && (slideshow.playing || fullscreen)) {
       event.preventDefault();
-      void openDialog();
+      void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
       return;
     }
-    if (hasMod(event) || event.altKey) return;
-    switch (event.key) {
-      case 'ArrowRight':
-        void viewer.go(1);
-        break;
-      case 'ArrowLeft':
-        void viewer.go(-1);
-        break;
-      case 'Home':
-        void viewer.goTo(0);
-        break;
-      case 'End':
-        void viewer.goTo(viewer.entries.length - 1);
-        break;
-      case '+':
-      case '=':
-        viewerView?.zoomIn();
-        break;
-      case '-':
-        viewerView?.zoomOut();
-        break;
-      case '0':
-        viewerView?.toggleFit();
-        break;
-      case '1':
-        viewerView?.actualSize();
-        break;
-      default:
-        return;
+    if (event.key === ' ' && slideshow.playing) {
+      event.preventDefault();
+      slideshow.togglePause();
+      showToast(t(slideshow.paused ? 'slideshow.paused' : 'slideshow.resumed'));
+      return;
     }
+    const chord = chordFromEvent(event);
+    const id = chord ? actionFor(chord, overrides) : null;
+    if (!id || !available(id)) return;
+    // Selected text (the info panel's values) copies as text.
+    if (id === 'copyImage' && !(window.getSelection()?.isCollapsed ?? true)) return;
     event.preventDefault();
+    run(id);
+  }
+
+  /** Pointer distance from the top that reveals the title bar in full screen, and hides it again. */
+  const REVEAL_PX = 4;
+  const CONCEAL_PX = 72;
+
+  function onpointermove(event: PointerEvent): void {
+    if (!fullscreen || slideshow.playing) return;
+    if (event.clientY <= REVEAL_PX) barRevealed = true;
+    else if (event.clientY > CONCEAL_PX && !menuOpen) barRevealed = false;
+  }
+
+  function ondisplay(event: DisplayEvent): void {
+    if (event.variant === 'display' && event.image.id === viewer.current?.id) slideshow.shown();
+    displayListeners.forEach((listener) => listener(event));
   }
 
   onMount(() => {
@@ -101,7 +359,7 @@
       else {
         dropping = false;
         const [first] = payload.paths;
-        if (first) void viewer.openPath(first);
+        if (first) void openFrom(first, true);
       }
     });
 
@@ -111,16 +369,27 @@
       return stop;
     });
 
+    // The OS can leave full screen on its own (macOS's green button, its Esc).
+    const unlistenResize = appWindow.onResized(async () => {
+      const now = await appWindow.isFullscreen();
+      if (now === fullscreen) return;
+      fullscreen = now;
+      barRevealed = false;
+      if (!now && slideshow.playing) slideshow.stop();
+    });
+
     // The window starts hidden (window.rs) and is shown once a frame is
     // painted, so it never shows an empty page. WKWebView paints nothing for
     // a hidden window and reports the page as hidden; there the window is
-    // shown first, or it would wait for the fallback in window.rs.
+    // shown first, or it would wait for the fallback in window.rs. Settings
+    // load first so the first frame already has the user's theme.
     void (async () => {
+      await settings.load();
       const paintsWhileHidden = document.visibilityState === 'visible';
-      if (!paintsWhileHidden) await getCurrentWindow().show();
+      if (!paintsWhileHidden) await appWindow.show();
       await nextFrame();
       await nextFrame();
-      if (paintsWhileHidden) await getCurrentWindow().show();
+      if (paintsWhileHidden) await appWindow.show();
       const start = await benchConfig();
       if (start && viewerView) {
         const controls = viewerView;
@@ -137,44 +406,98 @@
               displayListeners.add(listener);
             }),
         });
+      } else {
+        startUpdateChecks();
       }
     })();
 
     return () => {
+      slideshow.stop();
       void unlisten.then((stop) => stop());
       void unlistenOpen.then((stop) => stop());
+      void unlistenResize.then((stop) => stop());
     };
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onpointermove} />
 
 <!-- Focus returning from a native dialog must not pop a tooltip open. -->
 <Tooltip.Provider delayDuration={500} ignoreNonKeyboardFocus>
   <div class="app">
-    <TitleBar {title} {detail}>
-      {#snippet leading()}
-        <IconButton label={t('viewer.openImage')} shortcut={modLabel('O')} onclick={openDialog}>
-          <FolderOpen size={16} strokeWidth={1.5} />
-        </IconButton>
-      {/snippet}
-    </TitleBar>
+    {#if !fullscreen || barRevealed}
+      <div class="bar" class:overlay={fullscreen}>
+        <TitleBar {title} {detail}>
+          {#snippet leading()}
+            <IconButton label={t('viewer.openImage')} shortcut={shortcutLabel('open', overrides)} onclick={openDialog}>
+              <FolderOpen size={16} strokeWidth={1.5} />
+            </IconButton>
+          {/snippet}
+          {#snippet trailing()}
+            <IconButton
+              label={t('action.commandPalette')}
+              shortcut={shortcutLabel('commandPalette', overrides)}
+              onclick={() => (paletteOpen = true)}
+            >
+              <Search size={16} strokeWidth={1.5} />
+            </IconButton>
+            <IconButton
+              label={t('action.info')}
+              shortcut={shortcutLabel('info', overrides)}
+              pressed={settings.value.inspector}
+              onclick={() => run('info')}
+            >
+              <Info size={16} strokeWidth={1.5} />
+            </IconButton>
+            <MoreMenu items={menuItems} bind:open={menuOpen} />
+          {/snippet}
+        </TitleBar>
+      </div>
+    {/if}
 
-    <Viewer
-      bind:this={viewerView}
-      {viewer}
-      onopen={openDialog}
-      ondisplay={(event) => displayListeners.forEach((listener) => listener(event))}
-      {dropping}
-    />
+    <div class="body">
+      <div class="stage">
+        <Viewer
+          bind:this={viewerView}
+          {viewer}
+          onopen={openDialog}
+          onopenrecent={(path) => void openFrom(path, true)}
+          {ondisplay}
+          {dropping}
+          immersive={fullscreen}
+        />
+        {#if showInspector}<Inspector {image} />{/if}
+      </div>
+      {#if showFilmstrip}
+        <Filmstrip entries={viewer.entries} index={viewer.index} onselect={(index) => void viewer.goTo(index)} />
+      {/if}
+    </div>
 
     {#if dropping}
-      <div class="drop">
+      <div class="drop" class:fullscreen>
         <ImageDown size={32} strokeWidth={1.25} />
         <span>{t('viewer.dropToOpen')}</span>
       </div>
     {/if}
+
+    <Toast />
   </div>
+
+  <CommandPalette bind:open={paletteOpen} items={paletteItems} />
+  <SettingsSheet bind:open={settingsOpen} bind:tab={settingsTab} />
+  {#if trashTarget}
+    {@const target = trashTarget}
+    {@const windows = platform === 'windows'}
+    <ConfirmDialog
+      bind:open={confirmingTrash}
+      title={t(windows ? 'trash.confirmTitleWindows' : 'trash.confirmTitle', { name: target.name })}
+      description={t(windows ? 'trash.confirmBodyWindows' : 'trash.confirmBody')}
+      confirmLabel={t(windows ? 'action.trashWindows' : 'action.trash')}
+      cancelLabel={t('trash.cancel')}
+      destructive
+      onconfirm={() => void moveToTrash(target)}
+    />
+  {/if}
 </Tooltip.Provider>
 
 <style>
@@ -183,6 +506,33 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+  }
+
+  .body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .stage {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .overlay {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 40;
+    box-shadow: var(--shadow-floating);
+    animation: bar-in var(--duration-medium) var(--ease);
+  }
+
+  @keyframes bar-in {
+    from {
+      transform: translateY(-100%);
+    }
   }
 
   .drop {
@@ -199,5 +549,9 @@
     color: var(--accent);
     font: var(--text-callout);
     pointer-events: none;
+  }
+
+  .drop.fullscreen {
+    inset: var(--space-3);
   }
 </style>

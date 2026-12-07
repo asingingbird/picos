@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { rotate, UPRIGHT } from './orientation';
 import { MAX_LEVEL, tileLevel, visibleTiles } from './tiles';
 import { centered } from './zoom';
 
@@ -53,5 +54,13 @@ describe('visibleTiles', () => {
 
   it('returns nothing when the image is off screen', () => {
     expect(visibleTiles(image, { scale: 1, x: 2000, y: 0 }, viewport, 0)).toEqual([]);
+  });
+
+  it('finds the image pixels under a turned view', () => {
+    // Turned clockwise, the top-left of the screen shows the image's bottom-left corner.
+    const small = { width: 2000, height: 1000 };
+    const area = { width: 512, height: 512 };
+    const tiles = visibleTiles(small, { scale: 1, x: 0, y: 0 }, area, 0, 0, rotate(UPRIGHT, 1));
+    expect(tiles.map((tile) => tile.key)).toEqual(['0/0/0', '0/0/1']);
   });
 });

@@ -10,6 +10,7 @@ node_modules/
 
 # Local benchmark fixtures and results
 /bench-fixtures/
+/bench-fixtures-50/
 /bench-results/
 
 # Editors and OS

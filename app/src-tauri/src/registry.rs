@@ -87,6 +87,7 @@ mod tests {
             height: 1,
             orientation: 1,
             file_size,
+            animated: false,
         }
     }
 

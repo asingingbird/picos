@@ -10,6 +10,8 @@
     shortcut?: string;
     disabled?: boolean;
     tooltipSide?: 'top' | 'bottom' | 'left' | 'right';
+    /** Makes it a toggle button: on shows an accent icon on an accent tint. */
+    pressed?: boolean;
     onclick?: (event: MouseEvent) => void;
     /** The icon. */
     children: Snippet;
@@ -20,15 +22,16 @@
     shortcut,
     disabled = false,
     tooltipSide = 'bottom',
+    pressed,
     onclick,
     children,
   }: Props = $props();
 </script>
 
 <Tooltip.Root>
-  <Tooltip.Trigger {disabled} {onclick} aria-label={label}>
+  <Tooltip.Trigger {disabled} {onclick} aria-label={label} aria-pressed={pressed}>
     {#snippet child({ props })}
-      <button {...props} type="button" class="icon-button">{@render children()}</button>
+      <button {...props} type="button" class="icon-button" class:pressed>{@render children()}</button>
     {/snippet}
   </Tooltip.Trigger>
   <TooltipContent text={label} {shortcut} side={tooltipSide} />
@@ -61,5 +64,21 @@
 
   .icon-button:disabled {
     color: var(--text-tertiary);
+  }
+
+  .pressed,
+  .pressed:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+  }
+
+  .pressed:active:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  /* The icon follows the UI scale; Lucide's size attributes do not. */
+  .icon-button :global(svg) {
+    width: var(--icon-size);
+    height: var(--icon-size);
   }
 </style>

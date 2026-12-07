@@ -4,9 +4,13 @@
 //! reads files and returns pixels, metadata, and encoded bytes, so it can be
 //! tested on its own and reused by any front end.
 
+mod animation;
+mod avif;
 mod error;
 pub mod folder;
 pub mod format;
+mod icc;
+pub mod metadata;
 pub mod probe;
 pub mod render;
 pub mod tiles;

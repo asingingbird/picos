@@ -9,6 +9,17 @@
   import Hud from './Hud.svelte';
   import { glide, isMoving, recentSamples, releaseVelocity, type Sample } from './inertia';
   import { LatestLoader, SKIPPED } from './latest';
+  import {
+    cssMatrix,
+    flipHorizontal,
+    flipVertical,
+    orientationMatrix,
+    orientedSize,
+    reorientView,
+    rotate,
+    UPRIGHT,
+    type Orientation,
+  } from './orientation';
   import { tileLevel, visibleTiles } from './tiles';
   import type { DisplayEvent } from './types';
   import type { ViewerState } from './viewer-state.svelte';
@@ -38,16 +49,27 @@
   interface Props {
     viewer: ViewerState;
     onopen: () => void;
-    /** Fires when a rendition reaches the screen (used by the P0 measurements). */
+    /** Opens a file from the empty state's recent list. */
+    onopenrecent: (path: string) => void;
+    /** Fires when a rendition reaches the screen (used by the P0 measurements and the slideshow). */
     ondisplay?: (event: DisplayEvent) => void;
     /**
      * A file is being dragged over the window; the empty state and error
      * messages step aside so they do not show through the drop prompt.
      */
     dropping?: boolean;
+    /** Full screen: the pointer hides along with the HUD. */
+    immersive?: boolean;
   }
 
-  let { viewer, onopen, ondisplay, dropping = false }: Props = $props();
+  let {
+    viewer,
+    onopen,
+    onopenrecent,
+    ondisplay,
+    dropping = false,
+    immersive = false,
+  }: Props = $props();
 
   /** What the `<img>` element shows: the display rendition, or the original. */
   interface Shown {
@@ -66,6 +88,8 @@
   let viewport = $state<Size>({ width: 0, height: 0 });
   let dpr = $state(window.devicePixelRatio || 1);
   let view = $state<View>({ scale: 1, x: 0, y: 0 });
+  /** How the view turns and flips the current image; every image opens upright. */
+  let orientation = $state<Orientation>(UPRIGHT);
   /** The mode the view keeps while the window resizes; null after the user zooms or pans. */
   let mode = $state<ZoomMode | null>('fit');
   let shown = $state<Shown | null>(null);
@@ -96,8 +120,16 @@
   let hudTimer: ReturnType<typeof setTimeout> | undefined;
 
   const ready = $derived(viewport.width > 0 && viewport.height > 0);
-  const size = $derived<Size | null>(
+  /** The image's own size, which the `<img>` element and the tiles use. */
+  const imageSize = $derived<Size | null>(
     shown ? { width: shown.image.info.width, height: shown.image.info.height } : null,
+  );
+  /** The size on screen, after turning; all zoom and pan math uses this. */
+  const size = $derived<Size | null>(imageSize && orientedSize(imageSize, orientation));
+  const transform = $derived(
+    imageSize
+      ? `translate(${view.x}px, ${view.y}px) scale(${view.scale}) ${cssMatrix(orientationMatrix(orientation, imageSize))}`
+      : 'none',
   );
   const zoom = $derived(view.scale * dpr);
   /** Zoomed past the pixels the `<img>` element holds. */
@@ -110,8 +142,8 @@
    * the original, which is faster and lighter for them (docs/perf/p1.md).
    */
   const tiles = $derived(
-    zoomedPast && shown !== null && size !== null && !shown.image.webviewNative
-      ? visibleTiles(size, view, viewport, tileLevel(zoom))
+    zoomedPast && shown !== null && imageSize !== null && !shown.image.webviewNative
+      ? visibleTiles(imageSize, view, viewport, tileLevel(zoom), 1, orientation)
       : [],
   );
   const pannable = $derived(
@@ -166,8 +198,9 @@
     if (image && ready) untrack(() => void show(image));
   });
 
+  // An error, or no image left (the last one went to the trash).
   $effect(() => {
-    if (viewer.error) {
+    if (viewer.error || !viewer.current) {
       untrack(() => {
         loadToken++;
         shown = null;
@@ -221,6 +254,7 @@
       // Fill stays on from one image to the next; anything else fits.
       mode = mode === 'fill' ? 'fill' : 'fit';
       stopGlide();
+      orientation = UPRIGHT;
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };
       view = modeView(mode, { width: image.info.width, height: image.info.height }, viewport, dpr);
       ondisplay?.({ image, variant: 'display' });
@@ -453,6 +487,28 @@
     else actualSize();
   }
 
+  /** Turns the view a quarter clockwise (1) or counterclockwise (-1). */
+  export function turn(direction: 1 | -1): void {
+    reorient(rotate(orientation, direction));
+  }
+
+  export function flip(axis: 'horizontal' | 'vertical'): void {
+    reorient(axis === 'horizontal' ? flipHorizontal(orientation) : flipVertical(orientation));
+  }
+
+  /** Keeps the zoom mode, or the zoom and the point at the center, across a turn or flip. */
+  function reorient(next: Orientation): void {
+    if (!imageSize) return;
+    stopGlide();
+    const previous = orientation;
+    orientation = next;
+    const shownSize = orientedSize(imageSize, next);
+    const center = { x: viewport.width / 2, y: viewport.height / 2 };
+    view = mode
+      ? modeView(mode, shownSize, viewport, dpr)
+      : clampView(reorientView(view, previous, next, imageSize, center), shownSize, viewport);
+  }
+
   /** Measurement hook: places the image directly. */
   export function setView(next: View): void {
     stopGlide();
@@ -472,6 +528,7 @@
     class="canvas"
     class:pannable
     class:dragging={drag !== null}
+    class:no-cursor={immersive && !hudRecent && !hudHovered && drag === null}
     role="presentation"
     {onpointerdown}
     {onpointermove}
@@ -493,7 +550,7 @@
         class:pixelated={zoom >= 4}
         style:width="{shown.image.info.width}px"
         style:height="{shown.image.info.height}px"
-        style:transform="translate({view.x}px, {view.y}px) scale({view.scale})"
+        style:transform={transform}
       />
       {#if tiles.length > 0}
         <div
@@ -501,7 +558,7 @@
           class:pixelated={zoom >= 4}
           style:width="{shown.image.info.width}px"
           style:height="{shown.image.info.height}px"
-          style:transform="translate({view.x}px, {view.y}px) scale({view.scale})"
+          style:transform={transform}
         >
           {#each tiles as tile (tile.key)}
             <img
@@ -519,7 +576,7 @@
         </div>
       {/if}
     {:else if !viewer.current}
-      <div class="message" class:covered={dropping}><EmptyState {onopen} /></div>
+      <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>
     {/if}
   </div>
 
@@ -536,6 +593,7 @@
       fitted={mode === 'fit'}
       ontogglefit={toggleFit}
       ontogglezoom={toggleZoom}
+      onturn={() => turn(1)}
       onhoverchange={(hovering) => (hudHovered = hovering)}
     />
   {/if}
@@ -545,6 +603,7 @@
   .viewer {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
   }
 
@@ -558,6 +617,10 @@
 
   .pannable {
     cursor: grab;
+  }
+
+  .no-cursor {
+    cursor: none;
   }
 
   .dragging {

@@ -13,10 +13,11 @@ pub enum ImageFormat {
     Bmp,
     Ico,
     Tiff,
+    Avif,
 }
 
 impl ImageFormat {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Jpeg,
         Self::Png,
         Self::Gif,
@@ -24,6 +25,7 @@ impl ImageFormat {
         Self::Bmp,
         Self::Ico,
         Self::Tiff,
+        Self::Avif,
     ];
 
     /// Lowercase file extensions for this format.
@@ -36,6 +38,7 @@ impl ImageFormat {
             Self::Bmp => &["bmp"],
             Self::Ico => &["ico"],
             Self::Tiff => &["tif", "tiff"],
+            Self::Avif => &["avif"],
         }
     }
 
@@ -71,6 +74,7 @@ impl ImageFormat {
             Self::Bmp => "image/bmp",
             Self::Ico => "image/x-icon",
             Self::Tiff => "image/tiff",
+            Self::Avif => "image/avif",
         }
     }
 
@@ -78,7 +82,7 @@ impl ImageFormat {
     /// WebKitGTK) decodes this format in an `<img>` element. Other formats
     /// are decoded in Rust before display.
     pub fn webview_native(self) -> bool {
-        !matches!(self, Self::Tiff)
+        !matches!(self, Self::Tiff | Self::Avif)
     }
 
     pub(crate) fn to_image_format(self) -> image::ImageFormat {
@@ -90,6 +94,7 @@ impl ImageFormat {
             Self::Bmp => image::ImageFormat::Bmp,
             Self::Ico => image::ImageFormat::Ico,
             Self::Tiff => image::ImageFormat::Tiff,
+            Self::Avif => image::ImageFormat::Avif,
         }
     }
 
@@ -102,6 +107,7 @@ impl ImageFormat {
             image::ImageFormat::Bmp => Some(Self::Bmp),
             image::ImageFormat::Ico => Some(Self::Ico),
             image::ImageFormat::Tiff => Some(Self::Tiff),
+            image::ImageFormat::Avif => Some(Self::Avif),
             _ => None,
         }
     }
@@ -139,6 +145,10 @@ mod tests {
             Some(ImageFormat::Jpeg)
         );
         assert_eq!(ImageFormat::detect(b"plain text"), None);
+        assert_eq!(
+            ImageFormat::detect(b"\0\0\0\x1cftypavif\0\0\0\0mif1avifmiaf"),
+            Some(ImageFormat::Avif)
+        );
     }
 
     #[test]

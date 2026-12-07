@@ -5,8 +5,9 @@
 //!
 //! - `/img/{id}/display?w={px}&h={px}` — decoded, oriented, fitted inside
 //!   `w` × `h` device pixels, and re-encoded; cached in memory. When the
-//!   image already fits and the webview decodes its format, the original
-//!   file is served instead.
+//!   webview decodes the format and the image already fits or is animated,
+//!   the original file is served instead (the webview scales an animation
+//!   itself; a rendition would freeze it on its first frame).
 //! - `/img/{id}/tile?l={level}&x={column}&y={row}` — one tile of the image
 //!   (`picos_core::tiles`), lossless PNG; the viewer draws these for formats
 //!   decoded in Rust when zoomed past the display rendition. The decoded
@@ -15,6 +16,9 @@
 //!   format, which the viewer swaps in when zoomed past the display
 //!   rendition; otherwise a full-resolution rendition decoded in Rust, used
 //!   by the measurement mode.
+//! - `/thumb/{id}` — the thumbnail of a folder entry (`FolderEntry.thumb`),
+//!   at most 256 px on its longer side, JPEG or PNG, from the disk cache
+//!   ([`Thumbnails`]).
 //!
 //! `display`, `full`, and `tile` accept `enc=jpeg|png|raw` to force a
 //! rendition encoding. Raw RGBA responses report their size in
@@ -23,6 +27,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
+use picos_core::ImageInfo;
 use picos_core::render::{self, Encoded, Encoding};
 use picos_core::tiles::MAX_LEVEL;
 use tauri::http::header::{self, HeaderName, HeaderValue};
@@ -30,6 +35,7 @@ use tauri::http::{Request, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::registry::{Entry, Registry};
+use crate::thumbnails::Thumbnails;
 use crate::tiles::TileCache;
 
 pub const SCHEME: &str = "picos";
@@ -58,6 +64,9 @@ pub fn handle<R: Runtime>(
 }
 
 fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>, ProtocolError> {
+    if let Some(id) = thumb_id(uri) {
+        return thumbnail(app, id?);
+    }
     let route = Route::parse(uri)?;
     let entry = app
         .state::<Registry>()
@@ -70,8 +79,7 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
             max_width,
             max_height,
         } => {
-            let fits = entry.info.width <= max_width && entry.info.height <= max_height;
-            if fits && native {
+            if display_serves_original(&entry.info, route.encoding, max_width, max_height) {
                 return original(&entry);
             }
             let key = CacheKey {
@@ -111,6 +119,37 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
             Ok(rendition(tile))
         }
     }
+}
+
+/// The ID in a `/thumb/{id}` URL, or `None` for any other route.
+fn thumb_id(uri: &Uri) -> Option<Result<u64, ProtocolError>> {
+    let id = uri.path().trim_matches('/').strip_prefix("thumb/")?;
+    Some(
+        id.parse()
+            .map_err(|_| ProtocolError::BadRequest("invalid id")),
+    )
+}
+
+/// Thumbnail `id`, rendered first if it is not cached yet.
+fn thumbnail<R: Runtime>(app: &AppHandle<R>, id: u64) -> Result<Response<Vec<u8>>, ProtocolError> {
+    let thumb = app
+        .state::<Thumbnails>()
+        .get(id)
+        .ok_or(ProtocolError::NotFound)??;
+    Ok(response(StatusCode::OK, thumb.mime_type, thumb.bytes))
+}
+
+/// Whether the display route serves the original file instead of a
+/// rendition: no encoding is forced, the webview decodes the format, and
+/// the image either fits inside `max_width` × `max_height` or is animated.
+fn display_serves_original(
+    info: &ImageInfo,
+    encoding: Option<Encoding>,
+    max_width: u32,
+    max_height: u32,
+) -> bool {
+    let fits = info.width <= max_width && info.height <= max_height;
+    encoding.is_none() && info.format.webview_native() && (fits || info.animated)
 }
 
 fn original(entry: &Entry) -> Result<Response<Vec<u8>>, ProtocolError> {
@@ -399,6 +438,55 @@ mod tests {
                 "{uri} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn parses_thumbnail_routes() {
+        let id = |uri: &str| thumb_id(&uri.parse().unwrap());
+        assert!(matches!(id("picos://localhost/thumb/42"), Some(Ok(42))));
+        assert!(matches!(id("http://picos.localhost/thumb/7"), Some(Ok(7))));
+        for uri in [
+            "picos://localhost/thumb/x",
+            "picos://localhost/thumb/-1",
+            "picos://localhost/thumb/1/extra",
+        ] {
+            assert!(
+                matches!(id(uri), Some(Err(ProtocolError::BadRequest(_)))),
+                "{uri} should be rejected"
+            );
+        }
+        assert!(id("picos://localhost/img/1/full").is_none());
+    }
+
+    fn info(format: picos_core::ImageFormat, animated: bool) -> ImageInfo {
+        ImageInfo {
+            format,
+            width: 4000,
+            height: 3000,
+            orientation: 1,
+            file_size: 1,
+            animated,
+        }
+    }
+
+    #[test]
+    fn display_serves_animations_and_fitting_images_as_they_are() {
+        use picos_core::ImageFormat::{Gif, Tiff, Webp};
+
+        // Too large for the screen: still images get a rendition,
+        // animations the original file at any size.
+        assert!(!display_serves_original(&info(Gif, false), None, 1600, 900));
+        assert!(display_serves_original(&info(Gif, true), None, 1600, 900));
+        assert!(display_serves_original(&info(Webp, true), None, 1600, 900));
+        assert!(display_serves_original(&info(Gif, false), None, 4000, 3000));
+
+        // A forced encoding or a format the webview cannot decode always
+        // gets a rendition.
+        let png = Some(Encoding::Png);
+        assert!(!display_serves_original(&info(Gif, true), png, 1600, 900));
+        assert!(!display_serves_original(&info(Gif, false), png, 4000, 3000));
+        let tiff = info(Tiff, false);
+        assert!(!display_serves_original(&tiff, None, 4000, 3000));
     }
 
     fn encoded(bytes: usize) -> Arc<Encoded> {

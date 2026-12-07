@@ -13,6 +13,12 @@ authors = ["The picos contributors"]
 [workspace.dependencies]
 picos-core = { path = "crates/picos-core" }
 
+# AVIF decoding in Rust. On x86/x86_64, rav1d's default `asm` feature needs
+# `nasm` on PATH at build time.
+avif-decode = { version = "3.0.0", default-features = false }
+avif-parse = "2.1.0"
+blake3 = "1.8"
+bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
 fast_image_resize = { version = "6.2", features = ["image", "rayon"] }
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
@@ -24,6 +30,8 @@ image = { version = "0.25.10", default-features = false, features = [
   "tiff",
   "webp",
 ] }
+jpeg-decoder = "0.3.2"
+kamadak-exif = "0.6.2"
 lru = "0.19"
 natord = "1.0.9"
 rayon = "1.12"
@@ -31,10 +39,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = "2.13"
 tauri-build = "2.8"
+tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
+# Test builds only (the app's `e2e` feature). 2.x is the first line that
+# builds against tauri 2.13: 1.5.1 links gtk 0.18, tauri links gtk 0.19.
+tauri-plugin-wdio-webdriver = "=2.0.0-next.1"
 tempfile = "3"
 thiserror = "2"
+trash = "5.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

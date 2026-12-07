@@ -3,6 +3,7 @@
  * viewer is zoomed past it (app/src-tauri/src/protocol.rs, `tile` route).
  * Pure functions, so the geometry can be tested without a webview.
  */
+import { orientedSize, toImageRect, UPRIGHT, type Orientation } from './orientation';
 import type { Size, View } from './zoom';
 
 /** Side of a tile in pixels of its level (`picos_core::tiles::TILE_SIZE`). */
@@ -34,7 +35,8 @@ export function tileLevel(zoom: number): number {
 
 /**
  * The tiles of `level` that cover the visible part of the image, plus
- * `margin` tiles around it so panning rarely uncovers a gap.
+ * `margin` tiles around it so panning rarely uncovers a gap. `view` places
+ * the image as `orientation` turns it; tiles stay in image pixels.
  */
 export function visibleTiles(
   image: Size,
@@ -42,12 +44,17 @@ export function visibleTiles(
   viewport: Size,
   level: number,
   margin = 1,
+  orientation: Orientation = UPRIGHT,
 ): Tile[] {
-  const left = Math.max(0, -view.x / view.scale);
-  const right = Math.min(image.width, (viewport.width - view.x) / view.scale);
-  const top = Math.max(0, -view.y / view.scale);
-  const bottom = Math.min(image.height, (viewport.height - view.y) / view.scale);
-  if (right <= left || bottom <= top) return [];
+  const shown = orientedSize(image, orientation);
+  const onScreen = {
+    left: Math.max(0, -view.x / view.scale),
+    right: Math.min(shown.width, (viewport.width - view.x) / view.scale),
+    top: Math.max(0, -view.y / view.scale),
+    bottom: Math.min(shown.height, (viewport.height - view.y) / view.scale),
+  };
+  if (onScreen.right <= onScreen.left || onScreen.bottom <= onScreen.top) return [];
+  const { left, right, top, bottom } = toImageRect(onScreen, orientation, image);
 
   const span = TILE_SIZE * 2 ** level;
   const lastColumn = Math.ceil(image.width / span) - 1;

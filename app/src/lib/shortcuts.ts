@@ -1,11 +1,200 @@
-import { isMac } from './platform';
+/**
+ * Every action the keyboard and the command palette can trigger, with its
+ * default shortcuts (DESIGN.md §7.5). Users can rebind any of them; their
+ * choices arrive as `overrides` (`Settings.shortcuts`).
+ *
+ * A chord is a string such as `Mod+Shift+C`: modifiers in the order `Mod`,
+ * `Ctrl`, `Alt`, `Shift`, then one key. `Mod` is ⌘ on macOS and Ctrl
+ * elsewhere; `Ctrl` appears only on macOS, where it is a separate key.
+ * Letters are uppercase; other keys use `KeyboardEvent.key` names
+ * (`ArrowRight`, `Delete`, `Space`), and symbols are the character typed, so
+ * `?` needs no `Shift`.
+ */
+import type { MessageKey } from './i18n/index.svelte';
+import { isMac, platform } from './platform';
+
+export type ActionId =
+  | 'open'
+  | 'previous'
+  | 'next'
+  | 'first'
+  | 'last'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'fit'
+  | 'actualSize'
+  | 'rotateRight'
+  | 'rotateLeft'
+  | 'flipHorizontal'
+  | 'flipVertical'
+  | 'fullscreen'
+  | 'slideshow'
+  | 'info'
+  | 'filmstrip'
+  | 'copyImage'
+  | 'copyPath'
+  | 'reveal'
+  | 'trash'
+  | 'commandPalette'
+  | 'settings'
+  | 'shortcuts';
+
+export type ActionGroup = 'file' | 'navigate' | 'view' | 'window';
+
+export interface ActionSpec {
+  id: ActionId;
+  label: MessageKey;
+  group: ActionGroup;
+  /** Default chords; the first is the one shown in tooltips and menus. */
+  keys: readonly string[];
+}
+
+function revealLabel(): MessageKey {
+  if (isMac) return 'action.revealFinder';
+  return platform === 'windows' ? 'action.revealExplorer' : 'action.revealFolder';
+}
+
+export const ACTIONS: readonly ActionSpec[] = [
+  { id: 'open', label: 'action.open', group: 'file', keys: ['Mod+O'] },
+  { id: 'copyImage', label: 'action.copyImage', group: 'file', keys: ['Mod+C'] },
+  { id: 'copyPath', label: 'action.copyPath', group: 'file', keys: ['Mod+Shift+C'] },
+  { id: 'reveal', label: revealLabel(), group: 'file', keys: [] },
+  {
+    id: 'trash',
+    label: platform === 'windows' ? 'action.trashWindows' : 'action.trash',
+    group: 'file',
+    keys: [isMac ? 'Mod+Backspace' : 'Delete'],
+  },
+  { id: 'previous', label: 'viewer.previous', group: 'navigate', keys: ['ArrowLeft'] },
+  { id: 'next', label: 'viewer.next', group: 'navigate', keys: ['ArrowRight'] },
+  { id: 'first', label: 'action.first', group: 'navigate', keys: ['Home'] },
+  { id: 'last', label: 'action.last', group: 'navigate', keys: ['End'] },
+  { id: 'slideshow', label: 'action.slideshow', group: 'navigate', keys: ['S'] },
+  { id: 'zoomIn', label: 'viewer.zoomIn', group: 'view', keys: ['+', '='] },
+  { id: 'zoomOut', label: 'viewer.zoomOut', group: 'view', keys: ['-'] },
+  { id: 'fit', label: 'action.fit', group: 'view', keys: ['0'] },
+  { id: 'actualSize', label: 'viewer.actualSize', group: 'view', keys: ['1'] },
+  { id: 'rotateRight', label: 'action.rotateRight', group: 'view', keys: ['R'] },
+  { id: 'rotateLeft', label: 'action.rotateLeft', group: 'view', keys: ['Shift+R'] },
+  { id: 'flipHorizontal', label: 'action.flipHorizontal', group: 'view', keys: ['H'] },
+  { id: 'flipVertical', label: 'action.flipVertical', group: 'view', keys: ['V'] },
+  { id: 'info', label: 'action.info', group: 'window', keys: ['I'] },
+  { id: 'filmstrip', label: 'action.filmstrip', group: 'window', keys: ['T'] },
+  { id: 'fullscreen', label: 'action.fullscreen', group: 'window', keys: ['F'] },
+  { id: 'commandPalette', label: 'action.commandPalette', group: 'window', keys: ['Mod+K'] },
+  { id: 'settings', label: 'action.settings', group: 'window', keys: ['Mod+,'] },
+  { id: 'shortcuts', label: 'action.shortcuts', group: 'window', keys: ['?'] },
+];
+
+export type ShortcutOverrides = Readonly<Record<string, string | null>>;
+
+export function actionSpec(id: ActionId): ActionSpec {
+  const spec = ACTIONS.find((action) => action.id === id);
+  if (!spec) throw new Error(`unknown action ${id}`);
+  return spec;
+}
+
+/** The chords bound to `id`: the user's one override, none, or the defaults. */
+export function bindings(id: ActionId, overrides: ShortcutOverrides): readonly string[] {
+  if (!Object.hasOwn(overrides, id)) return actionSpec(id).keys;
+  const chord = overrides[id];
+  return chord ? [chord] : [];
+}
+
+/** The action `chord` triggers, if any. */
+export function actionFor(chord: string, overrides: ShortcutOverrides): ActionId | null {
+  return ACTIONS.find((action) => bindings(action.id, overrides).includes(chord))?.id ?? null;
+}
+
+/** Another action already bound to `chord`, which rebinding `id` to it would take over. */
+export function conflictFor(
+  chord: string,
+  id: ActionId,
+  overrides: ShortcutOverrides,
+): ActionId | null {
+  const owner = actionFor(chord, overrides);
+  return owner === id ? null : owner;
+}
+
+const MODIFIER_KEYS: Record<string, true> = {
+  Shift: true,
+  Control: true,
+  Alt: true,
+  Meta: true,
+  AltGraph: true,
+  CapsLock: true,
+  Fn: true,
+  Dead: true,
+  Unidentified: true,
+};
+
+/** The chord a key press makes, or null for a modifier pressed on its own. */
+export function chordFromEvent(event: KeyboardEvent): string | null {
+  if (MODIFIER_KEYS[event.key]) return null;
+  // Option changes the character typed on macOS (⌥R is ®), so letters and
+  // digits come from the physical key there.
+  let key = event.key;
+  if (event.altKey && /^(Key[A-Z]|Digit\d)$/.test(event.code)) key = event.code.slice(-1);
+  if (key === ' ') key = 'Space';
+  if (key === 'Esc') key = 'Escape';
+  const letter = /^[a-z]$/i.test(key);
+  const named = key.length > 1;
+
+  const parts: string[] = [];
+  if (isMac ? event.metaKey : event.ctrlKey) parts.push('Mod');
+  if (isMac && event.ctrlKey) parts.push('Ctrl');
+  if (event.altKey) parts.push('Alt');
+  // A symbol already reflects Shift (`?` is Shift+/ on many layouts).
+  if (event.shiftKey && (letter || named)) parts.push('Shift');
+  parts.push(letter ? key.toUpperCase() : key);
+  return parts.join('+');
+}
+
+const MAC_KEYS: Record<string, string> = {
+  Mod: '⌘',
+  Ctrl: '⌃',
+  Alt: '⌥',
+  Shift: '⇧',
+  Backspace: '⌫',
+  Delete: '⌦',
+  Enter: '↩',
+  Escape: '⎋',
+};
+
+const KEY_NAMES: Record<string, string> = {
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  Escape: 'Esc',
+  '-': '−',
+};
+
+/** How a chord is shown: `⇧⌘C` on macOS, `Ctrl+Shift+C` elsewhere. */
+export function chordLabel(chord: string): string {
+  // The key itself may be `+`, as in `Mod++`.
+  const plus = chord.endsWith('++');
+  const parts = (plus ? chord.slice(0, -2) : chord).split('+').filter(Boolean);
+  if (plus) parts.push('+');
+  const key = parts.pop() ?? '';
+  const modifiers = parts.map((part) => (isMac ? (MAC_KEYS[part] ?? part) : part === 'Mod' ? 'Ctrl' : part));
+  const shownKey = (isMac ? MAC_KEYS[key] : undefined) ?? KEY_NAMES[key] ?? key;
+  if (isMac) {
+    // Apple's order: ⌃ ⌥ ⇧ ⌘.
+    const order = ['⌃', '⌥', '⇧', '⌘'];
+    modifiers.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return modifiers.join('') + shownKey;
+  }
+  return [...modifiers, shownKey].join('+');
+}
+
+/** The label of the first chord bound to `id`, or undefined when it has none. */
+export function shortcutLabel(id: ActionId, overrides: ShortcutOverrides): string | undefined {
+  const [first] = bindings(id, overrides);
+  return first === undefined ? undefined : chordLabel(first);
+}
 
 /** Whether the platform's primary modifier (⌘ on macOS, Ctrl elsewhere) is held. */
 export function hasMod(event: KeyboardEvent | MouseEvent | WheelEvent): boolean {
   return isMac ? event.metaKey : event.ctrlKey;
-}
-
-/** A shortcut label in the platform's convention, e.g. `⌘O` or `Ctrl+O`. */
-export function modLabel(key: string): string {
-  return isMac ? `⌘${key}` : `Ctrl+${key}`;
 }

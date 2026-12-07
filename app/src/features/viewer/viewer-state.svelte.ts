@@ -79,6 +79,30 @@ export class ViewerState {
     await this.#show(entry.path, request);
   }
 
+  /**
+   * Forgets `path` after it was moved to the trash. When it is the image on
+   * screen, its successor shows, or its predecessor at the end of the folder.
+   */
+  async remove(path: string): Promise<void> {
+    this.#opened.delete(path);
+    const removed = this.entries.findIndex((entry) => entry.path === path);
+    const showing = this.current?.path === path;
+    if (removed >= 0) {
+      this.entries = this.entries.filter((_, index) => index !== removed);
+      if (!showing && removed < this.index) this.index -= 1;
+    }
+    if (!showing) return;
+    const next = Math.min(Math.max(removed, 0), this.entries.length - 1);
+    this.index = -1;
+    if (removed < 0 || next < 0) {
+      ++this.#request;
+      this.current = null;
+      this.error = null;
+      return;
+    }
+    await this.goTo(next);
+  }
+
   /** Metadata for the image `offset` positions away, requested ahead of time. */
   neighbor(offset: number): Promise<OpenedImage> | null {
     const entry = this.entries[this.index + offset];

@@ -3,9 +3,14 @@
 
 mod bench;
 mod commands;
+mod files;
 mod open;
+mod profile;
 mod protocol;
+mod recent;
 mod registry;
+mod settings;
+mod thumbnails;
 mod tiles;
 mod window;
 
@@ -15,10 +20,17 @@ use tauri::Manager;
 
 fn main() {
     let started = Instant::now();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must come first so a second launch hands over before doing any work.
         .plugin(tauri_plugin_single_instance::init(open::second_instance))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init());
+    // End-to-end test builds (`--features e2e`) embed a WebDriver server. It
+    // listens only when the test runner sets `TAURI_WEBDRIVER_PORT`.
+    #[cfg(feature = "e2e")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    let app = builder
         .manage(registry::Registry::default())
         .manage(protocol::RenditionCache::default())
         .manage(tiles::TileCache::default())
@@ -27,20 +39,36 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
+            commands::image_metadata,
             commands::list_folder,
             commands::supported_extensions,
             open::take_pending_open,
             open::resolve_open,
             tiles::release_tiles,
+            settings::get_settings,
+            settings::set_settings,
+            recent::recent_files,
+            recent::add_recent,
+            recent::clear_recent,
+            files::copy_image,
+            files::copy_path,
+            files::reveal_in_folder,
+            files::move_to_trash,
             bench::bench_config,
             bench::bench_report,
         ])
         .setup(|app| {
+            let profile = profile::Profile::resolve(app.handle())?;
+            app.manage(settings::SettingsFile::new(&profile.config));
+            app.manage(recent::RecentList::new(&profile.data));
+            app.manage(thumbnails::Thumbnails::new(
+                profile.cache.join("thumbnails"),
+            ));
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
             }
-            window::create_main(app.handle())?;
+            window::create_main(app.handle(), profile.webview.as_deref())?;
             Ok(())
         })
         .build(tauri::generate_context!())

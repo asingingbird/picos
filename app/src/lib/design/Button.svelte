@@ -3,7 +3,7 @@
   import type { HTMLButtonAttributes } from 'svelte/elements';
 
   interface Props extends Omit<HTMLButtonAttributes, 'class'> {
-    variant?: 'primary' | 'secondary' | 'plain';
+    variant?: 'primary' | 'secondary' | 'plain' | 'destructive';
     children: Snippet;
   }
 
@@ -38,6 +38,19 @@
   }
 
   .primary:active:not(:disabled) {
+    filter: brightness(0.94);
+  }
+
+  .destructive {
+    background: var(--danger);
+    color: var(--on-danger);
+  }
+
+  .destructive:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .destructive:active:not(:disabled) {
     filter: brightness(0.94);
   }
 

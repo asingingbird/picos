@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{BufReader, Cursor};
+use std::io::{BufRead, BufReader, Cursor};
 use std::path::Path;
 
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
@@ -10,7 +10,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{self, PngEncoder};
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
-use crate::Result;
+use crate::{Error, ImageFormat, Result, avif};
 
 /// How a rendition is encoded for the webview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,10 +37,19 @@ pub struct Encoded {
 /// and several times smaller than PNG.
 pub const DISPLAY_JPEG_QUALITY: u8 = 90;
 
-/// Decodes `path` into pixels with its EXIF orientation applied.
+/// JPEG quality for thumbnails: small files, and artifacts are invisible at
+/// thumbnail size.
+pub const THUMBNAIL_JPEG_QUALITY: u8 = 80;
+
+/// Decodes `path` into pixels with its orientation applied. The format is
+/// detected from the content, not the name.
 pub fn decode_file(path: &Path) -> Result<DynamicImage> {
-    let reader = ImageReader::new(BufReader::new(File::open(path)?)).with_guessed_format()?;
-    let mut decoder = reader.into_decoder()?;
+    let mut reader = BufReader::new(File::open(path)?);
+    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
+    if format == ImageFormat::Avif {
+        return avif::decode(&avif::read_all(reader)?);
+    }
+    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -142,16 +151,39 @@ pub fn render_file(
     max_height: u32,
     encoding: Option<Encoding>,
 ) -> Result<Encoded> {
+    let image = decode_fitted(path, max_width, max_height)?;
+    let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
+    encode(&image, encoding)
+}
+
+/// Decodes `path` and fits it inside `side` × `side`: JPEG at
+/// [`THUMBNAIL_JPEG_QUALITY`] for opaque images, fast PNG for images with
+/// an alpha channel.
+pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
+    let image = decode_fitted(path, side, side)?;
+    let encoding = if image.color().has_alpha() {
+        Encoding::Png
+    } else {
+        Encoding::Jpeg {
+            quality: THUMBNAIL_JPEG_QUALITY,
+        }
+    };
+    encode(&image, encoding)
+}
+
+/// Decodes `path` with its orientation applied and fits it inside
+/// `max_width` × `max_height`. JPEGs are decoded at full size: decoding at
+/// a reduced DCT scale with `jpeg-decoder` measured no faster
+/// (`examples/jpeg_scaling.rs`).
+fn decode_fitted(path: &Path, max_width: u32, max_height: u32) -> Result<DynamicImage> {
     let image = decode_file(path)?;
     let (width, height) = fit_within(image.width(), image.height(), max_width, max_height);
     // A full-resolution request keeps the decoded pixels instead of a copy.
-    let image = if (width, height) == (image.width(), image.height()) {
-        image
+    if (width, height) == (image.width(), image.height()) {
+        Ok(image)
     } else {
-        resize(&image, width, height)?
-    };
-    let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
-    encode(&image, encoding)
+        resize(&image, width, height)
+    }
 }
 
 #[cfg(test)]
@@ -198,5 +230,63 @@ mod tests {
         let image = DynamicImage::ImageRgb8(image::RgbImage::new(7, 3));
         let encoded = encode(&image, Encoding::RawRgba8).unwrap();
         assert_eq!(encoded.bytes.len(), 7 * 3 * 4);
+    }
+
+    #[test]
+    fn thumbnails_fit_a_square_and_apply_orientation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rotated.jpg");
+        std::fs::write(&path, with_exif_orientation(&jpeg_bytes(400, 200), 6)).unwrap();
+
+        let thumbnail = render_thumbnail(&path, 64).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (32, 64));
+        assert_eq!(thumbnail.mime_type, "image/jpeg");
+        let decoded = image::load_from_memory(&thumbnail.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (32, 64));
+
+        // Small images are not enlarged.
+        let small = dir.path().join("small.jpg");
+        std::fs::write(&small, jpeg_bytes(20, 10)).unwrap();
+        let thumbnail = render_thumbnail(&small, 64).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (20, 10));
+    }
+
+    #[test]
+    fn thumbnails_of_alpha_images_are_png_and_keep_transparency() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clear.png");
+        RgbaImage::from_pixel(300, 100, Rgba([0, 0, 255, 0]))
+            .save(&path)
+            .unwrap();
+
+        let thumbnail = render_thumbnail(&path, 60).unwrap();
+        assert_eq!(thumbnail.mime_type, "image/png");
+        let decoded = image::load_from_memory(&thumbnail.bytes)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (60, 20));
+        assert_eq!(decoded.get_pixel(30, 10)[3], 0);
+    }
+
+    #[test]
+    fn avif_renders_oriented() {
+        use crate::avif::tests::{ALPHA, TRANSVERSE};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("turned.avif");
+        std::fs::write(&path, TRANSVERSE).unwrap();
+        let encoded = render_file(&path, 24, 24, None).unwrap();
+        assert_eq!((encoded.width, encoded.height), (18, 24));
+        assert_eq!(encoded.mime_type, "image/jpeg");
+        // Displayed with lime at the top left, as libheif shows it.
+        let decoded = image::load_from_memory(&encoded.bytes).unwrap().to_rgb8();
+        let [r, g, b] = decoded.get_pixel(1, 1).0;
+        assert!(g > 200 && r < 60 && b < 60, "{:?}", [r, g, b]);
+
+        let path = dir.path().join("alpha.avif");
+        std::fs::write(&path, ALPHA).unwrap();
+        let thumbnail = render_thumbnail(&path, 16).unwrap();
+        assert_eq!(thumbnail.mime_type, "image/png");
+        assert_eq!((thumbnail.width, thumbnail.height), (16, 16));
     }
 }

@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, Expand, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Expand, RotateCw, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
   import { Tooltip } from 'bits-ui';
 
   import IconButton from '../../lib/design/IconButton.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { settings } from '../../lib/settings.svelte';
+  import { shortcutLabel, type ActionId } from '../../lib/shortcuts';
 
   interface Props {
     visible: boolean;
@@ -21,6 +23,8 @@
     ontogglefit: () => void;
     /** Toggles between fit and 100 %. */
     ontogglezoom: () => void;
+    /** Turns the view a quarter clockwise. */
+    onturn: () => void;
     onhoverchange: (hovering: boolean) => void;
   }
 
@@ -36,10 +40,12 @@
     fitted,
     ontogglefit,
     ontogglezoom,
+    onturn,
     onhoverchange,
   }: Props = $props();
 
   const icon = { size: 16, strokeWidth: 1.5 };
+  const key = (id: ActionId) => shortcutLabel(id, settings.value.shortcuts);
 </script>
 
 <div
@@ -50,11 +56,11 @@
   onpointerenter={() => onhoverchange(true)}
   onpointerleave={() => onhoverchange(false)}
 >
-  <IconButton label={t('viewer.previous')} shortcut="←" tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
+  <IconButton label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
     <ChevronLeft {...icon} />
   </IconButton>
   <span class="separator"></span>
-  <IconButton label={t('viewer.zoomOut')} shortcut="−" tooltipSide="top" onclick={onzoomout}>
+  <IconButton label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
     <ZoomOut {...icon} />
   </IconButton>
   <Tooltip.Root>
@@ -63,16 +69,19 @@
         <button {...props} type="button" class="readout tabular">{zoomPercent}%</button>
       {/snippet}
     </Tooltip.Trigger>
-    <TooltipContent text={t('viewer.actualSize')} shortcut="1" side="top" />
+    <TooltipContent text={t('viewer.actualSize')} shortcut={key('actualSize')} side="top" />
   </Tooltip.Root>
-  <IconButton label={t('viewer.zoomIn')} shortcut="+" tooltipSide="top" onclick={onzoomin}>
+  <IconButton label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
     <ZoomIn {...icon} />
   </IconButton>
-  <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut="0" tooltipSide="top" onclick={ontogglefit}>
+  <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
     {#if fitted}<Expand {...icon} />{:else}<Scan {...icon} />{/if}
   </IconButton>
+  <IconButton label={t('action.rotateRight')} shortcut={key('rotateRight')} tooltipSide="top" onclick={onturn}>
+    <RotateCw {...icon} />
+  </IconButton>
   <span class="separator"></span>
-  <IconButton label={t('viewer.next')} shortcut="→" tooltipSide="top" disabled={!canNext} onclick={onnext}>
+  <IconButton label={t('viewer.next')} shortcut={key('next')} tooltipSide="top" disabled={!canNext} onclick={onnext}>
     <ChevronRight {...icon} />
   </IconButton>
 </div>
