@@ -92,11 +92,12 @@ with fixes to problems P0 measured; new UI surfaces wait for the gate.
 - [ ] Settings: theme, accent, canvas color, UI scale, update-check choice.
 - [ ] Command palette and the shortcut table (§7.5).
 - [ ] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`.
-- [ ] Keep memory under the revised §8.1 budget while browsing. Measured in
-      [p1.md](perf/p1.md): no unbounded growth, but 746–755 MB browsing at
-      100 %, almost all in the WebView2 GPU process. Plan: full-resolution
-      tiles of the visible region when zoomed past the display rendition,
-      which also settles the size above which tiles are needed (100 MP).
+- [ ] Keep memory under the revised §8.1 budget while browsing, read 15 s
+      after the last image. Tiles are built and used for formats decoded in
+      Rust; formats the webview decodes swap in the original. Measured in
+      [p1.md](perf/p1.md): 865–868 MB, almost all in the WebView2 GPU
+      process, whose cache does not shrink on its own. Untried levers:
+      WebView2's low memory target while inactive, Chromium flags.
 - [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with

@@ -160,8 +160,9 @@ const BROWSE_DWELL_MS = 500;
 
 /**
  * Browses the whole folder like a user would: each image at fit, then at
- * 100 % (which loads the full resolution), then the next. Memory is sampled
- * externally; `steps` carries wall-clock times to line the samples up.
+ * 100 % (which loads the original, or tiles for formats decoded in Rust),
+ * then the next. Memory is sampled externally; `steps` carries wall-clock
+ * times to line the samples up.
  */
 async function browse(start: BenchStart, context: BenchContext, first: string) {
   const steps: { name: string; at: number; fullMs: number }[] = [];

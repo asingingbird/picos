@@ -9,6 +9,7 @@ pub mod folder;
 pub mod format;
 pub mod probe;
 pub mod render;
+pub mod tiles;
 
 pub use error::{Error, Result};
 pub use format::ImageFormat;

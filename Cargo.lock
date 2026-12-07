@@ -2950,6 +2950,7 @@ dependencies = [
 name = "picos"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lru",
  "picos-core",
  "serde",

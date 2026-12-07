@@ -7,21 +7,30 @@
 //!   `w` × `h` device pixels, and re-encoded; cached in memory. When the
 //!   image already fits and the webview decodes its format, the original
 //!   file is served instead.
+//! - `/img/{id}/tile?l={level}&x={column}&y={row}` — one tile of the image
+//!   (`picos_core::tiles`), lossless PNG; the viewer draws these for formats
+//!   decoded in Rust when zoomed past the display rendition. The decoded
+//!   image stays in [`TileCache`] until the UI releases it.
 //! - `/img/{id}/full` — the original file when the webview decodes its
-//!   format; otherwise a full-resolution rendition decoded in Rust.
+//!   format, which the viewer swaps in when zoomed past the display
+//!   rendition; otherwise a full-resolution rendition decoded in Rust, used
+//!   by the measurement mode.
 //!
-//! Both accept `enc=jpeg|png|raw` to force a rendition encoding. Raw RGBA
-//! responses report their size in `X-Picos-Width` and `X-Picos-Height`.
+//! `display` and `full` accept `enc=jpeg|png|raw` to force a rendition
+//! encoding. Raw RGBA responses report their size in `X-Picos-Width` and
+//! `X-Picos-Height`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
 use picos_core::render::{self, Encoded, Encoding};
+use picos_core::tiles::MAX_LEVEL;
 use tauri::http::header::{self, HeaderName, HeaderValue};
 use tauri::http::{Request, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::registry::{Entry, Registry};
+use crate::tiles::TileCache;
 
 pub const SCHEME: &str = "picos";
 
@@ -93,6 +102,11 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
             let encoded = render::render_file(&entry.path, u32::MAX, u32::MAX, Some(encoding))?;
             Ok(rendition(encoded))
         }
+        Variant::Tile { level, x, y } => {
+            let pyramid = app.state::<TileCache>().pyramid(route.id, &entry.path)?;
+            let tile = pyramid.tile(level, x, y)?.ok_or(ProtocolError::NotFound)?;
+            Ok(rendition(tile))
+        }
     }
 }
 
@@ -145,6 +159,7 @@ struct Route {
 #[derive(Debug, PartialEq, Eq)]
 enum Variant {
     Display { max_width: u32, max_height: u32 },
+    Tile { level: u32, x: u32, y: u32 },
     Full,
 }
 
@@ -179,6 +194,17 @@ impl Route {
                 max_height: side(query_value(query, "h"))?,
             },
             "full" => Variant::Full,
+            "tile" if encoding.is_none() => {
+                let level = tile_number(query_value(query, "l"))?;
+                if level > MAX_LEVEL {
+                    return Err(ProtocolError::BadRequest("level out of range"));
+                }
+                Variant::Tile {
+                    level,
+                    x: tile_number(query_value(query, "x"))?,
+                    y: tile_number(query_value(query, "y"))?,
+                }
+            }
             _ => return Err(ProtocolError::BadRequest("unknown variant")),
         };
         Ok(Self {
@@ -205,6 +231,13 @@ fn side(value: Option<&str>) -> Result<u32, ProtocolError> {
         return Err(ProtocolError::BadRequest("size out of range"));
     }
     Ok(side)
+}
+
+fn tile_number(value: Option<&str>) -> Result<u32, ProtocolError> {
+    value
+        .ok_or(ProtocolError::BadRequest("missing tile position"))?
+        .parse()
+        .map_err(|_| ProtocolError::BadRequest("invalid tile position"))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -328,6 +361,16 @@ mod tests {
         let full = parse("picos://localhost/img/3/full?enc=raw").unwrap();
         assert_eq!(full.variant, Variant::Full);
         assert_eq!(full.encoding, Some(Encoding::RawRgba8));
+
+        let tile = parse("http://picos.localhost/img/5/tile?x=3&y=0&l=2").unwrap();
+        assert_eq!(
+            tile.variant,
+            Variant::Tile {
+                level: 2,
+                x: 3,
+                y: 0
+            }
+        );
     }
 
     #[test]
@@ -341,6 +384,10 @@ mod tests {
             "picos://localhost/img/1/display?w=0&h=10",
             "picos://localhost/img/1/display?w=99999&h=10",
             "picos://localhost/img/1/full?enc=gif",
+            "picos://localhost/img/1/tile?l=0&x=1",
+            "picos://localhost/img/1/tile?l=17&x=0&y=0",
+            "picos://localhost/img/1/tile?l=0&x=-1&y=0",
+            "picos://localhost/img/1/tile?l=0&x=0&y=0&enc=png",
             "picos://localhost/etc/passwd",
         ] {
             assert!(

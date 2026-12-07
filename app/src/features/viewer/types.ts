@@ -1,8 +1,10 @@
 import type { OpenedImage } from '../../lib/ipc/api';
 
-/** A rendition that just reached the screen. */
+/**
+ * Pixels that just reached the screen: the display rendition, or full
+ * resolution (the original, or every tile the current view needs).
+ */
 export interface DisplayEvent {
   image: OpenedImage;
   variant: 'display' | 'full';
-  url: string;
 }

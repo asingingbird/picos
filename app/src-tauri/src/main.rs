@@ -6,6 +6,7 @@ mod commands;
 mod open;
 mod protocol;
 mod registry;
+mod tiles;
 mod window;
 
 use std::time::Instant;
@@ -20,6 +21,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(registry::Registry::default())
         .manage(protocol::RenditionCache::default())
+        .manage(tiles::TileCache::default())
         .manage(bench::Bench::from_env(started))
         .manage(open::PendingOpen::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
@@ -29,6 +31,7 @@ fn main() {
             commands::supported_extensions,
             open::take_pending_open,
             open::resolve_open,
+            tiles::release_tiles,
             bench::bench_config,
             bench::bench_report,
         ])

@@ -60,4 +60,6 @@ export const api = {
   takePendingOpen: () => invoke<string | null>('take_pending_open'),
   /** `path` itself, or the first image of a folder; null when it has none. */
   resolveOpen: (path: string) => invoke<string | null>('resolve_open', { path }),
+  /** Lets Rust drop the decoded image behind an image's tiles. */
+  releaseTiles: (id: number) => invoke<void>('release_tiles', { id }),
 };

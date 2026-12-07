@@ -34,9 +34,14 @@ export function displayUrl(
   return `${base}img/${id}/display?w=${w}&h=${h}${encoding ? `&enc=${encoding}` : ''}`;
 }
 
-/** The image at full resolution. */
+/** The image at full resolution; used by the measurement mode. */
 export function fullUrl(id: number, encoding?: Encoding): string {
   return `${base}img/${id}/full${encoding ? `?enc=${encoding}` : ''}`;
+}
+
+/** Column `x`, row `y` of `level`, where level 0 is full resolution and each level halves it. */
+export function tileUrl(id: number, level: number, x: number, y: number): string {
+  return `${base}img/${id}/tile?l=${level}&x=${x}&y=${y}`;
 }
 
 /** Loads and decodes `url` off the main thread; resolves once it can paint. */

@@ -61,19 +61,24 @@ pub fn fit_within(width: u32, height: u32, max_width: u32, max_height: u32) -> (
     (scaled(width), scaled(height))
 }
 
-/// Resizes `image` to exactly `width` × `height` with a Lanczos3 filter;
-/// returns it unchanged when it already has that size.
-pub fn resize(image: DynamicImage, width: u32, height: u32) -> Result<DynamicImage> {
-    if (image.width(), image.height()) == (width, height) {
-        return Ok(image);
-    }
+/// Resizes `image` to exactly `width` × `height` with a Lanczos3 filter.
+pub fn resize(image: &DynamicImage, width: u32, height: u32) -> Result<DynamicImage> {
     // Display renditions are 8-bit; converting first also keeps the resizer
     // on its fastest SIMD paths.
-    let source = to_8bit(&image, image.color().has_alpha());
+    let source = to_8bit(image, image.color().has_alpha());
     let mut target = DynamicImage::new(width, height, source.color());
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
     Resizer::new().resize(&*source, &mut target, &options)?;
     Ok(target)
+}
+
+/// `image` as 8-bit RGBA or RGB, converted only when it is not already.
+pub(crate) fn into_8bit(image: DynamicImage) -> DynamicImage {
+    match image {
+        DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_) => image,
+        _ if image.color().has_alpha() => DynamicImage::ImageRgba8(image.to_rgba8()),
+        _ => DynamicImage::ImageRgb8(image.to_rgb8()),
+    }
 }
 
 /// `image` as 8-bit RGBA (`alpha`) or RGB, borrowed when it already is, so a
@@ -139,7 +144,12 @@ pub fn render_file(
 ) -> Result<Encoded> {
     let image = decode_file(path)?;
     let (width, height) = fit_within(image.width(), image.height(), max_width, max_height);
-    let image = resize(image, width, height)?;
+    // A full-resolution request keeps the decoded pixels instead of a copy.
+    let image = if (width, height) == (image.width(), image.height()) {
+        image
+    } else {
+        resize(&image, width, height)?
+    };
     let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
     encode(&image, encoding)
 }
@@ -175,7 +185,7 @@ mod tests {
     #[test]
     fn alpha_images_default_to_png_and_keep_transparency() {
         let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(40, 20, Rgba([0, 0, 255, 0])));
-        let resized = resize(image, 20, 10).unwrap();
+        let resized = resize(&image, 20, 10).unwrap();
         let encoded = encode(&resized, default_encoding(&resized)).unwrap();
         assert_eq!(encoded.mime_type, "image/png");
         let decoded = image::load_from_memory(&encoded.bytes).unwrap().to_rgba8();

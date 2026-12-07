@@ -240,7 +240,7 @@ sequenceDiagram
   R-->>UI: ImageInfo { id, width, height, kind }
   UI->>P: GET picos://img/{id}/display (fits the window)
   P-->>UI: bytes (decoded off the JS main thread)
-  UI->>P: GET picos://img/{id}/full when zoom exceeds the display size
+  UI->>P: GET picos://img/{id}/full (or tiles for Rust-decoded formats) when zoom exceeds the display size
   R->>R: prefetch neighbors (±2) into the memory cache
 ```
 
@@ -252,7 +252,7 @@ sequenceDiagram
    all three webviews **[to verify]**) is decoded in Rust and served as a
    fast-compression PNG. In P0, raw RGBA drawn through `createImageBitmap`
    was only 6 % faster for a 24 MP TIFF while moving 65 % more bytes, so
-   PNG keeps a single `<img>` path for every format
+   PNG keeps a single `<img>` path for every format at display size
    ([measurements](perf/p0.md)).
 3. **Display rendition first.** The first bytes shown fit the window at the
    device pixel ratio, so a 50 MP photo appears as quickly as a small one.
@@ -260,9 +260,13 @@ sequenceDiagram
    rendition reached the screen in 154 ms against 132 ms for the original
    24 MP JPEG, but the original costs the webview a 96 MB bitmap instead of
    about 10 MB, so the rendition stays.
-4. **Tiles for very large images.** Not needed for 24 MP images: panning at
-   100 % ran at 157 fps on WebView2 in P0. The size threshold above which
-   tiles are needed is measured in P1 with 100 MP and larger images.
+4. **Full resolution.** Zooming past the display rendition swaps in the
+   original for formats the webview decodes. Formats decoded in Rust get
+   512-pixel tiles of the visible region instead, cut from the decoded image
+   that Rust keeps until the user moves on: a 24 MP TIFF reached full
+   resolution in 112–116 ms instead of 605–613 ms. For JPEG, tiles were
+   about 40 ms slower and did not lower total memory, even at 100 MP
+   ([measurements](perf/p1.md)).
 5. **Zoom and pan** use CSS transforms on `<img>` or `<canvas>`, not WebGL
    (see §3). Trackpad pinch, wheel zoom around the cursor, double-click to
    toggle fit/1:1, and inertial panning.
@@ -574,7 +578,7 @@ PC, an Apple Silicon Mac, and a Linux PC with an NVIDIA GPU (the riskiest
 webview setup, §12). Windows results from P0 are in
 [perf/p0.md](perf/p0.md); macOS and Linux are still to be measured.
 
-| Metric | Target | P0, Windows |
+| Metric | Target | Windows (P0 unless noted) |
 |---|---|---|
 | Installer size, without models | ≤ 15 MB | 2.68 MiB |
 | Cold start to a visible window | ≤ 500 ms | 299 ms |
@@ -583,7 +587,7 @@ webview setup, §12). Windows results from P0 are in
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms |
 | Memory of the picos process | ≤ 50 MB private | 10 MB |
 | Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB |
-| Memory after browsing a folder | ≤ 600 MB private | about 1,030 MB after the P0 run; 746–755 MB browsing at 100 % in P1, almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
+| Memory after browsing a folder, 15 s after the last image | ≤ 600 MB private | 865–868 MB in P1 — not met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
@@ -591,6 +595,10 @@ The memory targets were revised in P0. The original 250 MB total assumed a
 ([source](https://dawloom.com/blog/tauri-or-electron-in-2026)); on the
 development PC an empty window already uses 225 MB private, almost all of
 it in WebView2's processes.
+
+In P1 the browse figure moved to 15 s after the last image, once decode
+buffers are freed. Chromium's cache of recently drawn images did not shrink
+within 60 s, so it, not picos, sets most of that figure.
 
 ### 8.2 Security
 

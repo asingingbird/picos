@@ -3,10 +3,11 @@
   import { untrack } from 'svelte';
 
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
-  import type { OpenedImage } from '../../lib/ipc/api';
-  import { decodeImage, displayUrl, fullUrl } from '../../lib/ipc/protocol';
+  import { api, type OpenedImage } from '../../lib/ipc/api';
+  import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
+  import { tileLevel, visibleTiles } from './tiles';
   import type { DisplayEvent } from './types';
   import type { ViewerState } from './viewer-state.svelte';
   import {
@@ -30,7 +31,7 @@
 
   let { viewer, onopen, ondisplay }: Props = $props();
 
-  /** What the `<img>` element currently shows. */
+  /** What the `<img>` element shows: the display rendition, or the original. */
   interface Shown {
     image: OpenedImage;
     url: string;
@@ -55,6 +56,10 @@
   /** Increments per image so results for an image no longer selected are dropped. */
   let loadToken = 0;
   let fullRequestedFor = -1;
+  /** The image whose decoded pixels Rust keeps for its tiles. */
+  let tiledImage: number | null = null;
+  /** Tiles of the current image that have loaded, by key. */
+  let loadedTiles = new Set<string>();
   let hudTimer: ReturnType<typeof setTimeout> | undefined;
 
   const ready = $derived(viewport.width > 0 && viewport.height > 0);
@@ -62,8 +67,19 @@
     shown ? { width: shown.image.info.width, height: shown.image.info.height } : null,
   );
   const zoom = $derived(view.scale * dpr);
-  const needsFull = $derived(
+  /** Zoomed past the pixels the `<img>` element holds. */
+  const zoomedPast = $derived(
     shown !== null && !shown.full && zoom * shown.image.info.width > shown.pixels * 1.01,
+  );
+  /**
+   * Formats decoded in Rust get full-resolution tiles over the rendition
+   * instead of a re-encoded original; formats the webview decodes swap in
+   * the original, which is faster and lighter for them (docs/perf/p1.md).
+   */
+  const tiles = $derived(
+    zoomedPast && shown !== null && size !== null && !shown.image.webviewNative
+      ? visibleTiles(size, view, viewport, tileLevel(zoom))
+      : [],
   );
   const pannable = $derived(
     size !== null &&
@@ -94,7 +110,10 @@
     return () => canvas.removeEventListener('wheel', onwheel);
   });
 
-  $effect(() => () => clearTimeout(hudTimer));
+  $effect(() => () => {
+    clearTimeout(hudTimer);
+    releaseTiles();
+  });
 
   // A newly selected image: decode its display rendition, then fit it.
   $effect(() => {
@@ -107,8 +126,13 @@
       untrack(() => {
         loadToken++;
         shown = null;
+        releaseTiles();
       });
     }
+  });
+
+  $effect(() => {
+    if (tiles.length > 0 && shown) tiledImage = shown.image.id;
   });
 
   // Keep fitting while the window resizes; otherwise keep the image in bounds.
@@ -120,9 +144,8 @@
     });
   });
 
-  // Switch to full resolution once the zoom exceeds the display rendition.
   $effect(() => {
-    if (needsFull) untrack(loadFull);
+    if (zoomedPast && shown?.image.webviewNative) untrack(loadFull);
   });
 
   // Decode the neighbors' display renditions ahead of time.
@@ -143,6 +166,8 @@
 
   async function show(image: OpenedImage): Promise<void> {
     const token = ++loadToken;
+    if (tiledImage !== image.id) releaseTiles();
+    loadedTiles = new Set();
     const url = displayUrl(image.id, viewport.width * dpr, viewport.height * dpr);
     try {
       const bitmap = await decodeImage(url);
@@ -151,7 +176,7 @@
       fitting = true;
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };
       view = fitView({ width: image.info.width, height: image.info.height }, viewport, dpr);
-      ondisplay?.({ image, variant: 'display', url });
+      ondisplay?.({ image, variant: 'display' });
     } catch {
       if (token !== loadToken) return;
       failed = true;
@@ -159,6 +184,7 @@
     }
   }
 
+  /** Swaps in the original for a format the webview decodes. */
   function loadFull(): void {
     const target = shown;
     if (!target || fullRequestedFor === loadToken) return;
@@ -169,10 +195,25 @@
       .then((bitmap) => {
         if (token !== loadToken) return;
         shown = { ...target, url, pixels: bitmap.naturalWidth, full: true };
-        ondisplay?.({ image: target.image, variant: 'full', url });
+        ondisplay?.({ image: target.image, variant: 'full' });
       })
       // The display rendition stays on screen.
       .catch(() => {});
+  }
+
+  /** Reports full resolution on screen once every wanted tile has loaded. */
+  function tileLoaded(key: string): void {
+    loadedTiles.add(key);
+    if (shown && tiles.every((tile) => loadedTiles.has(tile.key))) {
+      ondisplay?.({ image: shown.image, variant: 'full' });
+    }
+  }
+
+  /** Lets Rust drop the decoded image once its tiles are no longer needed. */
+  function releaseTiles(): void {
+    if (tiledImage === null) return;
+    void api.releaseTiles(tiledImage);
+    tiledImage = null;
   }
 
   /** Zooms around `anchor`, the viewport center by default. */
@@ -298,6 +339,7 @@
       </div>
     {:else if shown}
       <img
+        class="image"
         src={shown.url}
         alt={shown.image.name}
         draggable="false"
@@ -306,6 +348,29 @@
         style:height="{shown.image.info.height}px"
         style:transform="translate({view.x}px, {view.y}px) scale({view.scale})"
       />
+      {#if tiles.length > 0}
+        <div
+          class="tiles"
+          class:pixelated={zoom >= 4}
+          style:width="{shown.image.info.width}px"
+          style:height="{shown.image.info.height}px"
+          style:transform="translate({view.x}px, {view.y}px) scale({view.scale})"
+        >
+          {#each tiles as tile (tile.key)}
+            <img
+              src={tileUrl(shown.image.id, tile.level, tile.x, tile.y)}
+              alt=""
+              draggable="false"
+              decoding="async"
+              style:left="{tile.left}px"
+              style:top="{tile.top}px"
+              style:width="{tile.width}px"
+              style:height="{tile.height}px"
+              onload={() => tileLoaded(tile.key)}
+            />
+          {/each}
+        </div>
+      {/if}
     {:else if !viewer.current}
       <div class="message"><EmptyState {onopen} /></div>
     {/if}
@@ -351,7 +416,8 @@
     cursor: grabbing;
   }
 
-  img {
+  .image,
+  .tiles {
     position: absolute;
     top: 0;
     left: 0;
@@ -359,6 +425,12 @@
     transform-origin: 0 0;
     will-change: transform;
     pointer-events: none;
+  }
+
+  .tiles img {
+    position: absolute;
+    max-width: none;
+    will-change: transform;
   }
 
   .pixelated {
