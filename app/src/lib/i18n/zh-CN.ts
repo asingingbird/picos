@@ -11,6 +11,7 @@ export const zhCN: Messages = {
   'viewer.zoomIn': '放大',
   'viewer.zoomOut': '缩小',
   'viewer.fit': '适合窗口',
+  'viewer.fill': '填满窗口',
   'viewer.actualSize': '实际大小',
   'viewer.zoomLevel': '缩放 {percent}%',
   'viewer.position': '第 {index} 张，共 {total} 张',

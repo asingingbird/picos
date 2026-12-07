@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_ZOOM,
+  anchorAt,
   clampView,
+  fillScale,
   fitScale,
   fitView,
+  modeView,
   stepScale,
   zoomAround,
   zoomPercent,
@@ -33,6 +36,36 @@ describe('zoomAround', () => {
     const zoomed = zoomAround(view, 1, cursor);
     expect(zoomed.x + imagePoint.x * zoomed.scale).toBeCloseTo(cursor.x);
     expect(zoomed.y + imagePoint.y * zoomed.scale).toBeCloseTo(cursor.y);
+  });
+});
+
+describe('anchorAt', () => {
+  it('moves the image point under one finger midpoint to the next', () => {
+    const view = { scale: 0.5, x: -100, y: -50 };
+    const from = { x: 400, y: 300 };
+    const to = { x: 460, y: 280 };
+    const imagePoint = { x: (from.x - view.x) / view.scale, y: (from.y - view.y) / view.scale };
+
+    const pinched = anchorAt(view, 1.25, from, to);
+    expect(pinched.scale).toBe(1.25);
+    expect(pinched.x + imagePoint.x * pinched.scale).toBeCloseTo(to.x);
+    expect(pinched.y + imagePoint.y * pinched.scale).toBeCloseTo(to.y);
+  });
+});
+
+describe('fill', () => {
+  it('covers the viewport and centers the cropped side', () => {
+    const filled = modeView('fill', { width: 6000, height: 4000 }, viewport, 1);
+    // 800 / 4000 beats 1000 / 6000, so the height fills and the width overflows.
+    expect(filled.scale).toBeCloseTo(0.2);
+    expect(filled.x).toBeCloseTo((1000 - 1200) / 2);
+    expect(filled.y).toBeCloseTo(0);
+  });
+
+  it('enlarges a small image, unlike fit, but not past the maximum zoom', () => {
+    expect(fillScale({ width: 200, height: 100 }, viewport, 1)).toBeCloseTo(8);
+    expect(modeView('fit', { width: 200, height: 100 }, viewport, 1).scale).toBe(1);
+    expect(fillScale({ width: 1, height: 1 }, viewport, 2)).toBe(MAX_ZOOM / 2);
   });
 });
 

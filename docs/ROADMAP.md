@@ -104,7 +104,11 @@ Viewer:
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).
-- [ ] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
+- [x] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
+      Checked in Chromium with the IPC faked: fill and fit, a fling that
+      glides and one that does not under reduced motion, a two-finger touch
+      pinch, and a synthesized WebKit gesture. A real trackpad pinch on
+      macOS and on Linux is still to check.
 - [ ] Rotate and flip the view; fullscreen; slideshow.
 - [ ] Filmstrip backed by the disk thumbnail cache (§5.7).
 - [ ] Info panel: dimensions, file size, EXIF, color profile.

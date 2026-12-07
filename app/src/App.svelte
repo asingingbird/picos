@@ -83,7 +83,7 @@
         viewerView?.zoomOut();
         break;
       case '0':
-        viewerView?.fit();
+        viewerView?.toggleFit();
         break;
       case '1':
         viewerView?.actualSize();

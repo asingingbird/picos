@@ -277,8 +277,16 @@ sequenceDiagram
    it is painted, although the viewer awaited `img.decode()`: a 24 MP JPEG
    blocks about 110 ms ([p0.md](perf/p0.md)).
 5. **Zoom and pan** use CSS transforms on `<img>` or `<canvas>`, not WebGL
-   (see §3). Trackpad pinch, wheel zoom around the cursor, double-click to
-   toggle fit/1:1, and inertial panning.
+   (see §3). Modes: *fit* (never enlarges past 100 %), *fill* (covers the
+   window, cropping the longer side), and 1:1; `0` and the HUD's fit button
+   fit, and fill when the image already fits. Fill stays on from one image
+   to the next, and both modes hold while the window resizes. The wheel
+   zooms around the cursor; a trackpad pinch arrives as Ctrl + wheel in
+   WebView2, and as WebKit's gesture events in WKWebView **[to verify on a
+   Mac]**; WebKitGTK is **[to verify]**. Two fingers on a touchscreen pinch
+   and pan. Double-click toggles fit and 1:1. A released pan glides on and
+   slows down (speed falls to 1/e every 325 ms), stopping at the image's
+   edges; with the OS's reduce-motion setting it stops at once.
 6. **Caching.** A memory LRU of decoded renditions with a configurable byte
    budget, plus the disk thumbnail cache (§5.7). The viewer decodes one
    display rendition at a time and always ends on the newest image: images
@@ -568,7 +576,7 @@ rebindable in Settings.
 | Next / previous image | `→` / `←` |
 | First / last in folder | `Home` / `End` |
 | Zoom in / out | `+` / `−` |
-| Fit / actual size | `0` / `1` |
+| Fit, then fill / actual size | `0` (again: fill) / `1` |
 | Fullscreen | `F` |
 | Rotate right / left | `R` / `Shift+R` |
 | Crop / annotate | `C` / `A` |

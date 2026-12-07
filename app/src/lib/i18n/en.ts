@@ -9,6 +9,7 @@ export const en = {
   'viewer.zoomIn': 'Zoom In',
   'viewer.zoomOut': 'Zoom Out',
   'viewer.fit': 'Fit to Window',
+  'viewer.fill': 'Fill Window',
   'viewer.actualSize': 'Actual Size',
   'viewer.zoomLevel': 'Zoom level {percent}%',
   'viewer.position': '{index} of {total}',

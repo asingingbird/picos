@@ -7,21 +7,33 @@
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
+  import { glide, isMoving, recentSamples, releaseVelocity, type Sample } from './inertia';
   import { LatestLoader, SKIPPED } from './latest';
   import { tileLevel, visibleTiles } from './tiles';
   import type { DisplayEvent } from './types';
   import type { ViewerState } from './viewer-state.svelte';
   import {
+    anchorAt,
     clampScale,
     clampView,
-    fitView,
+    distance,
+    midpoint,
+    modeView,
     stepScale,
     zoomAround,
     zoomPercent,
     type Point,
     type Size,
     type View,
+    type ZoomMode,
   } from './zoom';
+
+  /** WebKit's trackpad pinch event on macOS; not in the DOM typings. */
+  interface GestureEvent extends UIEvent {
+    readonly scale: number;
+    readonly clientX: number;
+    readonly clientY: number;
+  }
 
   interface Props {
     viewer: ViewerState;
@@ -54,12 +66,23 @@
   let viewport = $state<Size>({ width: 0, height: 0 });
   let dpr = $state(window.devicePixelRatio || 1);
   let view = $state<View>({ scale: 1, x: 0, y: 0 });
-  let fitting = $state(true);
+  /** The mode the view keeps while the window resizes; null after the user zooms or pans. */
+  let mode = $state<ZoomMode | null>('fit');
   let shown = $state<Shown | null>(null);
   let failed = $state(false);
   let hudRecent = $state(true);
   let hudHovered = $state(false);
+  /** A one-pointer pan, in canvas coordinates. */
   let drag = $state<{ x: number; y: number; view: View } | null>(null);
+  /** Pointers on the canvas, in canvas coordinates, in the order they went down. */
+  const pointers = new Map<number, Point>();
+  /** A two-finger pinch: the view and finger positions when it started. */
+  let pinch: { base: View; from: [Point, Point] } | null = null;
+  /** A WebKit trackpad pinch in progress. */
+  let gesture: { base: View; anchor: Point } | null = null;
+  /** Recent pointer positions of the drag, for the glide after release. */
+  let samples: Sample[] = [];
+  let glideFrame = 0;
 
   /** Increments per image so results for an image no longer selected are dropped. */
   let loadToken = 0;
@@ -114,14 +137,26 @@
     return () => query.removeEventListener('change', update);
   });
 
-  // Registered by hand because it must not be passive.
+  // Registered by hand because they must not be passive. WebKit on macOS
+  // reports trackpad pinches as gesture events rather than wheel events.
   $effect(() => {
+    const gestureStart = ongesturestart as EventListener;
+    const gestureChange = ongesturechange as EventListener;
     canvas.addEventListener('wheel', onwheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onwheel);
+    canvas.addEventListener('gesturestart', gestureStart, { passive: false });
+    canvas.addEventListener('gesturechange', gestureChange, { passive: false });
+    canvas.addEventListener('gestureend', ongestureend);
+    return () => {
+      canvas.removeEventListener('wheel', onwheel);
+      canvas.removeEventListener('gesturestart', gestureStart);
+      canvas.removeEventListener('gesturechange', gestureChange);
+      canvas.removeEventListener('gestureend', ongestureend);
+    };
   });
 
   $effect(() => () => {
     clearTimeout(hudTimer);
+    stopGlide();
     releaseTiles();
   });
 
@@ -145,12 +180,12 @@
     if (tiles.length > 0 && shown) tiledImage = shown.image.id;
   });
 
-  // Keep fitting while the window resizes; otherwise keep the image in bounds.
+  // Keep the zoom mode while the window resizes; otherwise keep the image in bounds.
   $effect(() => {
     const area = viewport;
     const ratio = dpr;
     untrack(() => {
-      if (size) view = fitting ? fitView(size, area, ratio) : clampView(view, size, area);
+      if (size) view = mode ? modeView(mode, size, area, ratio) : clampView(view, size, area);
     });
   });
 
@@ -183,9 +218,11 @@
       const bitmap = await displays.request(url);
       if (bitmap === SKIPPED || token !== loadToken) return;
       failed = false;
-      fitting = true;
+      // Fill stays on from one image to the next; anything else fits.
+      mode = mode === 'fill' ? 'fill' : 'fit';
+      stopGlide();
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };
-      view = fitView({ width: image.info.width, height: image.info.height }, viewport, dpr);
+      view = modeView(mode, { width: image.info.width, height: image.info.height }, viewport, dpr);
       ondisplay?.({ image, variant: 'display' });
     } catch {
       if (token !== loadToken) return;
@@ -232,11 +269,12 @@
     anchor: Point = { x: viewport.width / 2, y: viewport.height / 2 },
   ): void {
     if (!size) return;
-    fitting = false;
+    stopGlide();
+    mode = null;
     view = clampView(zoomAround(view, clampScale(scale, dpr), anchor), size, viewport);
   }
 
-  function pointIn(event: MouseEvent): Point {
+  function pointIn(event: { clientX: number; clientY: number }): Point {
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
@@ -244,6 +282,8 @@
   function onwheel(event: WheelEvent): void {
     if (!size) return;
     event.preventDefault();
+    // WebKit may send wheel events during its own pinch gesture; that one wins.
+    if (gesture) return;
     const unit =
       event.deltaMode === WheelEvent.DOM_DELTA_LINE
         ? 16
@@ -256,35 +296,121 @@
   }
 
   function onpointerdown(event: PointerEvent): void {
-    if (event.button !== 0 || !pannable) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    stopGlide();
     canvas.setPointerCapture(event.pointerId);
-    drag = { x: event.clientX, y: event.clientY, view };
+    const at = pointIn(event);
+    pointers.set(event.pointerId, at);
+    if (pointers.size === 2) startPinch();
+    else if (pointers.size === 1 && pannable) startDrag(at, event.timeStamp);
+  }
+
+  function startDrag(at: Point, time: number): void {
+    drag = { x: at.x, y: at.y, view };
+    samples = [{ t: time, ...at }];
+  }
+
+  function startPinch(): void {
+    const [a, b] = [...pointers.values()];
+    if (!a || !b) return;
+    drag = null;
+    pinch = { base: view, from: [a, b] };
   }
 
   function onpointermove(event: PointerEvent): void {
     revealHud();
-    if (!drag || !size) return;
-    fitting = false;
-    view = clampView(
-      {
-        scale: drag.view.scale,
-        x: drag.view.x + event.clientX - drag.x,
-        y: drag.view.y + event.clientY - drag.y,
-      },
-      size,
-      viewport,
-    );
+    if (!pointers.has(event.pointerId) || !size) return;
+    const at = pointIn(event);
+    pointers.set(event.pointerId, at);
+    if (pinch) {
+      const [a, b] = [...pointers.values()];
+      if (!a || !b) return;
+      const [from0, from1] = pinch.from;
+      const ratio = distance(a, b) / Math.max(1, distance(from0, from1));
+      const scale = clampScale(pinch.base.scale * ratio, dpr);
+      mode = null;
+      view = clampView(anchorAt(pinch.base, scale, midpoint(from0, from1), midpoint(a, b)), size, viewport);
+    } else if (drag) {
+      mode = null;
+      samples.push({ t: event.timeStamp, ...at });
+      if (samples.length > 32) samples = recentSamples(samples, event.timeStamp);
+      view = clampView(
+        { scale: drag.view.scale, x: drag.view.x + at.x - drag.x, y: drag.view.y + at.y - drag.y },
+        size,
+        viewport,
+      );
+    }
   }
 
   function onpointerup(event: PointerEvent): void {
-    if (!drag) return;
-    canvas.releasePointerCapture(event.pointerId);
+    if (!pointers.delete(event.pointerId)) return;
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    if (pinch) {
+      if (pointers.size < 2) {
+        pinch = null;
+        // A finger still down keeps panning from where it is.
+        const [rest] = [...pointers.values()];
+        if (rest && pannable) startDrag(rest, event.timeStamp);
+      }
+      return;
+    }
+    if (!drag || pointers.size > 0) return;
+    const velocity = releaseVelocity(samples, event.timeStamp);
     drag = null;
+    if (event.type === 'pointerup' && isMoving(velocity) && !reducedMotion()) startGlide(velocity);
+  }
+
+  /** Keeps a released pan moving and slows it down, stopping at the image's edges. */
+  function startGlide(initial: Point): void {
+    let velocity = initial;
+    let last = performance.now();
+    const step = (now: number) => {
+      glideFrame = 0;
+      if (!size) return;
+      const moved = glide(velocity, Math.max(0, now - last));
+      last = now;
+      const target = { scale: view.scale, x: view.x + moved.dx, y: view.y + moved.dy };
+      const next = clampView(target, size, viewport);
+      velocity = {
+        x: next.x === target.x ? moved.velocity.x : 0,
+        y: next.y === target.y ? moved.velocity.y : 0,
+      };
+      view = next;
+      if (isMoving(velocity)) glideFrame = requestAnimationFrame(step);
+    };
+    glideFrame = requestAnimationFrame(step);
+  }
+
+  function stopGlide(): void {
+    cancelAnimationFrame(glideFrame);
+    glideFrame = 0;
+  }
+
+  function reducedMotion(): boolean {
+    return matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function ongesturestart(event: GestureEvent): void {
+    event.preventDefault();
+    stopGlide();
+    gesture = { base: view, anchor: pointIn(event) };
+  }
+
+  function ongesturechange(event: GestureEvent): void {
+    event.preventDefault();
+    if (!gesture || !size) return;
+    mode = null;
+    const scale = clampScale(gesture.base.scale * event.scale, dpr);
+    view = clampView(zoomAround(gesture.base, scale, gesture.anchor), size, viewport);
+  }
+
+  function ongestureend(): void {
+    gesture = null;
   }
 
   function ondblclick(event: MouseEvent): void {
     if (!size) return;
-    if (!fitting) return fit();
+    if (mode !== 'fit') return fit();
     zoomTo((zoom < 0.999 ? 1 : 2) / dpr, pointIn(event));
   }
 
@@ -303,9 +429,19 @@
   }
 
   export function fit(): void {
+    setMode('fit');
+  }
+
+  /** Fit, or fill when the image already fits (the `0` key and the HUD button). */
+  export function toggleFit(): void {
+    setMode(mode === 'fit' ? 'fill' : 'fit');
+  }
+
+  function setMode(next: ZoomMode): void {
     if (!size) return;
-    fitting = true;
-    view = fitView(size, viewport, dpr);
+    stopGlide();
+    mode = next;
+    view = modeView(next, size, viewport, dpr);
   }
 
   export function actualSize(): void {
@@ -319,7 +455,8 @@
 
   /** Measurement hook: places the image directly. */
   export function setView(next: View): void {
-    fitting = false;
+    stopGlide();
+    mode = null;
     view = next;
   }
 
@@ -396,7 +533,8 @@
       onnext={() => viewer.go(1)}
       onzoomin={zoomIn}
       onzoomout={zoomOut}
-      onfit={fit}
+      fitted={mode === 'fit'}
+      ontogglefit={toggleFit}
       ontogglezoom={toggleZoom}
       onhoverchange={(hovering) => (hudHovered = hovering)}
     />

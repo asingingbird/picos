@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Expand, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
   import { Tooltip } from 'bits-ui';
 
   import IconButton from '../../lib/design/IconButton.svelte';
@@ -15,7 +15,10 @@
     onnext: () => void;
     onzoomin: () => void;
     onzoomout: () => void;
-    onfit: () => void;
+    /** The image fits the window, so the fit button fills it instead. */
+    fitted: boolean;
+    /** Fits the image, or fills the window when it already fits. */
+    ontogglefit: () => void;
     /** Toggles between fit and 100 %. */
     ontogglezoom: () => void;
     onhoverchange: (hovering: boolean) => void;
@@ -30,7 +33,8 @@
     onnext,
     onzoomin,
     onzoomout,
-    onfit,
+    fitted,
+    ontogglefit,
     ontogglezoom,
     onhoverchange,
   }: Props = $props();
@@ -64,8 +68,8 @@
   <IconButton label={t('viewer.zoomIn')} shortcut="+" tooltipSide="top" onclick={onzoomin}>
     <ZoomIn {...icon} />
   </IconButton>
-  <IconButton label={t('viewer.fit')} shortcut="0" tooltipSide="top" onclick={onfit}>
-    <Scan {...icon} />
+  <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut="0" tooltipSide="top" onclick={ontogglefit}>
+    {#if fitted}<Expand {...icon} />{:else}<Scan {...icon} />{/if}
   </IconButton>
   <span class="separator"></span>
   <IconButton label={t('viewer.next')} shortcut="→" tooltipSide="top" disabled={!canNext} onclick={onnext}>

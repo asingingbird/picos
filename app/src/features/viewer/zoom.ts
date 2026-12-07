@@ -51,14 +51,43 @@ export function fitView(image: Size, viewport: Size, dpr: number): View {
   return centered(image, viewport, fitScale(image, viewport, dpr));
 }
 
-/** Changes the scale while keeping the image point under `anchor` in place. */
-export function zoomAround(view: View, scale: number, anchor: Point): View {
-  const ratio = scale / view.scale;
+/** Scale that covers the whole viewport, cropping the longer side; small images are enlarged. */
+export function fillScale(image: Size, viewport: Size, dpr: number): number {
+  const fill = Math.max(viewport.width / image.width, viewport.height / image.height);
+  return clampScale(fill, dpr);
+}
+
+/** A zoom mode the view keeps while the window resizes. */
+export type ZoomMode = 'fit' | 'fill';
+
+export function modeView(mode: ZoomMode, image: Size, viewport: Size, dpr: number): View {
+  const scale = mode === 'fit' ? fitScale(image, viewport, dpr) : fillScale(image, viewport, dpr);
+  return centered(image, viewport, scale);
+}
+
+export function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+export function midpoint(a: Point, b: Point): Point {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+/**
+ * Changes the scale and moves the image so the point that was under `from`
+ * ends up under `to`; a pinch that also slides uses both.
+ */
+export function anchorAt(view: View, scale: number, from: Point, to: Point): View {
   return {
     scale,
-    x: anchor.x - (anchor.x - view.x) * ratio,
-    y: anchor.y - (anchor.y - view.y) * ratio,
+    x: to.x - ((from.x - view.x) / view.scale) * scale,
+    y: to.y - ((from.y - view.y) / view.scale) * scale,
   };
+}
+
+/** Changes the scale while keeping the image point under `anchor` in place. */
+export function zoomAround(view: View, scale: number, anchor: Point): View {
+  return anchorAt(view, scale, anchor, anchor);
 }
 
 /**
