@@ -250,9 +250,10 @@ sequenceDiagram
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
    else (TIFF, HEIC, RAW, JPEG XL, and AVIF until its support is confirmed in
    all three webviews) is decoded in Rust and served as a fast-compression
-   PNG. WKWebView decodes AVIF on macOS 27.2, but Ubuntu 22.04's WebKitGTK
-   is built without it **[verified, [p0.md](perf/p0.md)]**, so AVIF stays
-   in Rust; WebView2 is **[to verify]**. In P0, raw RGBA
+   PNG. WKWebView (macOS 27.2) and WebView2 (158) decode AVIF, but Ubuntu
+   22.04's WebKitGTK is built without it **[verified, [p0.md](perf/p0.md)]**,
+   so AVIF stays in Rust unless the transport is chosen per platform
+   **[to decide]**. In P0, raw RGBA
    drawn through `createImageBitmap` was only 6 % faster for a 24 MP TIFF on
    WebView2 while moving 65 % more bytes, so PNG keeps a single `<img>` path
    for every format at display size ([measurements](perf/p0.md)). On
@@ -283,12 +284,12 @@ sequenceDiagram
    cancels any decode still running for the previous image.
 7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
    sRGB with `lcms2`. For natively decoded formats the webview applies the
-   embedded profile. WKWebView does so for JPEG, PNG, WebP, and AVIF on
-   macOS 27.2, matching LittleCMS within 3 levels; Ubuntu 22.04's WebKitGTK
-   does so for JPEG and PNG but ignores profiles in WebP **[verified,
-   [p0.md](perf/p0.md)]**. On Linux a WebP with an embedded profile is
-   therefore shown unconverted unless Rust decodes it **[to decide]**.
-   WebView2 is **[to verify]** with the same test images.
+   embedded profile. WKWebView on macOS 27.2 and WebView2 158 on Windows do
+   so for JPEG, PNG, WebP, and AVIF, matching LittleCMS within 3 levels;
+   Ubuntu 22.04's WebKitGTK does so for JPEG and PNG but ignores profiles in
+   WebP **[verified, [p0.md](perf/p0.md)]**. On Linux a WebP with an
+   embedded profile is therefore shown unconverted unless Rust decodes it
+   **[to decide]**.
 8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
 
 | Format | Decoder | Phase |
@@ -484,10 +485,16 @@ only on the NPU of Copilot+ PCs **[verified]**.
   27.2 dragging the bar, double-clicking it to zoom, and the three buttons
   work, the buttons are centered on the 44 pt bar, and in full screen, where
   macOS hides them, the bar drops their inset **[verified in P0]**.
-- **Windows and Linux:** `decorations: false` and picos draws minimize,
-  maximize, and close at the right in its own style. Whether this loses the
-  Windows 11 Snap Layouts flyout on the maximize button is **[to verify]**
-  in P0; if it does, Windows keeps native caption buttons.
+- **Windows:** the native title bar, with the system's minimize, maximize,
+  and close buttons, sits above picos's bar. picos's own buttons lost
+  Windows 11's Snap Layouts flyout: Windows shows it only when the window
+  answers `WM_NCHITTEST` with `HTMAXBUTTON` over the maximize button
+  ([Microsoft](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)),
+  which an HTML button cannot. With the native button the flyout appears on
+  hover **[verified in P0]**. The minimum width is 500 effective pixels,
+  the most Microsoft allows so a window fits the snap zones.
+- **Linux:** `decorations: false` and picos draws minimize, maximize, and
+  close at the right in its own style.
 - **Modes:** *View* (default), *Edit* (crop, resize, adjust, annotate,
   watermark share the inspector), and *Tools* (screenshot, QR, stitch,
   compare, batch, PDF), which open as sheets or their own windows.

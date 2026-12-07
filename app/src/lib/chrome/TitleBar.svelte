@@ -3,7 +3,7 @@
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
 
-  import { isMac } from '../platform';
+  import { drawsCaptionButtons, isMac } from '../platform';
   import CaptionButtons from './CaptionButtons.svelte';
 
   interface Props {
@@ -45,7 +45,7 @@
   </div>
   <div class="side trailing" data-tauri-drag-region>
     <div class="actions" data-tauri-drag-region>{@render trailing?.()}</div>
-    {#if !isMac}<CaptionButtons />{/if}
+    {#if drawsCaptionButtons}<CaptionButtons />{/if}
   </div>
 </header>
 

@@ -1,4 +1,5 @@
-//! Window creation. picos draws its own title bar (DESIGN.md §7.2).
+//! Window creation. picos draws its own title bar, with the system's window
+//! buttons on macOS and Windows (DESIGN.md §7.2).
 
 use std::time::Duration;
 
@@ -16,7 +17,9 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("picos")
         .inner_size(1120.0, 760.0)
-        .min_inner_size(520.0, 360.0)
+        // Microsoft asks for 500 effective pixels at most so the window fits
+        // Windows 11's snap zones.
+        .min_inner_size(500.0, 360.0)
         .visible(false)
         // Lets the UI pick its window chrome synchronously at startup.
         .initialization_script(format!(
@@ -33,8 +36,10 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
 
-    // Windows and Linux get caption buttons drawn by the UI.
-    #[cfg(not(target_os = "macos"))]
+    // Windows keeps its native title bar: Snap Layouts only appear on a
+    // maximize button the system knows about. Linux gets caption buttons
+    // drawn by the UI.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let builder = builder.decorations(false);
 
     builder.build()?;

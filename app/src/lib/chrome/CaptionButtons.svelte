@@ -5,7 +5,8 @@
 
   import { t } from '../i18n/index.svelte';
 
-  // Windows and Linux only: macOS keeps its native traffic lights.
+  // Linux only: macOS keeps its traffic lights and Windows its native title
+  // bar, whose maximize button offers Snap Layouts (DESIGN.md §7.2).
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
 

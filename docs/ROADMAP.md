@@ -42,9 +42,10 @@ on it.
       Tooltip; light and dark themes follow the OS (§7.3–7.4).
 - [ ] Window chrome: macOS overlay title bar (run on macOS 27.2: dragging,
       double-click to zoom, and the traffic lights work; the lights are
-      centered on the bar, and full screen drops their inset); custom caption
-      buttons on Windows and Linux (working on Windows). Still to check:
-      Windows 11 Snap Layouts (§7.2).
+      centered on the bar, and full screen drops their inset); the native
+      title bar and caption buttons on Windows, whose maximize button shows
+      Snap Layouts (§7.2); custom caption buttons on Linux. Still to check:
+      opening a file by dragging it from Explorer ([p0.md](perf/p0.md)).
 - [x] Viewer spike: `picos://` async protocol with opaque IDs; open by dialog
       and drag and drop; display rendition, then full resolution; zoom and pan
       with CSS transforms; next and previous in the folder (§6.1).
