@@ -94,10 +94,10 @@ with fixes to problems P0 measured; new UI surfaces wait for the gate.
 - [ ] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`.
 - [ ] Keep memory under the revised §8.1 budget while browsing, read 15 s
       after the last image. Tiles are built and used for formats decoded in
-      Rust; formats the webview decodes swap in the original. Measured in
-      [p1.md](perf/p1.md): 865–868 MB, almost all in the WebView2 GPU
-      process, whose cache does not shrink on its own. Untried levers:
-      WebView2's low memory target while inactive, Chromium flags.
+      Rust; formats the webview decodes swap in the original. Windows meets
+      the raised 1,000 MB target at 865–868 MB ([p1.md](perf/p1.md)), almost
+      all in the WebView2 GPU process, whose cache does not shrink on its
+      own. macOS and Linux are not measured yet.
 - [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with

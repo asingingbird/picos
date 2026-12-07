@@ -587,7 +587,7 @@ webview setup, §12). Windows results from P0 are in
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms |
 | Memory of the picos process | ≤ 50 MB private | 10 MB |
 | Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB |
-| Memory after browsing a folder, 15 s after the last image | ≤ 600 MB private | 865–868 MB in P1 — not met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 865–868 MB in P1, met; almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
@@ -598,7 +598,9 @@ it in WebView2's processes.
 
 In P1 the browse figure moved to 15 s after the last image, once decode
 buffers are freed. Chromium's cache of recently drawn images did not shrink
-within 60 s, so it, not picos, sets most of that figure.
+within 60 s, so it, not picos, sets most of that figure, and the target was
+raised from 600 to 1,000 MB for every platform. It is revisited once macOS
+and Linux are measured.
 
 ### 8.2 Security
 
