@@ -1,10 +1,15 @@
-//! Measurement mode for the P0 stack test (docs/perf/p0.md).
+//! Measurement mode (docs/perf/p0.md, docs/perf/p1.md).
 //!
 //! Set `PICOS_BENCH_DIR` to a folder of images (see the `bench_fixtures`
-//! example in `picos-core`). picos then opens the folder, the UI runs the
-//! measurements, the report is written to `PICOS_BENCH_OUT` (default
-//! `bench-results/p0-{os}.json`), and the app exits. Without the variable,
-//! nothing here runs.
+//! example in `picos-core`) and optionally `PICOS_BENCH_MODE`:
+//!
+//! - `measure` (default): the P0 timings;
+//! - `idle`: open the first image and hold, for an idle memory reading;
+//! - `browse`: walk the whole folder, viewing each image at 100 %, then hold.
+//!
+//! picos then opens the folder, the UI runs the mode, the report is written
+//! to `PICOS_BENCH_OUT` (default `bench-results/{p0|idle|browse}-{os}.json`),
+//! and the app exits. Without `PICOS_BENCH_DIR`, nothing here runs.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -21,22 +26,57 @@ struct Config {
     dir: String,
     out: PathBuf,
     hold_ms: u64,
-    idle: bool,
+    mode: Mode,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Measure,
+    Idle,
+    Browse,
+}
+
+impl Mode {
+    fn from_env() -> Self {
+        match std::env::var("PICOS_BENCH_MODE").as_deref() {
+            Ok("idle") => Self::Idle,
+            Ok("browse") => Self::Browse,
+            _ => Self::Measure,
+        }
+    }
+
+    fn report_name(self) -> &'static str {
+        match self {
+            Self::Measure => "p0",
+            Self::Idle => "idle",
+            Self::Browse => "browse",
+        }
+    }
 }
 
 impl Bench {
     pub fn from_env(started: Instant) -> Self {
-        let config = std::env::var("PICOS_BENCH_DIR").ok().map(|dir| Config {
-            dir,
-            out: std::env::var_os("PICOS_BENCH_OUT").map_or_else(
-                || PathBuf::from(format!("bench-results/p0-{}.json", std::env::consts::OS)),
-                PathBuf::from,
-            ),
-            hold_ms: std::env::var("PICOS_BENCH_HOLD_MS")
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0),
-            idle: std::env::var_os("PICOS_BENCH_IDLE").is_some(),
+        let config = std::env::var("PICOS_BENCH_DIR").ok().map(|dir| {
+            let mode = Mode::from_env();
+            Config {
+                dir,
+                out: std::env::var_os("PICOS_BENCH_OUT").map_or_else(
+                    || {
+                        PathBuf::from(format!(
+                            "bench-results/{}-{}.json",
+                            mode.report_name(),
+                            std::env::consts::OS
+                        ))
+                    },
+                    PathBuf::from,
+                ),
+                hold_ms: std::env::var("PICOS_BENCH_HOLD_MS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0),
+                mode,
+            }
         });
         Self { started, config }
     }
@@ -51,9 +91,7 @@ pub struct BenchStart {
     /// How long to keep the last image on screen before exiting, so an
     /// external tool can sample memory.
     hold_ms: u64,
-    /// Only open the first image and hold, for an idle memory reading
-    /// (`PICOS_BENCH_IDLE`).
-    idle: bool,
+    mode: Mode,
 }
 
 /// Returns the measurement settings, or `None` in normal use.
@@ -63,7 +101,7 @@ pub fn bench_config(bench: State<'_, Bench>) -> Option<BenchStart> {
         dir: config.dir.clone(),
         uptime_ms: bench.started.elapsed().as_secs_f64() * 1000.0,
         hold_ms: config.hold_ms,
-        idle: config.idle,
+        mode: config.mode,
     })
 }
 

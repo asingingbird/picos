@@ -1,5 +1,6 @@
 <script lang="ts">
   import { FolderOpen, ImageDown } from '@lucide/svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
@@ -13,7 +14,7 @@
   import TitleBar from './lib/chrome/TitleBar.svelte';
   import IconButton from './lib/design/IconButton.svelte';
   import { t } from './lib/i18n/index.svelte';
-  import { api } from './lib/ipc/api';
+  import { api, OPEN_REQUESTED } from './lib/ipc/api';
   import { hasMod, modLabel } from './lib/shortcuts';
 
   const viewer = new ViewerState();
@@ -42,6 +43,12 @@
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
     if (typeof path === 'string') await viewer.openFile(path);
+  }
+
+  /** Opens a file picos was asked to open by the OS or a second launch. */
+  async function openPending(): Promise<void> {
+    const path = await api.takePendingOpen();
+    if (path) await viewer.openPath(path);
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -84,8 +91,14 @@
       else {
         dropping = false;
         const [first] = payload.paths;
-        if (first) void viewer.openFile(first);
+        if (first) void viewer.openPath(first);
       }
+    });
+
+    // Check after listening, so a request arriving in between is not missed.
+    const unlistenOpen = listen(OPEN_REQUESTED, () => void openPending()).then((stop) => {
+      void openPending();
+      return stop;
     });
 
     // The window starts hidden (window.rs); show it once a frame is painted.
@@ -112,7 +125,10 @@
       }),
     );
 
-    return () => void unlisten.then((stop) => stop());
+    return () => {
+      void unlisten.then((stop) => stop());
+      void unlistenOpen.then((stop) => stop());
+    };
   });
 </script>
 

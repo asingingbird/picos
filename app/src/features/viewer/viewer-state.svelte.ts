@@ -6,12 +6,15 @@ import {
   type OpenedImage,
 } from '../../lib/ipc/api';
 
+/** Why nothing is shown: a failed command, or a folder without images. */
+export type ViewerError = CommandErrorKind | 'noImages';
+
 /** The folder being browsed and the image currently selected in it. */
 export class ViewerState {
   entries = $state<FolderEntry[]>([]);
   index = $state(-1);
   current = $state<OpenedImage | null>(null);
-  error = $state<CommandErrorKind | null>(null);
+  error = $state<ViewerError | null>(null);
 
   /** Increments on every navigation so late results of older ones are dropped. */
   #request = 0;
@@ -24,6 +27,24 @@ export class ViewerState {
 
   get hasNext(): boolean {
     return this.index >= 0 && this.index < this.entries.length - 1;
+  }
+
+  /**
+   * Opens what the user handed picos from outside the viewer (a drop, "Open
+   * with", the command line): a file, or the first image of a folder.
+   */
+  async openPath(path: string): Promise<void> {
+    const request = ++this.#request;
+    let target: string | null;
+    try {
+      target = await api.resolveOpen(path);
+    } catch (error) {
+      if (request === this.#request) this.#clear(errorKind(error));
+      return;
+    }
+    if (request !== this.#request) return;
+    if (target === null) this.#clear('noImages');
+    else await this.openFile(target);
   }
 
   /** Opens a file and lists its folder for next and previous. */
@@ -68,6 +89,13 @@ export class ViewerState {
       opened.catch(() => this.#opened.delete(path));
     }
     return opened;
+  }
+
+  #clear(error: ViewerError): void {
+    this.entries = [];
+    this.index = -1;
+    this.current = null;
+    this.error = error;
   }
 
   async #show(path: string, request: number): Promise<void> {

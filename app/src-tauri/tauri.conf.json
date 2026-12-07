@@ -41,6 +41,64 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["jpg", "jpeg", "jpe", "jfif"],
+        "name": "picos.jpeg",
+        "description": "JPEG image",
+        "mimeType": "image/jpeg",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["png"],
+        "name": "picos.png",
+        "description": "PNG image",
+        "mimeType": "image/png",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["gif"],
+        "name": "picos.gif",
+        "description": "GIF image",
+        "mimeType": "image/gif",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["webp"],
+        "name": "picos.webp",
+        "description": "WebP image",
+        "mimeType": "image/webp",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["bmp"],
+        "name": "picos.bmp",
+        "description": "BMP image",
+        "mimeType": "image/bmp",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["ico"],
+        "name": "picos.ico",
+        "description": "Icon image",
+        "contentTypes": ["com.microsoft.ico"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["tif", "tiff"],
+        "name": "picos.tiff",
+        "description": "TIFF image",
+        "mimeType": "image/tiff",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0"
     }

@@ -29,6 +29,17 @@ pub fn siblings(file: &Path) -> Result<(Vec<PathBuf>, Option<usize>)> {
     Ok((images, index))
 }
 
+/// The file to show when the user opens `path` from outside the app: `path`
+/// itself, or the first image of a folder. `None` means the folder has no
+/// image picos can open.
+pub fn open_target(path: &Path) -> Result<Option<PathBuf>> {
+    if path.is_dir() {
+        Ok(list_images(path)?.into_iter().next())
+    } else {
+        Ok(Some(path.to_owned()))
+    }
+}
+
 fn is_listed(path: &Path) -> bool {
     let hidden = path
         .file_name()
@@ -92,5 +103,23 @@ mod tests {
 
         let (_, index) = siblings(&dir.path().join("missing.png")).unwrap();
         assert_eq!(index, None);
+    }
+
+    #[test]
+    fn open_target_picks_the_first_image_of_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["b10.png", "b2.png", "notes.txt"] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        assert_eq!(
+            open_target(dir.path()).unwrap(),
+            Some(dir.path().join("b2.png"))
+        );
+
+        let file = dir.path().join("b10.png");
+        assert_eq!(open_target(&file).unwrap(), Some(file));
+
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(open_target(empty.path()).unwrap(), None);
     }
 }

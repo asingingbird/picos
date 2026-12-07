@@ -1,5 +1,6 @@
 //! Decoding, resizing, and encoding images for display.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::path::Path;
@@ -60,22 +61,31 @@ pub fn fit_within(width: u32, height: u32, max_width: u32, max_height: u32) -> (
     (scaled(width), scaled(height))
 }
 
-/// Resizes `image` to exactly `width` × `height` with a Lanczos3 filter.
-pub fn resize(image: &DynamicImage, width: u32, height: u32) -> Result<DynamicImage> {
+/// Resizes `image` to exactly `width` × `height` with a Lanczos3 filter;
+/// returns it unchanged when it already has that size.
+pub fn resize(image: DynamicImage, width: u32, height: u32) -> Result<DynamicImage> {
     if (image.width(), image.height()) == (width, height) {
-        return Ok(image.clone());
+        return Ok(image);
     }
     // Display renditions are 8-bit; converting first also keeps the resizer
     // on its fastest SIMD paths.
-    let source = if image.color().has_alpha() {
-        DynamicImage::ImageRgba8(image.to_rgba8())
-    } else {
-        DynamicImage::ImageRgb8(image.to_rgb8())
-    };
+    let source = to_8bit(&image, image.color().has_alpha());
     let mut target = DynamicImage::new(width, height, source.color());
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
-    Resizer::new().resize(&source, &mut target, &options)?;
+    Resizer::new().resize(&*source, &mut target, &options)?;
     Ok(target)
+}
+
+/// `image` as 8-bit RGBA (`alpha`) or RGB, borrowed when it already is, so a
+/// full-size image is not copied for nothing.
+fn to_8bit(image: &DynamicImage, alpha: bool) -> Cow<'_, DynamicImage> {
+    match (image, alpha) {
+        (DynamicImage::ImageRgba8(_), true) | (DynamicImage::ImageRgb8(_), false) => {
+            Cow::Borrowed(image)
+        }
+        (_, true) => Cow::Owned(DynamicImage::ImageRgba8(image.to_rgba8())),
+        (_, false) => Cow::Owned(DynamicImage::ImageRgb8(image.to_rgb8())),
+    }
 }
 
 /// JPEG for opaque images, fast PNG for images with an alpha channel.
@@ -95,8 +105,7 @@ pub fn encode(image: &DynamicImage, encoding: Encoding) -> Result<Encoded> {
     let (mime_type, bytes) = match encoding {
         Encoding::Jpeg { quality } => {
             let mut out = Cursor::new(Vec::new());
-            image
-                .to_rgb8()
+            to_8bit(image, false)
                 .write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality))?;
             ("image/jpeg", out.into_inner())
         }
@@ -107,11 +116,7 @@ pub fn encode(image: &DynamicImage, encoding: Encoding) -> Result<Encoded> {
                 png::CompressionType::Fast,
                 png::FilterType::Sub,
             );
-            if image.color().has_alpha() {
-                image.to_rgba8().write_with_encoder(encoder)?;
-            } else {
-                image.to_rgb8().write_with_encoder(encoder)?;
-            }
+            to_8bit(image, image.color().has_alpha()).write_with_encoder(encoder)?;
             ("image/png", out.into_inner())
         }
         Encoding::RawRgba8 => ("application/octet-stream", image.to_rgba8().into_raw()),
@@ -134,7 +139,7 @@ pub fn render_file(
 ) -> Result<Encoded> {
     let image = decode_file(path)?;
     let (width, height) = fit_within(image.width(), image.height(), max_width, max_height);
-    let image = resize(&image, width, height)?;
+    let image = resize(image, width, height)?;
     let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
     encode(&image, encoding)
 }
@@ -170,7 +175,7 @@ mod tests {
     #[test]
     fn alpha_images_default_to_png_and_keep_transparency() {
         let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(40, 20, Rgba([0, 0, 255, 0])));
-        let resized = resize(&image, 20, 10).unwrap();
+        let resized = resize(image, 20, 10).unwrap();
         let encoded = encode(&resized, default_encoding(&resized)).unwrap();
         assert_eq!(encoded.mime_type, "image/png");
         let decoded = image::load_from_memory(&encoded.bytes).unwrap().to_rgba8();

@@ -68,9 +68,20 @@ on it.
 - **Gate (R1):** zoom and pan are smooth on the Linux NVIDIA machine without
   WebGL. If not, stop and revisit the UI framework before P1.
 
+**Blocked outside the development PC (2026-12-07).** The gate, the macOS
+runs, and the other items in
+[p0.md, "Still to measure"](perf/p0.md#still-to-measure) need other
+hardware or the user. Until they are done, P1 proceeds with work that does
+not depend on the UI framework (Rust core, file handling, measurements) and
+with fixes to problems P0 measured; new UI surfaces wait for the gate.
+
 ## P1 — Viewer (§4, §6.1)
 
 - [ ] File associations, "Open with", command-line arguments, single instance.
+      Built: a file or folder from the command line or a second launch
+      (the second process hands over and exits), macOS "Opened" events,
+      and associations for the seven formats in `tauri.conf.json`. Checked
+      on Windows from the command line; installers and macOS not yet run.
 - [ ] Folder navigation with ±2 prefetch and cancellation of stale decodes.
 - [ ] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
 - [ ] Rotate and flip the view; fullscreen; slideshow.
@@ -81,9 +92,11 @@ on it.
 - [ ] Settings: theme, accent, canvas color, UI scale, update-check choice.
 - [ ] Command palette and the shortcut table (§7.5).
 - [ ] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`.
-- [ ] Release full-resolution bitmaps when leaving an image, so memory stays
-      under the revised §8.1 budget while browsing (P0 measured ~1 GB).
-- [ ] Find the image size above which tiles are needed (100 MP and larger).
+- [ ] Keep memory under the revised §8.1 budget while browsing. Measured in
+      [p1.md](perf/p1.md): no unbounded growth, but 746–755 MB browsing at
+      100 %, almost all in the WebView2 GPU process. Plan: full-resolution
+      tiles of the visible region when zoomed past the display rendition,
+      which also settles the size above which tiles are needed (100 MP).
 - [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with

@@ -18,6 +18,7 @@ export const zhCN: Messages = {
   'error.io': '无法读取该文件。',
   'error.decode': '这张图片似乎已损坏。',
   'error.internal': '出现了问题。',
+  'error.noImages': '此文件夹中没有 picos 能打开的图片。',
   'window.minimize': '最小化',
   'window.maximize': '最大化',
   'window.restore': '还原',

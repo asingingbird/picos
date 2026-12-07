@@ -16,8 +16,8 @@ export interface BenchStart {
   /** Process start until the first paint, in milliseconds. */
   uptimeMs: number;
   holdMs: number;
-  /** Open the first image and hold only, for an idle memory reading. */
-  idle: boolean;
+  /** `idle`: open the first image and hold; `browse`: walk the folder at 100 %. */
+  mode: 'measure' | 'idle' | 'browse';
 }
 
 export interface ViewerControls {
@@ -59,7 +59,7 @@ async function measure(start: BenchStart, context: BenchContext): Promise<Record
   const tiff = listing.entries.find((entry) => /\.tiff?$/i.test(entry.name));
   if (jpegs.length < 18) throw new Error(`need at least 18 JPEGs, found ${jpegs.length}`);
 
-  if (start.idle) {
+  if (start.mode === 'idle') {
     const first = jpegs[0]!;
     const displayed = context.nextDisplay((event) => event.image.path === first.path);
     await context.viewer.openFile(first.path);
@@ -67,6 +67,8 @@ async function measure(start: BenchStart, context: BenchContext): Promise<Record
     await new Promise((resolve) => setTimeout(resolve, start.holdMs));
     return { idle: true, image: first.name };
   }
+
+  if (start.mode === 'browse') return browse(start, context, jpegs[0]!.path);
 
   const { viewport, dpr } = context.controls().snapshot();
   const deviceWidth = viewport.width * dpr;
@@ -151,6 +153,42 @@ async function measure(start: BenchStart, context: BenchContext): Promise<Record
     zoom,
     tiff: tiffReport,
   };
+}
+
+/** Time on each image at 100 %, roughly how long a user looks at it. */
+const BROWSE_DWELL_MS = 500;
+
+/**
+ * Browses the whole folder like a user would: each image at fit, then at
+ * 100 % (which loads the full resolution), then the next. Memory is sampled
+ * externally; `steps` carries wall-clock times to line the samples up.
+ */
+async function browse(start: BenchStart, context: BenchContext, first: string) {
+  const steps: { name: string; at: number; fullMs: number }[] = [];
+  let target = first;
+  for (;;) {
+    const path = target;
+    const displayed = context.nextDisplay((event) => event.image.path === path);
+    if (path === first) await context.viewer.openFile(path);
+    else await context.viewer.go(1);
+    await withTimeout(displayed);
+
+    const current = context.viewer.current!;
+    const full = context.nextDisplay(
+      (event) => event.image.id === current.id && event.variant === 'full',
+    );
+    context.controls().actualSize();
+    const fullMs = await time(() => withTimeout(full));
+    steps.push({ name: current.name, at: Date.now(), fullMs });
+    await new Promise((resolve) => setTimeout(resolve, BROWSE_DWELL_MS));
+
+    const next = context.viewer.entries[context.viewer.index + 1];
+    if (!next) break;
+    target = next.path;
+  }
+  const finishedAt = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, start.holdMs));
+  return { mode: 'browse', finishedAt, steps };
 }
 
 async function measureTiff(image: OpenedImage, deviceWidth: number, deviceHeight: number) {

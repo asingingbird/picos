@@ -583,7 +583,7 @@ webview setup, §12). Windows results from P0 are in
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms |
 | Memory of the picos process | ≤ 50 MB private | 10 MB |
 | Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB |
-| Memory after browsing a folder | ≤ 600 MB private | about 1,030 MB — P1 must release full-resolution bitmaps |
+| Memory after browsing a folder | ≤ 600 MB private | about 1,030 MB after the P0 run; 746–755 MB browsing at 100 % in P1, almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a

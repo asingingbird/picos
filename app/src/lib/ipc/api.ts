@@ -49,8 +49,15 @@ export function errorKind(error: unknown): CommandErrorKind {
   return 'internal';
 }
 
+/** Event from `open.rs`: an open request is waiting for `takePendingOpen`. */
+export const OPEN_REQUESTED = 'open-requested';
+
 export const api = {
   openImage: (path: string) => invoke<OpenedImage>('open_image', { path }),
   listFolder: (path: string) => invoke<FolderListing>('list_folder', { path }),
   supportedExtensions: () => invoke<string[]>('supported_extensions'),
+  /** The file picos was asked to open from outside, if one is waiting. */
+  takePendingOpen: () => invoke<string | null>('take_pending_open'),
+  /** `path` itself, or the first image of a folder; null when it has none. */
+  resolveOpen: (path: string) => invoke<string | null>('resolve_open', { path }),
 };

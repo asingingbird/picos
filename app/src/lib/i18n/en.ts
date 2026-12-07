@@ -16,6 +16,7 @@ export const en = {
   'error.io': 'The file couldn’t be read.',
   'error.decode': 'This image appears to be damaged.',
   'error.internal': 'Something went wrong.',
+  'error.noImages': 'This folder has no images picos can open.',
   'window.minimize': 'Minimize',
   'window.maximize': 'Maximize',
   'window.restore': 'Restore',

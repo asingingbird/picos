@@ -85,13 +85,13 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
                     encoded
                 }
             };
-            Ok(rendition(&encoded))
+            Ok(rendition(Encoded::clone(&encoded)))
         }
         Variant::Full if native => original(&entry),
         Variant::Full => {
             let encoding = route.encoding.unwrap_or(Encoding::Png);
             let encoded = render::render_file(&entry.path, u32::MAX, u32::MAX, Some(encoding))?;
-            Ok(rendition(&encoded))
+            Ok(rendition(encoded))
         }
     }
 }
@@ -105,8 +105,8 @@ fn original(entry: &Entry) -> Result<Response<Vec<u8>>, ProtocolError> {
     ))
 }
 
-fn rendition(encoded: &Encoded) -> Response<Vec<u8>> {
-    let mut response = response(StatusCode::OK, encoded.mime_type, encoded.bytes.clone());
+fn rendition(encoded: Encoded) -> Response<Vec<u8>> {
+    let mut response = response(StatusCode::OK, encoded.mime_type, encoded.bytes);
     let headers = response.headers_mut();
     headers.insert(WIDTH_HEADER, HeaderValue::from(encoded.width));
     headers.insert(HEIGHT_HEADER, HeaderValue::from(encoded.height));
