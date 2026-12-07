@@ -1,0 +1,48 @@
+/**
+ * URLs for the `picos://` image protocol (app/src-tauri/src/protocol.rs).
+ * Every image byte the UI shows is loaded through these URLs.
+ */
+import { convertFileSrc } from '@tauri-apps/api/core';
+
+/** Forces a rendition encoding; used by the P0 measurements. */
+export type Encoding = 'jpeg' | 'png' | 'raw';
+
+/** `picos://localhost/` on macOS and Linux, `http://picos.localhost/` on Windows. */
+const base = convertFileSrc('', 'picos');
+
+/** Largest display rendition side the protocol accepts. */
+const MAX_SIDE = 16_384;
+
+/** Rendition sizes are rounded up to this step so small resizes reuse the cache. */
+const SIZE_STEP = 256;
+
+/** Rounds a device-pixel size up to the shared rendition step. */
+export function renditionSide(devicePixels: number): number {
+  const stepped = Math.ceil(Math.max(1, devicePixels) / SIZE_STEP) * SIZE_STEP;
+  return Math.min(MAX_SIDE, stepped);
+}
+
+/** The image fitted inside `maxWidth` × `maxHeight` device pixels. */
+export function displayUrl(
+  id: number,
+  maxWidth: number,
+  maxHeight: number,
+  encoding?: Encoding,
+): string {
+  const w = renditionSide(maxWidth);
+  const h = renditionSide(maxHeight);
+  return `${base}img/${id}/display?w=${w}&h=${h}${encoding ? `&enc=${encoding}` : ''}`;
+}
+
+/** The image at full resolution. */
+export function fullUrl(id: number, encoding?: Encoding): string {
+  return `${base}img/${id}/full${encoding ? `?enc=${encoding}` : ''}`;
+}
+
+/** Loads and decodes `url` off the main thread; resolves once it can paint. */
+export async function decodeImage(url: string): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
+}

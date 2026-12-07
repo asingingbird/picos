@@ -1,0 +1,166 @@
+# picos — Roadmap
+
+Companion to [DESIGN.md](DESIGN.md). Phases run in order; each one ends with
+exit criteria that must hold on macOS, Windows, and Linux before the next
+phase starts. Section references (§) point into DESIGN.md.
+
+```mermaid
+flowchart LR
+  P0[P0 Foundation + stack spike] --> P1[P1 Viewer]
+  P1 --> P2[P2 Basic edit]
+  P2 --> P3[P3 Annotate]
+  P3 --> P4[P4 Screenshot, QR, Stitch]
+  P4 --> P5[P5 Extras]
+  P5 --> P6[P6 Release 1.0]
+```
+
+## Rules that apply in every phase
+
+- Image bytes travel only through the `picos://` protocol, never `invoke` (§5.4).
+- Every feature lands with tests (§10.2) and with its strings in the message
+  catalogs (§7.7).
+- Every change passes `ci.yml` on all three operating systems.
+- Any measurement that changes a budget in §8.1 is recorded in `docs/perf/`.
+
+## P0 — Foundation and stack spike
+
+**Goal:** a repository that builds and releases on all three OSes from GitHub
+Actions, plus measurements that confirm the stack before features are built
+on it.
+
+- [x] Add `LICENSE-MIT` and `LICENSE-APACHE` (MIT OR Apache-2.0) and a real
+      `README.md`.
+- [x] Cargo workspace with `picos-core` and the app crate;
+      `rust-toolchain.toml`. `picos-capture` and `picos-ai` are created in
+      P4 and P5, when they have code.
+- [x] `app/`: Tauri 2.13 + Svelte 5 + Vite + TypeScript, managed with Bun;
+      scripts `dev`, `check`, `test`, `build` (§10.1).
+- [x] Settle tooling questions (R8, §3): hand-written IPC types instead of
+      `tauri-specta`; TypeScript pinned to 6.0; macOS 11 is above Tauri's
+      10.13 floor.
+- [x] Design-system base: `tokens.css`, Inter, Lucide, Button, IconButton,
+      Tooltip; light and dark themes follow the OS (§7.3–7.4).
+- [ ] Window chrome: macOS overlay title bar (built, not yet run on a Mac);
+      custom caption buttons on Windows and Linux (working on Windows). Still
+      to check: Windows 11 Snap Layouts (§7.2).
+- [x] Viewer spike: `picos://` async protocol with opaque IDs; open by dialog
+      and drag and drop; display rendition, then full resolution; zoom and pan
+      with CSS transforms; next and previous in the folder (§6.1).
+- [ ] Measure and record in `docs/perf/p0.md` — done on Windows; macOS and
+      Linux remain:
+  - intermediate transport for Rust-decoded formats (raw RGBA versus fast PNG);
+  - the image size above which tiles are needed, per webview (moved to P1:
+    24 MP needs none);
+  - zoom and pan frame rate, cold start, memory, installer size (§8.1);
+  - whether each webview applies embedded ICC profiles and decodes AVIF (§6.1).
+- [ ] `ci.yml` (check, test, debug build on `ubuntu-22.04`, `windows-latest`,
+      `macos-latest`) and `release.yml` (`tauri-action@v1`, draft release):
+      written; not yet run on GitHub.
+
+**Exit criteria**
+
+- `ci.yml` is green on all three OSes, and a test tag produces a draft
+  GitHub Release with unsigned installers for macOS (Apple Silicon and Intel),
+  Windows, and Linux.
+- `docs/perf/p0.md` contains the measurements, and §8.1 is confirmed or
+  revised with numbers.
+- **Gate (R1):** zoom and pan are smooth on the Linux NVIDIA machine without
+  WebGL. If not, stop and revisit the UI framework before P1.
+
+## P1 — Viewer (§4, §6.1)
+
+- [ ] File associations, "Open with", command-line arguments, single instance.
+- [ ] Folder navigation with ±2 prefetch and cancellation of stale decodes.
+- [ ] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
+- [ ] Rotate and flip the view; fullscreen; slideshow.
+- [ ] Filmstrip backed by the disk thumbnail cache (§5.7).
+- [ ] Info panel: dimensions, file size, EXIF, color profile.
+- [ ] Animated GIF and WebP; TIFF and AVIF through Rust.
+- [ ] Copy image or path, reveal in folder, move to trash, recent files.
+- [ ] Settings: theme, accent, canvas color, UI scale, update-check choice.
+- [ ] Command palette and the shortcut table (§7.5).
+- [ ] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`.
+- [ ] Release full-resolution bitmaps when leaving an image, so memory stays
+      under the revised §8.1 budget while browsing (P0 measured ~1 GB).
+- [ ] Find the image size above which tiles are needed (100 MP and larger).
+- [ ] Evaluate faster display renditions, such as reduced-scale JPEG decoding.
+
+**Exit criteria:** the §8.1 budgets hold on the three reference machines with
+a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
+
+## P2 — Basic edit (§6.2, §6.3)
+
+- [ ] `Document` with `Op` list, undo and redo, and the inspector.
+- [ ] Crop with presets and straighten; rotate and flip as operations.
+- [ ] Resize by pixels, percent, or long edge with filter choice.
+- [ ] Export dialog (format, quality, metadata) and "Save" with confirmation.
+- [ ] Atomic writes; lossless rotation for JPEGs through the EXIF tag.
+- [ ] Golden-image tests for every operation.
+
+**Exit criteria:** export matches the preview within the golden-image
+tolerance; a test proves the original file is never modified without
+confirmation.
+
+## P3 — Annotate (§6.4)
+
+- [ ] Vector layer model and all tools; style popover.
+- [ ] Live SVG editing in the webview.
+- [ ] Export renderer in Rust (`tiny-skia`, `cosmic-text`, bundled Inter).
+- [ ] Redaction that replaces pixels; solid box as the default.
+
+**Exit criteria:** pixel-diff between preview and export stays under the
+threshold for every tool; a test proves redacted areas contain no original
+pixels.
+
+## P4 — Screenshot, QR, Stitch (§6.5–§6.7)
+
+- [ ] `picos-capture` on `xcap`; macOS permission onboarding; Wayland portal path.
+- [ ] Per-monitor overlay windows with frozen frame, window snapping, HiDPI mapping.
+- [ ] Global hotkey and tray, both off until the user enables them.
+- [ ] Pin windows (zoom, opacity, click-through).
+- [ ] QR decode from image, screen region, and clipboard; QR generator.
+- [ ] Stitch layouts and options.
+
+**Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
+and Wayland; QR encode-then-decode round trips pass for every content type;
+stitch golden-image tests pass.
+
+## P5 — Extras (§6.8–§6.10)
+
+Built in this order, cheapest and model-free first:
+
+1. [ ] Metadata scrub, compare, eyedropper and palette, light adjustments,
+       watermark, image→PDF, batch convert/resize/rename.
+2. [ ] OCR: Vision (macOS), Windows OCR, PP-OCR on Linux.
+3. [ ] AI upscale: `models.yml`, model manager, tiled inference, execution
+       provider measurements (R6).
+4. [ ] Formats: JPEG XL; then HEIC and RAW if the §13 decision allows them.
+
+**Exit criteria:** every feature has tests; downloaded models are verified
+by hash and work offline afterwards; execution-provider results are recorded
+in `docs/perf/`.
+
+## P6 — Release 1.0 (§10.4, §10.5)
+
+- [ ] Code signing and notarization, as decided in §13.
+- [ ] Updater: signing key generated, stored as a secret, backed up offline;
+      `latest.json` published by `release.yml`.
+- [ ] About window with third-party notices.
+- [ ] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and pull
+      request templates, Dependabot, `cargo-deny`.
+- [ ] Accessibility pass (§7.6) and launch translations (§13).
+
+**Exit criteria:** a `v1.0.0` tag produces a release that installs on all
+three OSes, and a machine running the previous release updates to it through
+the updater.
+
+## Decisions needed, and when
+
+| Decision (§13) | Needed before | Status |
+|---|---|---|
+| License | The first code commit in P0 | Decided: MIT OR Apache-2.0 |
+| Minimum macOS version | End of P0 | Decided: macOS 11 |
+| Languages at launch | P1 | Decided: English and Simplified Chinese |
+| HEIC and RAW support | P5, step 4 | Open |
+| Code signing | P6 | Open |
+| arm64 builds | After 1.0 | Open |

@@ -1,0 +1,37 @@
+{
+  "name": "picos",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "dev:ui": "vite",
+    "build:ui": "vite build",
+    "check": "bun run check:rust && bun run check:ui",
+    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "check:ui": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p tsconfig.node.json",
+    "test": "cargo test --workspace --locked && vitest run",
+    "bench:fixtures": "cargo run --release --locked -p picos-core --example bench_fixtures --"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@lucide/svelte": "^1.88.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "bits-ui": "^2.24.0"
+  },
+  "devDependencies": {
+    "@internationalized/date": "^3.8.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^24",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

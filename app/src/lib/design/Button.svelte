@@ -1,0 +1,68 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import type { HTMLButtonAttributes } from 'svelte/elements';
+
+  interface Props extends Omit<HTMLButtonAttributes, 'class'> {
+    variant?: 'primary' | 'secondary' | 'plain';
+    children: Snippet;
+  }
+
+  let { variant = 'secondary', type = 'button', children, ...rest }: Props = $props();
+</script>
+
+<button {...rest} {type} class="button {variant}">{@render children()}</button>
+
+<style>
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    font: var(--text-headline);
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      filter var(--duration-fast) var(--ease);
+  }
+
+  .primary {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .primary:active:not(:disabled) {
+    filter: brightness(0.94);
+  }
+
+  .secondary {
+    border-color: var(--border);
+    background: var(--surface-raised);
+    color: var(--text);
+  }
+
+  .plain {
+    background: transparent;
+    color: var(--accent);
+  }
+
+  .secondary:hover:not(:disabled),
+  .plain:hover:not(:disabled) {
+    background: var(--fill-hover);
+  }
+
+  .secondary:active:not(:disabled),
+  .plain:active:not(:disabled) {
+    background: var(--fill-pressed);
+  }
+
+  .button:disabled {
+    opacity: 0.4;
+  }
+</style>

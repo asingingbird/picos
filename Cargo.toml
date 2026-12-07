@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/picos-core", "app/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/asingingbird/picos"
+authors = ["The picos contributors"]
+
+[workspace.dependencies]
+picos-core = { path = "crates/picos-core" }
+
+fast_image_resize = { version = "6.2", features = ["image", "rayon"] }
+image = { version = "0.25.10", default-features = false, features = [
+  "bmp",
+  "gif",
+  "ico",
+  "jpeg",
+  "png",
+  "rayon",
+  "tiff",
+  "webp",
+] }
+lru = "0.19"
+natord = "1.0.9"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = "2.13"
+tauri-build = "2.8"
+tauri-plugin-dialog = "2.9"
+tempfile = "3"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Image decoding is unusably slow without optimizations, so dependencies are
+# optimized even in debug builds. Our own crates stay fast to compile.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

@@ -1,0 +1,15 @@
+//! Platform-neutral image operations for picos.
+//!
+//! This crate knows nothing about windows, IPC, or the user interface. It
+//! reads files and returns pixels, metadata, and encoded bytes, so it can be
+//! tested on its own and reused by any front end.
+
+mod error;
+pub mod folder;
+pub mod format;
+pub mod probe;
+pub mod render;
+
+pub use error::{Error, Result};
+pub use format::ImageFormat;
+pub use probe::{ImageInfo, probe_file};

@@ -1,0 +1,65 @@
+<script lang="ts">
+  import { Tooltip } from 'bits-ui';
+  import type { Snippet } from 'svelte';
+
+  import TooltipContent from './TooltipContent.svelte';
+
+  interface Props {
+    /** Accessible name, also shown as the tooltip. */
+    label: string;
+    shortcut?: string;
+    disabled?: boolean;
+    tooltipSide?: 'top' | 'bottom' | 'left' | 'right';
+    onclick?: (event: MouseEvent) => void;
+    /** The icon. */
+    children: Snippet;
+  }
+
+  let {
+    label,
+    shortcut,
+    disabled = false,
+    tooltipSide = 'bottom',
+    onclick,
+    children,
+  }: Props = $props();
+</script>
+
+<Tooltip.Root>
+  <Tooltip.Trigger {disabled} {onclick} aria-label={label}>
+    {#snippet child({ props })}
+      <button {...props} type="button" class="icon-button">{@render children()}</button>
+    {/snippet}
+  </Tooltip.Trigger>
+  <TooltipContent text={label} {shortcut} side={tooltipSide} />
+</Tooltip.Root>
+
+<style>
+  .icon-button {
+    display: inline-grid;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease);
+  }
+
+  .icon-button:hover:not(:disabled) {
+    background: var(--fill-hover);
+    color: var(--text);
+  }
+
+  .icon-button:active:not(:disabled) {
+    background: var(--fill-pressed);
+  }
+
+  .icon-button:disabled {
+    color: var(--text-tertiary);
+  }
+</style>

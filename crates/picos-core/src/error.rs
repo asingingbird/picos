@@ -1,0 +1,24 @@
+/// Errors returned by `picos-core`.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// The file's contents do not match any format picos can open.
+    #[error("unsupported or unrecognized image format")]
+    UnsupportedFormat,
+
+    #[error("could not decode image: {0}")]
+    Decode(#[from] image::ImageError),
+
+    #[error("could not resize image: {0}")]
+    Resize(String),
+}
+
+impl From<fast_image_resize::ResizeError> for Error {
+    fn from(error: fast_image_resize::ResizeError) -> Self {
+        Self::Resize(error.to_string())
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

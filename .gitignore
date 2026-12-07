@@ -1,0 +1,20 @@
+# Rust
+/target/
+
+# Frontend
+node_modules/
+/dist/
+
+# Tauri generated schemas
+/app/src-tauri/gen/schemas/
+
+# Local benchmark fixtures and results
+/bench-fixtures/
+/bench-results/
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

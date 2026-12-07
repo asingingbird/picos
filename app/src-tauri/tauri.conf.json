@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "picos",
+  "identifier": "io.github.asingingbird.picos",
+  "build": {
+    "beforeDevCommand": "bun run dev:ui",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run build:ui",
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "img-src": "'self' picos: http://picos.localhost blob: data:",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "img-src": "'self' picos: http://picos.localhost blob: data:",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost ws://localhost:1420 http://localhost:1420",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Photography",
+    "shortDescription": "A light, elegant image viewer with focused tools",
+    "copyright": "© 2026 The picos contributors",
+    "license": "MIT OR Apache-2.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

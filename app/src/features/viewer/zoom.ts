@@ -1,0 +1,100 @@
+/**
+ * Zoom and pan geometry for the viewer canvas. Pure functions, so the
+ * interaction code stays small and the math is unit-tested.
+ *
+ * `scale` is CSS pixels per image pixel. The zoom level users see is device
+ * pixels per image pixel (`scale × devicePixelRatio`), so 100 % means one
+ * image pixel per screen pixel.
+ */
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Where the image sits in the viewport: its top-left corner and scale. */
+export interface View {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+/** Zoom levels the zoom buttons step through, in device pixels per image pixel. */
+export const ZOOM_STEPS = [
+  0.02, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32,
+] as const;
+
+export const MIN_ZOOM = ZOOM_STEPS[0];
+export const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1]!;
+
+/** Scale that fits the whole image, never enlarging it beyond 100 %. */
+export function fitScale(image: Size, viewport: Size, dpr: number): number {
+  const fit = Math.min(viewport.width / image.width, viewport.height / image.height);
+  return Math.min(fit, 1 / dpr);
+}
+
+/** The image centered in the viewport at `scale`. */
+export function centered(image: Size, viewport: Size, scale: number): View {
+  return {
+    scale,
+    x: (viewport.width - image.width * scale) / 2,
+    y: (viewport.height - image.height * scale) / 2,
+  };
+}
+
+export function fitView(image: Size, viewport: Size, dpr: number): View {
+  return centered(image, viewport, fitScale(image, viewport, dpr));
+}
+
+/** Changes the scale while keeping the image point under `anchor` in place. */
+export function zoomAround(view: View, scale: number, anchor: Point): View {
+  const ratio = scale / view.scale;
+  return {
+    scale,
+    x: anchor.x - (anchor.x - view.x) * ratio,
+    y: anchor.y - (anchor.y - view.y) * ratio,
+  };
+}
+
+/**
+ * Keeps the image on screen: an axis smaller than the viewport is centered,
+ * a larger one may not leave a gap at either edge.
+ */
+export function clampView(view: View, image: Size, viewport: Size): View {
+  const axis = (offset: number, imageSide: number, viewportSide: number) => {
+    const shown = imageSide * view.scale;
+    if (shown <= viewportSide) return (viewportSide - shown) / 2;
+    return Math.min(0, Math.max(viewportSide - shown, offset));
+  };
+  return {
+    scale: view.scale,
+    x: axis(view.x, image.width, viewport.width),
+    y: axis(view.y, image.height, viewport.height),
+  };
+}
+
+/** Clamps a CSS scale to the supported zoom range. */
+export function clampScale(scale: number, dpr: number): number {
+  return Math.min(MAX_ZOOM / dpr, Math.max(MIN_ZOOM / dpr, scale));
+}
+
+/** The next zoom step above (`direction` 1) or below (-1) the current zoom. */
+export function stepScale(scale: number, direction: 1 | -1, dpr: number): number {
+  const zoom = scale * dpr;
+  const epsilon = 1e-6;
+  const step =
+    direction > 0
+      ? ZOOM_STEPS.find((candidate) => candidate > zoom + epsilon)
+      : [...ZOOM_STEPS].reverse().find((candidate) => candidate < zoom - epsilon);
+  return (step ?? (direction > 0 ? MAX_ZOOM : MIN_ZOOM)) / dpr;
+}
+
+/** The zoom level shown to users, in percent. */
+export function zoomPercent(scale: number, dpr: number): number {
+  return Math.round(scale * dpr * 100);
+}

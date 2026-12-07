@@ -1,0 +1,776 @@
+# picos — Design Document
+
+| | |
+|---|---|
+| Status | Draft v0.1 |
+| Date | 2026-12-07 |
+| Platforms | macOS, Windows, Linux (desktop only) |
+| Stack | Tauri 2 (Rust) + Svelte 5 + TypeScript |
+| License | MIT OR Apache-2.0, at the user's option (`LICENSE-MIT`, `LICENSE-APACHE`) |
+| Repository | [github.com/asingingbird/picos](https://github.com/asingingbird/picos); built, tested, and released with GitHub Actions |
+
+Facts marked **[verified]** were checked on 2026-12-07 against the cited or
+named source (official documentation, source code, or package registry where
+available; a published third-party test where noted).
+Facts marked **[to verify]** are assumptions that a named phase must confirm
+before code depends on them. Numbers marked **target** are budgets, not
+measurements.
+
+---
+
+## 1. Summary
+
+picos is an open-source image viewer with a small set of focused tools around
+it: crop, resize, annotate, screenshot, QR scan and generate, image stitching,
+and a handful of extras such as AI upscaling and OCR. It runs on macOS,
+Windows and Linux with one consistent, flat, clean design inspired by Apple's
+visual style. It is deliberately not a Photoshop-class editor: every feature
+must serve looking at, tidying up, or sharing images.
+
+## 2. Goals and non-goals
+
+### Goals
+
+| ID | Goal |
+|---|---|
+| G1 | **Viewer first.** Opening an image and flipping through a folder feels instant. |
+| G2 | **Light.** Small installer, modest memory, no background work unless the user enables the tray or a global hotkey. |
+| G3 | **One design everywhere.** The same flat, clean, Apple-inspired look on all three operating systems. |
+| G4 | **Safe with user files.** Originals are never overwritten without an explicit confirmation, and every write is atomic. |
+| G5 | **Private.** All processing is local. The network is used only for user-initiated model downloads and update checks. |
+| G6 | **Keyboard-first, mouse-friendly.** Every action is reachable from the keyboard and from a command palette. |
+
+### Non-goals
+
+- Layers, masks, brushes, or painting tools.
+- A RAW development pipeline (picos may *display* RAW files, see §6.10).
+- A photo library or catalog database.
+- A plugin API in v1.
+- Cloud sync or accounts.
+- A web version (dropped on 2026-12-07).
+- Background removal (dropped on 2026-12-07).
+- A native per-platform look; picos has its own design (§7).
+
+## 3. Decisions already made
+
+| Topic | Decision | Reason |
+|---|---|---|
+| UI framework | Tauri 2 + Svelte 5 + TypeScript | Fastest route to a polished custom UI on a stable base; official plugins for tray, global shortcuts, dialogs, clipboard, and updates. Tauri 2.13.0 released 2026-11-28 **[verified]**. |
+| Image processing | Rust, in UI-independent crates | Speed, safety, and a clean exit if the UI layer ever has to change. |
+| Rendering of the image canvas | `<img>` / `<canvas>` with CSS transforms, no WebGL dependency | Tauri's Linux documentation warns that WebGL on WebKitGTK can silently fall back to a slow path and recommends a non-WebGL fallback **[verified]**. |
+| Design language | One custom flat design on every OS | The user wants Apple's flat, clean style, not a native look per platform. |
+| UI font | Inter, bundled | SIL Open Font License 1.1 **[verified]**. SF Pro is licensed for Apple-platform use only, so it cannot be used on Windows or Linux. |
+| Icons | Lucide (`@lucide/svelte`, ISC license) **[verified]** | Flat line icons close to SF Symbols in spirit; SF Symbols themselves are licensed for Apple platforms only. |
+| Headless UI primitives | Bits UI (MIT) **[verified]** | Accessible popovers, menus, dialogs, and sliders that we style ourselves. |
+| Package manager | Bun (1.4.3 installed) | Already on the development machine; pnpm is not installed. |
+| License | MIT OR Apache-2.0 | Decided 2026-12-07; the same terms as Tauri and most of the Rust ecosystem. |
+| Minimum macOS | macOS 11 | Decided 2026-12-07. Above Tauri's default floor of 10.13 (config schema **[verified]**). |
+| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language; any `zh` locale gets Simplified Chinese. |
+| Typed IPC | Hand-written TypeScript types in `app/src/lib/ipc/api.ts` | `tauri-specta`'s stable release (1.0.2) depends on Tauri 1 and its Tauri 2 line is still a release candidate (2.0.0-rc.29) **[verified, crates.io]**. Revisit when 2.0 is stable. |
+| TypeScript | 6.0.x | `svelte-check` 4.7.9 accepts TypeScript `^5 \|\| ^6` only **[verified, npm]**. |
+| Web support | None | Dropped by the user. |
+| Background removal | None | Dropped by the user. |
+| Distribution | Open source, binaries on GitHub Releases | The user decided picos is open source. |
+
+## 4. Feature scope
+
+| Module | v1 features | Phase |
+|---|---|---|
+| **Viewer** | Open from file dialog, drag and drop, file association, command line, and "Open with"; next/previous in folder with prefetch; zoom (fit, fill, 1:1, wheel, trackpad pinch) and pan with inertia; rotate and flip; fullscreen and slideshow; thumbnail strip; info panel (dimensions, file size, EXIF, color profile); animated GIF and WebP; copy image or path; reveal in folder; move to trash; recent files | P1 |
+| **Basic edit** | Crop (free, presets 1:1, 4:3, 3:2, 16:9, custom, straighten); rotate and flip; resize up or down (pixels, percent, long edge; Lanczos3 and other filters); convert and export (format, quality, metadata options); undo and redo; "Save as copy" by default | P2 |
+| **Annotate** | Arrow, line, rectangle, ellipse, pen, highlighter, text, numbered badges, redaction (solid, pixelate, blur), magnifier callout; style popover (color, stroke, font size) | P3 |
+| **Screenshot** | Global hotkey and tray menu; region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
+| **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, and vCard codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
+| **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
+| **Extras** | AI upscale (2×, 4×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
+
+Only two features need a machine-learning model: **AI upscale** (downloaded on
+every OS) and **OCR** (built into macOS and Windows, downloaded on Linux).
+Neither model ships in the installer.
+
+## 5. Architecture
+
+### 5.1 Overview
+
+```mermaid
+flowchart LR
+  subgraph Webview["Webview (Svelte 5 UI)"]
+    UI[Views: viewer, editor, tools]
+    Canvas[Image canvas: img / canvas + CSS transforms]
+  end
+  subgraph Rust["Rust process (Tauri)"]
+    CMD[Commands: small typed JSON]
+    PROTO[picos:// async protocol: pixel bytes]
+    JOBS[Job runner: progress, cancel]
+    CORE[picos-core]
+    CAP[picos-capture]
+    AI[picos-ai]
+  end
+  UI -- invoke --> CMD
+  Canvas -- fetch / img src --> PROTO
+  JOBS -- events / channels --> UI
+  CMD --> JOBS
+  JOBS --> CORE
+  JOBS --> CAP
+  JOBS --> AI
+  PROTO --> CACHE[(Memory LRU + disk thumbnail cache)]
+  CACHE --> CORE
+```
+
+### 5.2 Repository layout
+
+```
+picos/
+├─ Cargo.toml                 # Cargo workspace
+├─ package.json               # Bun workspace scripts (dev, build, check, test)
+├─ crates/
+│  ├─ picos-core/             # Pure Rust: decode/encode, ops, edit document,
+│  │                          # annotate renderer, stitch, QR, adjustments,
+│  │                          # metadata. No Tauri, no OS-specific code.
+│  ├─ picos-capture/          # (P4) Screen and window capture (xcap), permissions
+│  └─ picos-ai/               # (P5) ONNX Runtime (ort): model manager, AI upscale,
+│                             # OCR backends (Vision, Windows OCR, PP-OCR)
+├─ app/
+│  ├─ src-tauri/              # Tauri shell: commands, picos:// protocol,
+│  │                          # windows, tray, shortcuts, settings, jobs
+│  └─ src/                    # Svelte 5 + TypeScript UI
+│     ├─ entries/             # main.html, overlay.html, pin.html (Vite multi-page)
+│     ├─ lib/design/          # tokens.css, components (Button, Slider, ...)
+│     ├─ lib/ipc/             # typed wrappers around commands and events
+│     ├─ lib/state/           # rune-based state classes
+│     └─ features/            # viewer, edit, annotate, screenshot, qr, stitch, extras
+└─ docs/                      # DESIGN.md, ROADMAP.md, decisions, measurements
+```
+
+### 5.3 Windows and processes
+
+| Window | Purpose | Key properties |
+|---|---|---|
+| Main | Viewer and editor. Several can be open. | Custom title bar (§7.2); remembers size and position (`tauri-plugin-window-state`) |
+| Capture overlay | One per monitor during a screenshot | `transparent`, `alwaysOnTop`, `decorations: false`, `skipTaskbar`, `visibleOnAllWorkspaces` — all are Tauri 2 window config keys **[verified]** |
+| Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
+
+Launching picos while it is already running forwards the file arguments to
+the running instance (`tauri-plugin-single-instance`). When the tray or a
+global hotkey is enabled, picos keeps running after its last window closes;
+otherwise it quits.
+
+### 5.4 The Rust↔UI boundary
+
+Three channels, each with one job:
+
+1. **Commands (`invoke`)** carry small, typed JSON: open a file, apply an
+   operation, start a job. The TypeScript types mirror the Rust ones by hand
+   (§3, Typed IPC), so every command change updates `commands.rs` and
+   `app/src/lib/ipc/api.ts` together.
+2. **Events and channels** carry progress and results of long jobs.
+3. **The `picos://` asynchronous custom protocol** carries every image byte.
+   The webview loads images with `<img src="picos://…">` or `fetch`, so
+   decoding happens off the JavaScript main thread.
+
+**Invariant: image bytes never travel through `invoke`.** In a published
+Tauri 2 benchmark, base64 images decoded in JavaScript held the main thread
+for 891 ms during a 30 fps slideshow, while a custom protocol held it for
+about 0 ms; a `Vec<u8>` returned from `invoke` arrived as a JSON number array
+(22.5 MB for a 6.3 MB image) **[verified,
+[source](https://www.mechanicalrock.io/blog/it-s-physics-not-a-bug-the-ipc-bandwidth-wall-in-webview-apps)]**.
+
+`picos://` URLs contain opaque resource IDs, never file paths. The protocol
+handler serves only resources that the Rust side registered for files the
+user opened (§8.2).
+
+### 5.5 Core crate shape
+
+`picos-core` is a pure library that works on buffers, not on windows or
+events. Its central types:
+
+```rust
+/// A decoded image in linear memory, with its color profile and metadata.
+pub struct Image { pixels: PixelBuf, profile: ColorProfile, meta: Metadata }
+
+/// One editing step. Documents store a list of these; nothing is baked in
+/// until export.
+pub enum Op {
+    Crop { rect: Rect, angle_deg: f32 },
+    Rotate90 { turns: u8 },
+    Flip { horizontal: bool },
+    Resize { width: u32, height: u32, filter: Filter },
+    Adjust(Adjustments),
+    Annotate(AnnotationLayer),
+    Watermark(WatermarkSpec),
+}
+
+/// The source file plus its ordered edit operations.
+pub struct Document { source: SourceId, ops: Vec<Op> }
+```
+
+The type sketch above illustrates the shape; field names will change during
+implementation.
+
+### 5.6 Concurrency
+
+- I/O and orchestration run on Tauri's async runtime.
+- CPU-heavy work (decode, resize, stitch, upscale) runs on a `rayon` pool so
+  it never blocks I/O or the UI.
+- Every long operation is a **job** with an ID, progress events, and a
+  cancellation token. The UI can cancel any job, and starting a newer job of
+  the same kind (for example, decoding the next image) cancels the older one.
+
+### 5.7 Persistence
+
+| Data | Location | Format |
+|---|---|---|
+| Settings | OS config directory | JSON with a schema version, migrated on load |
+| Window state | OS config directory | `tauri-plugin-window-state` |
+| Recent files | OS data directory | JSON, capped list |
+| Thumbnail cache | OS cache directory | WebP files keyed by a BLAKE3 hash of path, size, and modification time; capped size, least-recently-used eviction |
+| Models | OS data directory | ONNX files with a SHA-256 manifest |
+
+## 6. Subsystems
+
+### 6.1 Viewer pipeline
+
+```mermaid
+sequenceDiagram
+  participant UI as Svelte viewer
+  participant R as Rust (commands + jobs)
+  participant P as picos:// protocol
+  UI->>R: open(path)
+  R->>R: probe: format, size, orientation, profile
+  R-->>UI: ImageInfo { id, width, height, kind }
+  UI->>P: GET picos://img/{id}/display (fits the window)
+  P-->>UI: bytes (decoded off the JS main thread)
+  UI->>P: GET picos://img/{id}/full when zoom exceeds the display size
+  R->>R: prefetch neighbors (±2) into the memory cache
+```
+
+1. **Probe.** Rust reads the header only: format, dimensions, EXIF
+   orientation, embedded color profile, frame count.
+2. **Transport.** Formats every supported webview decodes natively (JPEG,
+   PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
+   else (TIFF, HEIC, RAW, JPEG XL, and AVIF until its support is confirmed in
+   all three webviews **[to verify]**) is decoded in Rust and served as a
+   fast-compression PNG. In P0, raw RGBA drawn through `createImageBitmap`
+   was only 6 % faster for a 24 MP TIFF while moving 65 % more bytes, so
+   PNG keeps a single `<img>` path for every format
+   ([measurements](perf/p0.md)).
+3. **Display rendition first.** The first bytes shown fit the window at the
+   device pixel ratio, so a 50 MP photo appears as quickly as a small one.
+   Full resolution loads only when zooming past that size. In P0 the
+   rendition reached the screen in 154 ms against 132 ms for the original
+   24 MP JPEG, but the original costs the webview a 96 MB bitmap instead of
+   about 10 MB, so the rendition stays.
+4. **Tiles for very large images.** Not needed for 24 MP images: panning at
+   100 % ran at 157 fps on WebView2 in P0. The size threshold above which
+   tiles are needed is measured in P1 with 100 MP and larger images.
+5. **Zoom and pan** use CSS transforms on `<img>` or `<canvas>`, not WebGL
+   (see §3). Trackpad pinch, wheel zoom around the cursor, double-click to
+   toggle fit/1:1, and inertial panning.
+6. **Caching.** A memory LRU of decoded renditions with a configurable byte
+   budget, plus the disk thumbnail cache (§5.7). Navigating to a neighbor
+   cancels any decode still running for the previous image.
+7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
+   sRGB with `lcms2`. For natively decoded formats the webview applies the
+   embedded profile; that each engine does so is **[to verify]** in P0 with
+   a wide-gamut test image.
+8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
+
+| Format | Decoder | Phase |
+|---|---|---|
+| JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO, SVG | Webview (Rust for thumbnails and edits) | P1 |
+| TIFF, AVIF | Rust (`image` crate) | P1 |
+| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0) | P5 |
+| HEIC / HEIF | `libheif-rs` (MIT) over libheif (LGPL); HEVC patent exposure — see §12 | P5 |
+| RAW (display only) | `rawler` (LGPL-2.1); show the embedded preview first, full decode on demand | P5 |
+
+### 6.2 Editing model
+
+- An open image is a `Document`: its source plus an ordered list of `Op`s
+  (§5.5). Undo and redo move a cursor through that list.
+- **Preview** applies the operations to a screen-sized proxy so sliders react
+  immediately; **export** applies them to the full-resolution source.
+- **Save semantics.** "Export…" writes a new file and is the default.
+  "Save" overwrites the original only after a confirmation, which can be
+  turned off per session. Every write goes to a temporary file in the same
+  directory and is then renamed over the target, so a crash never leaves a
+  half-written file.
+- **Metadata.** Export keeps EXIF, XMP, and the ICC profile by default (via
+  `img-parts`), resets the orientation tag after pixels are rotated, and can
+  strip everything (§6.10, metadata scrub).
+- **Rotate-only JPEGs.** When the only operation is a 90° rotation, picos
+  updates the EXIF orientation tag instead of re-encoding, so no quality is
+  lost.
+
+### 6.3 Resize
+
+Classic resizing uses `fast_image_resize` (Lanczos3 default; bilinear,
+Catmull-Rom, and nearest for pixel art). Inputs: exact pixels, percent, or
+long edge, with aspect lock. AI upscaling is a separate tool (§6.8).
+
+### 6.4 Annotate
+
+- Annotations are a vector layer stored as a list of shapes (arrow, line,
+  rectangle, ellipse, freehand path, text, badge, redaction, magnifier). They
+  stay editable until export.
+- **Live editing** draws the layer as SVG over the image in the webview.
+- **Export** renders the same shape list in Rust with `tiny-skia` (paths) and
+  `cosmic-text` (text), using the bundled Inter font, so the result does not
+  depend on the webview. Chinese, Japanese, and Korean text falls back to
+  system fonts in both paths; any preview-versus-export mismatch is caught by
+  a pixel-diff test in P3.
+- **Redaction** permanently replaces pixels in the exported file. The default
+  is a solid box, because blurred or pixelated text can sometimes be
+  recovered; the UI says so when the user picks blur or pixelate.
+
+### 6.5 Screenshot
+
+```mermaid
+sequenceDiagram
+  participant K as Global hotkey / tray
+  participant R as Rust
+  participant O as Overlay windows (one per monitor)
+  participant E as Annotate editor
+  K->>R: capture requested
+  R->>R: capture every monitor now (xcap) = frozen frame
+  R->>R: list windows and their bounds (for snapping)
+  R->>O: show frozen frame, borderless, always on top
+  O->>O: user drags a region or clicks a window
+  O->>R: selection in physical pixels
+  R->>E: cropped image opens in annotate
+  E->>R: copy / save / pin / scan QR / OCR
+```
+
+- **Capture** uses `xcap` 0.9.11 (Apache-2.0), which supports macOS, Windows,
+  and Linux X11 and Wayland **[verified]**. Capturing before the overlay
+  appears means picos never captures its own overlay and the screen cannot
+  change under the selection.
+- **Coordinates.** Each monitor has its own scale factor. The overlay works
+  in logical pixels and converts the selection to physical pixels per
+  monitor before cropping.
+- **The screen eyedropper** reuses the frozen frame, so picking a color from
+  anywhere on screen works the same way on every OS.
+- **Permissions.** macOS requires the Screen Recording permission; picos
+  checks it before the first capture and explains how to grant it.
+- **Wayland** restricts both silent capture and absolute window placement,
+  so capture on Wayland goes through the desktop portal and may show the
+  portal's own picker **[to verify]** in P4.
+- **Hotkey and tray.** `tauri-plugin-global-shortcut` 2.4.1 (requires Rust
+  1.90 or newer **[verified]**) and Tauri's tray API. Both are off until the
+  user enables them, in keeping with G2.
+- **Pin** windows show an image above all other windows. Scroll to zoom,
+  adjust opacity, toggle click-through, and close with Esc.
+
+### 6.6 QR
+
+- **Decode** with `rxing` 0.9.4 (Apache-2.0; a Rust port of ZXing that also
+  reads other barcode types). Sources: the open image, a screen region (via
+  the capture overlay), or the clipboard. Several codes per image are
+  supported; each result shows its content type (URL, Wi-Fi, text, vCard)
+  with a matching action.
+- **Encode** with `qrcode` 0.15 (MIT OR Apache-2.0). Options: error-correction
+  level, module and background colors, quiet zone, and size. Adding a center
+  logo forces error-correction level H and warns when the logo covers too
+  much of the code. Export as PNG or SVG.
+
+### 6.7 Stitch
+
+- Layouts: horizontal, vertical, or grid with a column count.
+- Options: spacing, background color, alignment, and "match width/height"
+  (resizes inputs with the same filters as §6.3).
+- picos warns before producing an output larger than a configurable pixel
+  count.
+- **Later:** stitching scrolling screenshots by finding where consecutive
+  frames overlap (comparing row hashes), then joining them.
+
+### 6.8 AI upscale
+
+- **Runtime:** `ort` 2.0.0-rc.15 (MIT OR Apache-2.0), which wraps ONNX
+  Runtime 1.31 **[verified]**. Its `load-dynamic` feature, recommended by the
+  `ort` documentation, lets the ONNX Runtime library download together with
+  the model instead of shipping in the installer.
+- **Models:** Real-ESRGAN (BSD-3-Clause) **[verified]**. `realesr-general-x4v3`
+  (4.6 MB, fast) is the default; `RealESRGAN_x4plus` (63.9 MB) is offered as
+  higher quality. Both are published only as PyTorch `.pth` files, so a CI job
+  converts them to ONNX once and attaches the results, with SHA-256 hashes,
+  to a GitHub Release.
+- **Model manager:** shows the download size and asks before downloading,
+  resumes interrupted downloads, verifies the hash, stores models in the data
+  directory, and lets the user delete them in Settings.
+- **Execution:** the image is processed in overlapping tiles so memory stays
+  bounded; tiles report progress and can be cancelled. Hardware acceleration
+  (CoreML on macOS, DirectML on Windows) with CPU fallback; which execution
+  providers work with the pinned `ort` version is **[to verify]** in P5.
+
+### 6.9 OCR
+
+| OS | Backend | Model |
+|---|---|---|
+| macOS | Vision `VNRecognizeTextRequest` (macOS 10.15+ **[verified]**) through `objc2-vision` 0.3.2 | Built into the OS |
+| Windows | `Windows.Media.Ocr.OcrEngine` (Windows 10 build 10240+ **[verified]**) through the `windows` crate; languages come from the user's installed language packs | Built into the OS |
+| Linux | PP-OCR (PaddleOCR, Apache-2.0 **[verified]**) through `ort` | Downloaded on first use |
+
+Output is a list of text blocks with bounding boxes. The viewer draws them as
+a selectable layer over the image, with "Copy all" and per-block copy.
+Microsoft's newer Windows AI text-recognition API is not used because it runs
+only on the NPU of Copilot+ PCs **[verified]**.
+
+### 6.10 Other extras
+
+| Feature | Design |
+|---|---|
+| Eyedropper and palette | Pick from the image or from the screen (frozen frame, §6.5); copy as HEX, RGB, HSL. Palette extraction by median cut, 5–12 swatches, exportable as text or an image strip. |
+| Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized. |
+| Batch | Convert, resize, and rename a set of files. Always shows a preview of the resulting names and sizes, supports a dry run, runs as a cancellable job, and never overwrites without asking. |
+| Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
+| Image→PDF | One image per page with page size, orientation, and margins, via `printpdf` (MIT AND BSD-3-Clause). |
+| Metadata scrub | Remove EXIF (including GPS), XMP, and IPTC; optionally keep the color profile and orientation. Shows what will be removed first. |
+| Light adjustments | Exposure, contrast, saturation, temperature, and tint. Preview is computed in Rust on the screen-sized proxy, so it matches the export exactly. |
+
+## 7. UI design system
+
+### 7.1 Principles
+
+1. **The image is the interface.** Chrome stays quiet and gets out of the
+   way; the canvas runs edge to edge.
+2. **Flat and calm.** Solid surfaces, hairline borders, generous spacing,
+   one accent color. Shadows only on things that float (popovers, the HUD,
+   dialogs). No gradients or textures in the chrome.
+3. **Same everywhere.** One design on all three operating systems. The only
+   per-OS differences are where the window buttons sit and which modifier key
+   shortcuts use.
+4. **Quick, never flashy.** Motion explains a change of state and finishes
+   in 300 ms or less.
+5. **Show tools in context.** Edit tools appear in an inspector when needed
+   instead of filling permanent toolbars.
+
+### 7.2 Window anatomy
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ ● ● ●   ‹  ›   IMG_0231.jpg   6000 × 4000          ⌕   ⓘ   ✎   ⋯ │ title bar, 44 px, draggable
+├────────────────────────────────────────────────────┬─────────────┤
+│                                                    │  Inspector  │
+│                                                    │  280 px     │
+│                    image canvas                    │  (edit      │
+│                                                    │   modes     │
+│                                                    │   only)     │
+│          ┌────────────────────────────────┐        │             │
+│          │  −  100 %  +   ⤢   ⟲   ✂   ✎  ⋯ │        │             │ floating HUD, auto-hides
+│          └────────────────────────────────┘        │             │
+├────────────────────────────────────────────────────┴─────────────┤
+│  ▢  ▢  ▢  ▣  ▢  ▢  ▢  ▢  ▢                                       │ filmstrip, 72 px, optional
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
+  `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
+  native traffic lights at the left; picos draws everything else.
+- **Windows and Linux:** `decorations: false` and picos draws minimize,
+  maximize, and close at the right in its own style. Whether this loses the
+  Windows 11 Snap Layouts flyout on the maximize button is **[to verify]**
+  in P0; if it does, Windows keeps native caption buttons.
+- **Modes:** *View* (default), *Edit* (crop, resize, adjust, annotate,
+  watermark share the inspector), and *Tools* (screenshot, QR, stitch,
+  compare, batch, PDF), which open as sheets or their own windows.
+
+### 7.3 Design tokens
+
+All tokens are CSS custom properties in `app/src/lib/design/tokens.css`;
+components never hard-code values.
+
+**Color**
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` (window) | `#FFFFFF` | `#1C1C1E` |
+| `--surface` (sidebars, inspector) | `#F5F5F7` | `#232325` |
+| `--surface-raised` (popovers, HUD) | `#FFFFFF` | `#2C2C2E` |
+| `--border` (hairlines) | `rgba(0,0,0,0.08)` | `rgba(255,255,255,0.10)` |
+| `--text` | `#1D1D1F` | `#F5F5F7` |
+| `--text-secondary` | `#6E6E73` | `#98989D` |
+| `--text-tertiary` | `#A1A1A6` | `#636366` |
+| `--accent` (default; user-selectable) | `#007AFF` | `#0A84FF` |
+| `--success` / `--warning` / `--danger` | `#34C759` / `#FF9F0A` / `#FF3B30` | `#30D158` / `#FF9F0A` / `#FF453A` |
+| `--canvas` (behind the image; user-selectable: black, dark, light, checkerboard) | `#F5F5F7` | `#000000` |
+
+**Typography** — Inter, bundled (`@fontsource-variable/inter`, OFL-1.1
+**[verified]**). Numbers that change (zoom, dimensions) use tabular figures.
+
+| Style | Size / line height | Weight | Use |
+|---|---|---|---|
+| Caption | 11 / 14 | 500 | Badges, hints, filmstrip labels |
+| Footnote | 12 / 16 | 400 | Secondary text, metadata values |
+| Body | 13 / 18 | 400 | Default UI text |
+| Headline | 13 / 18 | 600 | Section titles in the inspector |
+| Callout | 15 / 20 | 500 | Dialog body, empty states |
+| Title 3 | 17 / 22 | 600 | Sheet titles |
+| Title 2 | 22 / 28 | 600 | Welcome screen |
+
+**Spacing** — 4-point grid: 4, 8, 12, 16, 20, 24, 32.
+**Radius** — 6 px controls, 10 px popovers and cards, 14 px sheets, full for
+pills and the HUD.
+**Elevation** — flat by default. Floating: `0 4px 16px rgba(0,0,0,.12)` plus
+a hairline border. Modal: `0 12px 40px rgba(0,0,0,.18)`.
+**Motion** — 120 ms for hover and press, 200 ms for popovers and the HUD,
+300 ms for sheets and mode changes; easing `cubic-bezier(0.2, 0, 0, 1)`.
+With the OS "reduce motion" setting on, movement becomes a short cross-fade.
+
+### 7.4 Components
+
+Built on Bits UI headless primitives (focus management, keyboard behavior,
+ARIA) and styled only with the tokens above.
+
+Button (primary, secondary, plain, destructive), IconButton, SegmentedControl,
+Slider (with numeric field), Stepper, Switch, Checkbox, Select, Popover,
+Menu and ContextMenu, Dialog, Sheet, Tooltip (with shortcut hint), Toast,
+ColorWell and ColorPicker, InspectorSection (collapsible), Filmstrip, HUD,
+CommandPalette, Kbd.
+
+**Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
+
+### 7.5 Keyboard shortcuts
+
+`Mod` is ⌘ on macOS and Ctrl on Windows and Linux. Every shortcut is
+rebindable in Settings.
+
+| Action | Shortcut |
+|---|---|
+| Open | `Mod+O` |
+| Next / previous image | `→` / `←` |
+| First / last in folder | `Home` / `End` |
+| Zoom in / out | `+` / `−` |
+| Fit / actual size | `0` / `1` |
+| Fullscreen | `F` |
+| Rotate right / left | `R` / `Shift+R` |
+| Crop / annotate | `C` / `A` |
+| Copy image | `Mod+C` |
+| Save / Export | `Mod+S` / `Mod+Shift+S` |
+| Undo / redo | `Mod+Z` / `Mod+Shift+Z` |
+| Move to trash | `Mod+Backspace` (macOS), `Delete` (Windows, Linux) |
+| Command palette | `Mod+K` |
+| Screenshot (global) | None by default; the user sets it when enabling the feature |
+
+### 7.6 Accessibility
+
+- Text meets WCAG 2.2 AA contrast in both themes.
+- Every control is reachable by keyboard and shows a visible focus ring
+  (2 px accent, 2 px offset).
+- Every control has an accessible name; icon-only buttons have tooltips.
+- The OS "reduce motion" setting is honored (§7.3).
+- A UI scale setting (90–130 %) is offered in addition to the OS scale.
+
+### 7.7 Localization
+
+All user-visible strings live in message catalogs from the first commit, so
+adding a language is translation work only. Which languages ship at launch is
+an open decision (§13).
+
+## 8. Non-functional requirements
+
+### 8.1 Performance budgets
+
+Measured in P0 and P1 on three reference machines: the development Windows
+PC, an Apple Silicon Mac, and a Linux PC with an NVIDIA GPU (the riskiest
+webview setup, §12). Windows results from P0 are in
+[perf/p0.md](perf/p0.md); macOS and Linux are still to be measured.
+
+| Metric | Target | P0, Windows |
+|---|---|---|
+| Installer size, without models | ≤ 15 MB | 2.68 MiB |
+| Cold start to a visible window | ≤ 500 ms | 299 ms |
+| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms |
+| Next image when prefetched | ≤ 50 ms | 1.3 ms |
+| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms |
+| Memory of the picos process | ≤ 50 MB private | 10 MB |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB |
+| Memory after browsing a folder | ≤ 600 MB private | about 1,030 MB — P1 must release full-resolution bitmaps |
+| CPU while idle | 0 % | ≤ 0.8 % of one core |
+
+The memory targets were revised in P0. The original 250 MB total assumed a
+142 MB WebView2 baseline from a published test
+([source](https://dawloom.com/blog/tauri-or-electron-in-2026)); on the
+development PC an empty window already uses 225 MB private, almost all of
+it in WebView2's processes.
+
+### 8.2 Security
+
+- **Least privilege.** Tauri capabilities grant each window only the commands
+  it needs; capture overlays and pin windows cannot touch the file system.
+- **Content Security Policy** forbids remote content and `eval`.
+- **The `picos://` protocol** serves only resource IDs registered for files
+  the user opened; it never accepts a path.
+- **Untrusted input.** Every image file is untrusted. Decoders run with size
+  and memory limits to stop decompression bombs. The C libraries behind some
+  formats (libheif, Little CMS) are the main attack surface, so the decoders
+  in `picos-core` are fuzzed on a schedule (§10.2).
+- **Failures stay contained.** A panic inside a job becomes an error message;
+  it never takes the window down.
+- **Signed updates.** Tauri's updater refuses unsigned updates, and losing
+  the signing key means installed copies can never be updated again
+  **[verified, Tauri docs as quoted by Dawloom]**. The key lives in GitHub
+  Actions secrets with an offline backup (§10.4).
+- **Models** are verified against SHA-256 hashes compiled into the app.
+
+### 8.3 Privacy
+
+- No telemetry or analytics.
+- Network requests: the update check (the user chooses on first run) and
+  model downloads (only after the user confirms). Nothing else.
+- Logs stay on the local disk; the user can attach them to a GitHub issue.
+
+### 8.4 Reliability
+
+- Atomic writes (temporary file, then rename).
+- "Delete" moves files to the OS trash (`trash` crate).
+- Settings carry a schema version and migrate forward on load.
+
+## 9. Platform support
+
+| OS | Minimum | Architectures | Webview | Notes |
+|---|---|---|---|---|
+| macOS | macOS 11 (decided, §3); Vision OCR needs 10.15+. Safari 16.6.1 shipped for macOS 11 **[verified, [TidBITS](https://tidbits.com/watchlist/safari-16-6-1)]**, so the UI build targets WebKit 16; running it on a macOS 11 machine is **[to verify]** | Apple Silicon and Intel, as separate builds (as in the `tauri-action` example) | WKWebView | Screen Recording permission for screenshots |
+| Windows | Windows 10 version 1803 or later (Tauri prerequisites **[verified]**) | x64 first; arm64 later | WebView2 (Chromium) | Installer bootstraps WebView2 if missing |
+| Linux | Built on Ubuntu 22.04 so the binaries run on distributions with that glibc or newer | x86_64 first; aarch64 later | WebKitGTK 4.1 (`libwebkit2gtk-4.1` **[verified]**) | X11 and Wayland. Tauri documents NVIDIA workarounds such as `WEBKIT_DISABLE_DMABUF_RENDERER=1`; picos applies them only where a problem is confirmed |
+
+GitHub offers `windows-11-arm`, `ubuntu-22.04-arm`, and `ubuntu-24.04-arm`
+runners **[verified]**, so arm64 builds need no extra infrastructure when
+they are added.
+
+## 10. Build, test, CI, and release
+
+picos is hosted on GitHub. GitHub Actions builds, tests, and releases it.
+
+### 10.1 Toolchain
+
+| Tool | Version | Notes |
+|---|---|---|
+| Rust | 1.100.1, pinned in `rust-toolchain.toml` | rustup installs it automatically; ≥ 1.94 is required by `tauri-plugin-dialog` 2.9 and ≥ 1.92 by `tauri` 2.13 **[verified, crates.io]** |
+| Bun | 1.4.x | Package manager and script runner |
+| Tauri CLI / API | 2.13.0 | `@tauri-apps/cli`, `@tauri-apps/api` |
+| Svelte / Vite | 5.60.2 / 8.4.1 | With `@sveltejs/vite-plugin-svelte` 7.3.3 |
+| TypeScript | 6.0.3 | `svelte-check` 4.7.9 accepts `^5 \|\| ^6` only; move to 7 once it does |
+
+Versions are the npm and crates.io releases current on 2026-12-07. Project
+scripts:
+
+| Command | Does |
+|---|---|
+| `bun run dev` | `tauri dev` with hot reload |
+| `bun run check` | `cargo fmt --check`, `cargo clippy -D warnings`, `svelte-check` |
+| `bun run test` | `cargo test` and `vitest` |
+| `bun run build` | `tauri build` for the current OS |
+
+### 10.2 Testing
+
+| Level | Tool | What it covers |
+|---|---|---|
+| Rust unit | `cargo test` | Every `Op`, geometry, metadata handling, QR round trips |
+| Golden images | `cargo test` with reference outputs and a tolerance | Resize, crop, rotate, stitch, annotate rendering, adjustments |
+| Benchmarks | `criterion` | Decode, resize, stitch; CI warns on regressions |
+| Fuzzing | `cargo-fuzz`, scheduled | Decoders and metadata parsers |
+| Frontend logic | `vitest`, `svelte-check` | State classes, IPC wrappers, types |
+| UI components | Playwright against the Vite dev server with Tauri's IPC mocks | Design-system components and views in Chromium and WebKit, the engine families behind the desktop webviews |
+| End to end | WebdriverIO with the Tauri service | Real app on all three OSes. Its embedded WebDriver plugin is what makes macOS work; `tauri-driver` alone supports only Windows and Linux **[verified]**. The plugin is compiled into test builds only. |
+
+### 10.3 GitHub Actions workflows
+
+| Workflow | Trigger | Jobs |
+|---|---|---|
+| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. |
+| `e2e.yml` | Pull requests to `main`, nightly | WebdriverIO end-to-end tests on the three OSes |
+| `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
+| `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
+| `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
+
+Secrets (updater key, Apple certificates and notarization credentials,
+Windows signing certificate) exist only in the repository's Actions secrets.
+Pull requests from forks never see them, so only maintainer tags can produce
+signed releases.
+
+### 10.4 Release and update
+
+- **Versioning:** SemVer, one version for the whole app, `CHANGELOG.md` per
+  release.
+- **Bundles:** macOS `.dmg`; Windows NSIS `.exe` and `.msi`; Linux
+  `.AppImage`, `.deb`, and `.rpm`. Package managers (Homebrew, winget,
+  Flathub) come after the first stable release.
+- **Updates:** `tauri-plugin-updater` 2.14.1 reads
+  `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
+  The updater signing key is generated once, stored as an Actions secret, and
+  backed up offline.
+- **Code signing:** macOS Developer ID signing and notarization require a
+  paid Apple Developer membership; Windows signing requires a certificate.
+  Unsigned builds work but trigger Gatekeeper and SmartScreen warnings.
+  Whether to sign at launch is an open decision (§13).
+
+### 10.5 Open-source project files
+
+`LICENSE`, `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
+`SECURITY.md` (GitHub private vulnerability reporting), issue and pull
+request templates, and Dependabot for Cargo, npm, and Actions updates.
+`cargo-deny` checks licenses and security advisories on every pull request,
+and a generated third-party notices file (including the Inter font's OFL
+notice) ships inside the app's About window.
+
+## 11. Dependencies
+
+Latest stable versions and licenses as published on crates.io and npm on
+2026-12-07. Exact versions are pinned when each phase adds the dependency.
+
+| Purpose | Package | Version | License |
+|---|---|---|---|
+| App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-fs`, `-clipboard-manager`, `-global-shortcut`, `-updater`, `-window-state`, `-single-instance`, `-opener` | 2.4–2.14 | Apache-2.0 OR MIT |
+| Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
+| Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
+| Resize | `fast_image_resize` | 6.2.0 | MIT OR Apache-2.0 |
+| EXIF read | `kamadak-exif` | 0.6.2 | BSD-2-Clause |
+| Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
+| Color management | `lcms2` | 6.3.0 | MIT (wraps Little CMS, MIT) |
+| 2D rendering | `tiny-skia` | 0.12.0 | BSD-3-Clause |
+| Text rendering | `cosmic-text` | 0.19.0 | MIT OR Apache-2.0 |
+| QR decode | `rxing` | 0.9.4 | Apache-2.0 |
+| QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
+| Screen capture | `xcap` | 0.9.11 | Apache-2.0 |
+| ML runtime | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
+| macOS OCR | `objc2-vision` | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| Windows OCR | `windows` | 0.101.0 | MIT OR Apache-2.0 |
+| JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
+| HEIC | `libheif-rs` | 3.0.0 | MIT (libheif itself is LGPL) |
+| RAW | `rawler` | 0.8.0 | **LGPL-2.1** |
+| PDF | `printpdf` | 0.13.1 | MIT AND BSD-3-Clause |
+| Trash | `trash` | 5.4.0 | MIT |
+| Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 |
+| UI framework | `svelte` | 5.60.2 | MIT |
+| Headless components | `bits-ui` | 2.24.0 | MIT |
+| Icons | `@lucide/svelte` | 1.88.0 | ISC |
+| Font | `@fontsource-variable/inter` | 5.3.1 | OFL-1.1 |
+| Tests | `vitest`, `@playwright/test` | 5.1.2, 1.65.2 | MIT, Apache-2.0 |
+
+## 12. Risks
+
+| # | Risk | Evidence | Mitigation | Phase |
+|---|---|---|---|---|
+| R1 | Slow or broken rendering in WebKitGTK on Linux, especially with NVIDIA drivers | Tauri's [Linux graphics page](https://tauri.app/develop/debug/linux-graphics) lists blank windows, flicker, and silent WebGL slow paths; the [Orrery](https://hankanman.github.io/Orrery/rendering-performance) app left Tauri over it | No WebGL, no blur; test on NVIDIA in P0. **Gate:** if zoom and pan are not smooth there, revisit the UI framework (GPUI was the runner-up) before P1 | P0 |
+| R2 | The three webviews differ in codecs, color management, and CSS details | Tauri renders through WebView2, WKWebView, and WebKitGTK, whose version varies by distribution | Rust decodes every format not supported everywhere; visual tests on all three OSes | P0–P1 |
+| R3 | Moving pixels through IPC freezes the UI | Benchmark in §5.4 | `picos://` protocol only, enforced in code review | All |
+| R4 | Screen capture differs per OS | macOS needs Screen Recording permission; Wayland restricts capture and window placement | Permission onboarding on macOS; desktop portal path on Wayland | P4 |
+| R5 | Annotation preview and export differ | Two renderers (SVG in the webview, tiny-skia in Rust) | Bundled font; pixel-diff tests | P3 |
+| R6 | ONNX Runtime acceleration or size disappoints | Not yet measured | `load-dynamic`; CPU fallback; measure before committing | P5 |
+| R7 | HEIC and RAW bring LGPL code and HEVC patent exposure | `rawler` is LGPL-2.1 on crates.io; libheif is LGPL | Decide in §13 before P5; keep both behind a build feature | P5 |
+| R8 | `tauri-specta` or TypeScript 7 does not work with the current tooling | **Resolved in P0:** `tauri-specta` stable targets Tauri 1; `svelte-check` rejects TypeScript 7 | Hand-written IPC types; TypeScript pinned to 6.0 | P0 |
+| R9 | Losing the updater signing key | Tauri docs: updates cannot be published to existing installs without it | Offline backup; documented recovery procedure | P6 |
+| R10 | Scope creep toward a full editor | — | The non-goals in §2 | Ongoing |
+
+## 13. Open decisions
+
+| Decision | Options | Proposal or decision |
+|---|---|---|
+| License | MIT OR Apache-2.0 / MPL-2.0 / GPL-3.0 | **Decided:** MIT OR Apache-2.0 |
+| App identifier | Reverse-DNS name | `io.github.asingingbird.picos` (the repository is `asingingbird/picos`, from the git remote) |
+| Minimum macOS version | 10.15 / 11 / 12 | **Decided:** macOS 11 |
+| arm64 builds at launch | Yes / later | Later, once x64 releases are stable |
+| Code signing at launch | None / macOS only / both | Decide before P6 |
+| HEIC and RAW support | Built in / optional download / skip | Optional, after the license and patent review |
+| Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
+| Update checks | On by default / ask on first run | Ask on first run |

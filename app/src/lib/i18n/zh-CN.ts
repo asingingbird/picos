@@ -1,0 +1,26 @@
+import type { Messages } from './en';
+
+export const zhCN: Messages = {
+  'viewer.empty.title': '打开图片',
+  'viewer.empty.hint': '将图片拖到这里，或按 {shortcut}',
+  'viewer.open': '打开…',
+  'viewer.openImage': '打开图片',
+  'viewer.dropToOpen': '松开以打开',
+  'viewer.previous': '上一张',
+  'viewer.next': '下一张',
+  'viewer.zoomIn': '放大',
+  'viewer.zoomOut': '缩小',
+  'viewer.fit': '适合窗口',
+  'viewer.actualSize': '实际大小',
+  'viewer.zoomLevel': '缩放 {percent}%',
+  'viewer.position': '第 {index} 张，共 {total} 张',
+  'error.unsupportedFormat': 'picos 暂时无法打开这种文件。',
+  'error.io': '无法读取该文件。',
+  'error.decode': '这张图片似乎已损坏。',
+  'error.internal': '出现了问题。',
+  'window.minimize': '最小化',
+  'window.maximize': '最大化',
+  'window.restore': '还原',
+  'window.close': '关闭',
+  'dialog.imageFiles': '图片',
+};

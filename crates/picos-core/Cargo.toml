@@ -1,0 +1,24 @@
+[package]
+name = "picos-core"
+description = "Platform-neutral image operations for picos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+fast_image_resize.workspace = true
+image.workspace = true
+natord.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

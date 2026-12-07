@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Source for every app icon size: run `bun tauri icon app/icon.svg`. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#0A84FF"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 382V318a56 56 0 0 1 56-56h64"/>
+    <path d="M642 262h64a56 56 0 0 1 56 56v64"/>
+    <path d="M762 642v64a56 56 0 0 1-56 56h-64"/>
+    <path d="M382 762h-64a56 56 0 0 1-56-56v-64"/>
+  </g>
+  <circle cx="602" cy="420" r="46" fill="#FFFFFF"/>
+  <path d="M332 672 452 527q14-17 28 0l80 97 44-52q14-16 28 0l98 100Z" fill="#FFFFFF"/>
+</svg>
