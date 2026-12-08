@@ -51,11 +51,17 @@ export interface Linear {
   d: number;
 }
 
+/** The whole 2D transform: the linear part, then a move by (e, f) CSS pixels. */
+export interface Transform extends Linear {
+  e: number;
+  f: number;
+}
+
 /**
- * Waits until the linear part of `img.image`'s computed transform satisfies
- * `accept` (the view may still be animating), and returns it.
+ * Waits until `img.image`'s computed transform satisfies `accept` (the
+ * view may still be animating), and returns it.
  */
-export async function expectTransform(accept: (linear: Linear) => boolean, what: string): Promise<Linear> {
+export async function expectTransform(accept: (transform: Transform) => boolean, what: string): Promise<Transform> {
   let raw = '';
   return browser.waitUntil(
     async () => {
@@ -65,8 +71,10 @@ export async function expectTransform(accept: (linear: Linear) => boolean, what:
       });
       // A 2D transform computes to `matrix(a, b, c, d, e, f)`.
       const values = /^matrix\(([^)]*)\)$/.exec(raw)?.[1]?.split(',').map(Number);
-      const linear = values && { a: values[0]!, b: values[1]!, c: values[2]!, d: values[3]! };
-      return linear && accept(linear) ? linear : false;
+      const [a, b, c, d, e, f] = values ?? [];
+      const transform =
+        values?.length === 6 ? { a: a!, b: b!, c: c!, d: d!, e: e!, f: f! } : undefined;
+      return transform && accept(transform) ? transform : false;
     },
     { timeoutMsg: `img.image is not ${what}; its transform is "${raw}"` },
   );

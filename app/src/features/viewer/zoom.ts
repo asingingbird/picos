@@ -127,3 +127,34 @@ export function stepScale(scale: number, direction: 1 | -1, dpr: number): number
 export function zoomPercent(scale: number, dpr: number): number {
   return Math.round(scale * dpr * 100);
 }
+
+/** Pixels per line for wheel events that count lines. */
+export const WHEEL_LINE_PX = 16;
+
+/**
+ * Largest zoom delta one wheel event applies, in pixels. A pinch sends many
+ * small deltas and a mouse notch one of about 100; capping each event at
+ * this keeps a Ctrl + wheel notch to a step of about 20 %.
+ */
+const WHEEL_ZOOM_CAP_PX = 20;
+
+/** What a wheel event does: zoom by a factor around the pointer, or pan. */
+export type WheelAction = { zoom: number } | { pan: Point };
+
+/**
+ * A wheel event with Ctrl (also how WebView2 reports a trackpad pinch) or ⌘
+ * zooms; any other wheel, mouse or two-finger scroll alike, pans the image
+ * the way a scroll moves a page, as in Preview (DESIGN.md §6.1, item 5).
+ * `pageHeight` is what one page of a page-counting wheel moves.
+ */
+export function wheelAction(
+  event: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'ctrlKey' | 'metaKey'>,
+  pageHeight: number,
+): WheelAction {
+  const unit = event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? pageHeight : 1;
+  if (event.ctrlKey || event.metaKey) {
+    const delta = Math.min(WHEEL_ZOOM_CAP_PX, Math.max(-WHEEL_ZOOM_CAP_PX, event.deltaY * unit));
+    return { zoom: Math.exp(-delta * 0.01) };
+  }
+  return { pan: { x: -event.deltaX * unit, y: -event.deltaY * unit } };
+}

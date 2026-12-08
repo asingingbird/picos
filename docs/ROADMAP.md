@@ -124,13 +124,16 @@ Viewer:
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).
-- [x] Zoom modes (fit, fill, 1:1), pinch, wheel around the cursor, inertia.
-      Checked in Chromium with the IPC faked: fill and fit, a fling that
-      glides and one that does not under reduced motion, a two-finger touch
-      pinch, and a synthesized WebKit gesture. Checked on macOS 27.2 with
-      events posted through the system's event tap: the same, plus a pinch
-      through WebKit's gesture events ([p1.md](perf/p1.md)). A pinch on a
-      physical trackpad, on macOS and on Linux, is still to check.
+- [x] Zoom modes (fit, fill, 1:1), pinch, Ctrl + wheel around the cursor,
+      inertia. Checked in Chromium with the IPC faked: fill and fit, a
+      fling that glides and one that does not under reduced motion, a
+      two-finger touch pinch, and a synthesized WebKit gesture. Checked on
+      macOS 27.2 with events posted through the system's event tap: the
+      same, plus a pinch through WebKit's gesture events
+      ([p1.md](perf/p1.md)). A pinch on a physical trackpad, on macOS and
+      on Linux, is still to check. Decided afterwards: the wheel and a
+      two-finger scroll pan, and Ctrl or ⌘ + wheel zooms; unit tests and an
+      end-to-end test with synthesized wheel events cover it.
 - [x] Rotate and flip the view; full screen; slideshow (§6.1, items 9–10).
       Unit tests for the orientation geometry (all eight orientations), the
       tiles under a turned view, and the slideshow timer; the end-to-end
@@ -155,9 +158,9 @@ Viewer:
       file's RGB profile, and on Linux a still WebP with a profile is
       decoded in Rust, since WebKitGTK ignores WebP profiles. Unit tests
       cover the round trips, the dropped gray profiles, and the routing;
-      the end-to-end suite checks both cases on Windows with a profile that
-      swaps red and blue. On Linux, where the WebP case matters, it has
-      yet to run in CI.
+      the end-to-end suite checks both cases with a profile that swaps red
+      and blue, on Windows and, in CI on `a735084`, on Linux (where the
+      WebP case matters) and macOS.
 - [x] Copy image or path, reveal in folder, move to trash, recent files.
       Each command was run against a real file on Windows (clipboard read
       back, Explorer opened with the file selected, the file in the Recycle
@@ -181,13 +184,14 @@ Viewer:
       image, `R` no longer does, and `settings.json` keeps the change, on
       Windows.
 - [x] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`
-      (§10.2): 26 tests over 13 launches pass on Windows, 99 s (the 20 of
-      the first version passed 3 runs in a row, 78–87 s; of the 6 added,
-      the rebinding and color-profile tests passed 2 runs and the
+      (§10.2): 27 tests over 14 launches pass on Windows, 96 s (the 20
+      of the first version passed 3 runs in a row, 78–87 s; of the 7 added,
+      the rebinding, color-profile, and wheel tests passed 2 runs and the
       Escape-keeps-the-file test 1).
       CI on `b5bef1e` passed on Linux and Windows, check and end-to-end
       alike; its macOS jobs got no runner at first and passed on a re-run
-      (reported 2026-12-08).
+      (reported 2026-12-08). CI on `a735084`, with the color-profile tests,
+      passed every check and end-to-end job on all three OSes.
 - [ ] Keep memory under the revised §8.1 budget while browsing, read 15 s
       after the last image. Tiles are built and used for formats decoded in
       Rust; formats the webview decodes swap in the original. Windows meets

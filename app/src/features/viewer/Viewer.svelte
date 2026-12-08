@@ -31,6 +31,7 @@
     midpoint,
     modeView,
     stepScale,
+    wheelAction,
     zoomAround,
     zoomPercent,
     type Point,
@@ -318,15 +319,18 @@
     event.preventDefault();
     // WebKit may send wheel events during its own pinch gesture; that one wins.
     if (gesture) return;
-    const unit =
-      event.deltaMode === WheelEvent.DOM_DELTA_LINE
-        ? 16
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-          ? viewport.height
-          : 1;
-    // Trackpad pinches arrive as wheel events with ctrlKey and small deltas.
-    const sensitivity = event.ctrlKey ? 0.01 : 0.002;
-    zoomTo(view.scale * Math.exp(-event.deltaY * unit * sensitivity), pointIn(event));
+    const action = wheelAction(event, viewport.height);
+    if ('zoom' in action) {
+      zoomTo(view.scale * action.zoom, pointIn(event));
+    } else if (pannable) {
+      stopGlide();
+      mode = null;
+      view = clampView(
+        { scale: view.scale, x: view.x + action.pan.x, y: view.y + action.pan.y },
+        size,
+        viewport,
+      );
+    }
   }
 
   function onpointerdown(event: PointerEvent): void {

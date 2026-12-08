@@ -9,6 +9,7 @@ import {
   fitView,
   modeView,
   stepScale,
+  wheelAction,
   zoomAround,
   zoomPercent,
 } from './zoom';
@@ -99,5 +100,33 @@ describe('stepScale', () => {
 
   it('stops at the ends of the range', () => {
     expect(stepScale(MAX_ZOOM, 1, 1)).toBe(MAX_ZOOM);
+  });
+});
+
+describe('wheelAction', () => {
+  const wheel = (deltaY: number, rest: Partial<WheelEvent> = {}) => ({
+    deltaX: 0,
+    deltaY,
+    deltaMode: 0,
+    ctrlKey: false,
+    metaKey: false,
+    ...rest,
+  });
+
+  const panOf = (action: ReturnType<typeof wheelAction>) => ('pan' in action ? action.pan : null);
+  const zoomOf = (action: ReturnType<typeof wheelAction>) => ('zoom' in action ? action.zoom : NaN);
+
+  it('pans like a scrolled page, mouse wheel and two-finger scroll alike', () => {
+    expect(panOf(wheelAction(wheel(100), 800))?.y).toBe(-100);
+    expect(panOf(wheelAction(wheel(-2.5, { deltaX: 7.5 }), 800))).toEqual({ x: -7.5, y: 2.5 });
+    expect(panOf(wheelAction(wheel(3, { deltaMode: 1 }), 800))?.y).toBe(-48);
+    expect(panOf(wheelAction(wheel(1, { deltaMode: 2 }), 800))?.y).toBe(-800);
+  });
+
+  it('zooms with Ctrl or ⌘, one mouse notch a step of about 20 %', () => {
+    expect(zoomOf(wheelAction(wheel(100, { ctrlKey: true }), 800))).toBeCloseTo(Math.exp(-0.2));
+    expect(zoomOf(wheelAction(wheel(-100, { metaKey: true }), 800))).toBeCloseTo(Math.exp(0.2));
+    // A pinch's small deltas pass unchanged.
+    expect(zoomOf(wheelAction(wheel(-4, { ctrlKey: true }), 800))).toBeCloseTo(Math.exp(0.04));
   });
 });

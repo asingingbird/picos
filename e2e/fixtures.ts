@@ -24,6 +24,8 @@ export interface Fixtures {
    * small WebP, both tagged with `swappedProfile`.
    */
   colorProfile: string[];
+  /** A still PNG larger than any window, alone in its folder. */
+  large: string;
 }
 
 export type Rgb = readonly [number, number, number];
@@ -459,11 +461,12 @@ export function writeFixtures(root: string): Fixtures {
     ['02-swapped-large.png', solidPng(LARGE_SIDE, LARGE_SIDE, red, swappedProfile())],
     ['03-swapped.webp', solidWebp(64, 64, red, swappedProfile())],
   ]);
+  const [large] = writeFolder(join(root, 'large'), [['large.png', solidPng(LARGE_SIDE, LARGE_SIDE, [120, 120, 120])]]);
 
   const avifDir = join(root, 'avif');
   mkdirSync(avifDir, { recursive: true });
   const avif = join(avifDir, 'quadrants.avif');
   copyFileSync(AVIF, avif);
 
-  return { folder, damaged: damaged!, camera: camera!, animation, trash, avif, colorProfile };
+  return { folder, damaged: damaged!, camera: camera!, animation, trash, avif, colorProfile, large: large! };
 }

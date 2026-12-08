@@ -301,13 +301,15 @@ sequenceDiagram
    (see §3). Modes: *fit* (never enlarges past 100 %), *fill* (covers the
    window, cropping the longer side), and 1:1; `0` and the HUD's fit button
    fit, and fill when the image already fits. Fill stays on from one image
-   to the next, and both modes hold while the window resizes. The wheel
-   zooms around the cursor; a trackpad pinch arrives as Ctrl + wheel in
-   WebView2, and as WebKit's gesture events in WKWebView, with no Ctrl +
-   wheel alongside **[verified on macOS 27.2 with magnify events posted
-   through the system's event tap, [p1.md](perf/p1.md)]**; WebKitGTK is
-   **[to verify]**. A two-finger trackpad scroll zooms as the wheel does,
-   where Preview pans; whether picos should pan is **[to decide]**. Two
+   to the next, and both modes hold while the window resizes. A wheel,
+   mouse or two-finger trackpad scroll alike, pans the image as a scroll
+   moves a page, as in Preview (decided in P1; a webview cannot tell a
+   trackpad from a mouse wheel, so they act the same). Ctrl or ⌘ + wheel
+   zooms around the cursor, a mouse notch by about 20 %; a trackpad pinch
+   arrives as Ctrl + wheel in WebView2, and as WebKit's gesture events in
+   WKWebView, with no Ctrl + wheel alongside **[verified on macOS 27.2
+   with magnify events posted through the system's event tap,
+   [p1.md](perf/p1.md)]**; WebKitGTK is **[to verify]**. Two
    fingers on a touchscreen pinch and pan. Double-click toggles fit and
    1:1. A released pan glides on and slows down (speed falls to 1/e every
    325 ms), stopping at the image's edges; with the OS's reduce-motion
@@ -336,7 +338,8 @@ sequenceDiagram
    keeps its colors on a wide-gamut display, which converting to sRGB in
    Rust would have clipped (and it would have needed LittleCMS). The
    end-to-end suite checks both cases with a profile that swaps red and
-   blue **[verified on Windows; Linux and macOS run it in CI]**. Limits: an
+   blue **[verified on Windows, and in CI on Ubuntu 22.04's WebKitGTK and
+   on macOS, at `a735084`]**. Limits: an
    animated WebP with a profile still plays in WebKitGTK, its colors read
    as sRGB; copied images (the clipboard takes bare pixels) and the bench's
    raw RGBA renditions carry no profile; and AVIF colors given only as
@@ -999,6 +1002,6 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
 | Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |
 | AVIF transport | The webview where it decodes AVIF / Rust everywhere | Rust everywhere, as the P1 roadmap item says; built in P1 (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
-| Two-finger trackpad scroll | Zoom (today, like the wheel) / pan, as in Preview | Open: see §6.1, item 5 |
+| Two-finger trackpad scroll and the mouse wheel | Zoom / pan, as in Preview | **Decided:** both pan; Ctrl or ⌘ + wheel and pinch zoom (§6.1, item 5) |
 | macOS trash method | Ask Finder / `NSFileManager` | **Decided:** Finder, so Put Back works (§8.4) |
 | AppImage and the installer budget | Exempt / drop the AppImage | **Decided:** keep it, exempt from the 15 MB budget (§8.1) |
