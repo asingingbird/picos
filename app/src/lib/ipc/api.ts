@@ -284,6 +284,18 @@ export const api = {
   copyText: (text: string) => invoke<void>('copy_text', { text }),
   /** Opens an `http` or `https` address in the browser; anything else is refused. */
   openScannedUrl: (url: string) => invoke<void>('open_scanned_url', { url }),
+  /** Pins the image `id` as shown above every other window (DESIGN.md §6.5). */
+  pinImage: (id: number) => invoke<void>('pin_image', { id }),
+  /** What the pin window calling it shows. */
+  pinInfo: () => invoke<PinInfo>('pin_info'),
+  /** Shows the pin window calling it, once its image is on screen. */
+  showPin: () => invoke<void>('show_pin'),
+  /** Lets clicks through the calling pin window, or stops; `PINS_CHANGED` follows. */
+  setPinClickThrough: (on: boolean) => invoke<void>('set_pin_click_through', { on }),
+  /** Makes every pin take clicks again; each gets `PIN_RELEASED`. */
+  releasePins: () => invoke<void>('release_pins'),
+  closePins: () => invoke<void>('close_pins'),
+  pinsState: () => invoke<PinsState>('pins_state'),
 };
 
 /** What a code holds (`picos_core::qr::Content`). */
@@ -399,3 +411,26 @@ export const CAPTURE_SAVED = 'capture-saved';
 
 /** Event from `capture.rs`, with the codes a screen-area scan found (`QrFound[]`). */
 export const CAPTURE_SCANNED = 'capture-scanned';
+
+/** What a pin window shows (`pin.rs`). */
+export interface PinInfo {
+  /** The image's registry ID. */
+  image: number;
+  /** Its size as shown, in its pixels. */
+  width: number;
+  height: number;
+  /** Screen pixels per image pixel the window opened at. */
+  scale: number;
+}
+
+/** The open pins (`pin.rs`). */
+export interface PinsState {
+  count: number;
+  clickThrough: number;
+}
+
+/** Event from `pin.rs` to the main window, with a `PinsState`. */
+export const PINS_CHANGED = 'pins-changed';
+
+/** Event from `pin.rs` to a pin whose clicks no longer go through. */
+export const PIN_RELEASED = 'pin-released';

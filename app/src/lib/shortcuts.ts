@@ -51,7 +51,10 @@ export type ActionId =
   | 'scanScreenQr'
   | 'scanClipboardQr'
   | 'createQr'
-  | 'stitch';
+  | 'stitch'
+  | 'pin'
+  | 'releasePins'
+  | 'closePins';
 
 export type ActionGroup = 'file' | 'navigate' | 'view' | 'edit' | 'tools' | 'window';
 
@@ -106,6 +109,9 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'scanClipboardQr', label: 'action.scanClipboardQr', group: 'tools', keys: [] },
   { id: 'createQr', label: 'action.createQr', group: 'tools', keys: [] },
   { id: 'stitch', label: 'action.stitch', group: 'tools', keys: [] },
+  { id: 'pin', label: 'action.pin', group: 'tools', keys: [] },
+  { id: 'releasePins', label: 'action.releasePins', group: 'tools', keys: [] },
+  { id: 'closePins', label: 'action.closePins', group: 'tools', keys: [] },
   { id: 'info', label: 'action.info', group: 'window', keys: ['I'] },
   { id: 'filmstrip', label: 'action.filmstrip', group: 'window', keys: ['T'] },
   { id: 'fullscreen', label: 'action.fullscreen', group: 'window', keys: ['F'] },

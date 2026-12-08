@@ -299,7 +299,11 @@ pixels.
       camera button, or the palette. No tray icon and no global hotkey
       (decided 2026-12-08): picos does no background work and quits with
       its last window.
-- [ ] Pin windows (zoom, opacity, click-through).
+- [x] Pin windows (zoom, opacity, click-through). Pin to Screen floats the
+      image as shown in a transparent, always-on-top window; scroll zooms
+      around the pointer, Ctrl or ⌘ + scroll and the right-click menu fade
+      it, and Make Pins Clickable undoes click-through. Pins close with the
+      main window. Checked on Windows; macOS and Linux in the check lists.
 - [x] QR decode from image, screen region, and clipboard; QR generator.
       Scanning reads the image as shown, an area chosen with the
       screenshot overlay (started for scanning, so nothing is saved), or an

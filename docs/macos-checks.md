@@ -101,6 +101,7 @@ Same setup and throwaway profile. Screenshots are saved in the profile's
 | ⇧⌃⌘4 over a code (a screenshot to the clipboard), then ⌘K → "Scan QR Code on Clipboard"; Copy; Open Link | The code is listed; Copy puts its text on the clipboard; Open Link opens the address in the default browser | ROADMAP.md, P4, QR item |
 | ⌘K → "Create QR Code…": Wi-Fi with a password, Export PNG; point the iPhone camera at the file on screen | The iPhone offers to join that network | ROADMAP.md, P4, QR item |
 | ⌘K → "Stitch Images…" in a folder of iPhone photos (Display P3): add three, Same Height, Export as PNG and as JPEG; open both in Preview | The copies look like the preview and keep the photos' colors (the same profile is kept when every input has it) | ROADMAP.md, P4, stitch item; DESIGN.md §6.7, "Output" |
+| ⌘K → "Pin to Screen" on a photo; drag the pin; scroll over it with the trackpad; ⌘ + scroll; right-click → Opacity → 40 %; right-click → Click Through, then click a window behind the pin; ⌘K → "Make Pins Clickable"; close picos with a pin open | The pin floats above other apps, also over a full-screen app's Space if macOS allows it (record which); it follows the drag; zooms around the fingers; fades, and with 40 % the windows behind show through (WKWebView transparency is the open question); with click-through the click reaches the window behind; Make Pins Clickable makes it draggable again; quitting closes the pin | ROADMAP.md, P4, pin item; DESIGN.md §6.5, "Pin" |
 
 ## Not for this Mac
 

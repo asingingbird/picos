@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pin-window",
+  "description": "Pin windows (DESIGN.md §6.5, §8.2): moving, sizing, and closing themselves and their right-click menu, so a pin cannot open dialogs, files, or URLs.",
+  "windows": ["pin-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-close"
+  ]
+}

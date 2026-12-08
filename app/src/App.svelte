@@ -45,9 +45,11 @@
     CAPTURE_SCANNED,
     errorKind,
     OPEN_REQUESTED,
+    PINS_CHANGED,
     type CapturePurpose,
     type EditState,
     type OpenedImage,
+    type PinsState,
     type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
@@ -82,6 +84,8 @@
   /** The codes the last scan found, which the results sheet lists. */
   let scanned = $state<QrFound[]>([]);
   let showingScan = $state(false);
+  /** The pins open (DESIGN.md §6.5), for Make Pins Clickable and Close All Pins. */
+  let pins = $state<PinsState>({ count: 0, clickThrough: 0 });
   let confirmingSave = $state(false);
   /** Save asks before replacing the file until the user says not to, for this run of picos. */
   let askBeforeSave = true;
@@ -169,9 +173,14 @@
       case 'resize':
       case 'export':
       case 'scanQr':
+      case 'pin':
         return image !== null;
       case 'stitch':
         return edit === null && viewer.entries.length > 1;
+      case 'releasePins':
+        return pins.clickThrough > 0;
+      case 'closePins':
+        return pins.count > 0;
       default:
         return true;
     }
@@ -259,6 +268,12 @@
       case 'stitch':
         stitching = true;
         return;
+      case 'pin':
+        return void pinShown();
+      case 'releasePins':
+        return void api.releasePins();
+      case 'closePins':
+        return void api.closePins();
     }
   }
 
@@ -419,6 +434,9 @@
     'scanClipboardQr',
     'createQr',
     'stitch',
+    'pin',
+    'releasePins',
+    'closePins',
     'fullscreen',
     'slideshow',
     'filmstrip',
@@ -429,7 +447,14 @@
     'settings',
     'shortcuts',
   ];
-  const menuItems = $derived(actionItems.filter((item) => MENU.includes(item.id as ActionId)));
+  /** Shown in the ⋯ menu only while there are pins to act on. */
+  const WHILE_PINNED: readonly ActionId[] = ['releasePins', 'closePins'];
+  const menuItems = $derived(
+    actionItems.filter(
+      (item) =>
+        MENU.includes(item.id as ActionId) && !(WHILE_PINNED.includes(item.id as ActionId) && item.disabled),
+    ),
+  );
 
   $effect(() => {
     if (!paletteOpen) return;
@@ -498,6 +523,17 @@
       showScan(await api.qrScanClipboard(), 'qr.noneOnClipboard');
     } catch {
       showToast(t('qr.scanFailed'));
+    }
+  }
+
+  /** Pins the image as it shows, edits included, above every other window. */
+  async function pinShown(): Promise<void> {
+    const shown = edit?.image ?? image;
+    if (!shown) return;
+    try {
+      await api.pinImage(shown.id);
+    } catch {
+      showToast(t('toast.pinFailed'));
     }
   }
 
@@ -703,6 +739,9 @@
     // A saved screenshot opens straight into the annotate tool (DESIGN.md §6.5).
     const unlistenCapture = listen<string>(CAPTURE_SAVED, ({ payload }) => void annotateCapture(payload));
     const unlistenScan = listen<QrFound[]>(CAPTURE_SCANNED, ({ payload }) => showScan(payload, 'qr.noneOnScreen'));
+    const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
+    // Pins outlive a reload of this window (Rust keeps them), so ask once.
+    void api.pinsState().then((state) => (pins = state));
 
     // The OS can leave full screen on its own (macOS's green button, its Esc).
     const unlistenResize = appWindow.onResized(async () => {
@@ -752,6 +791,7 @@
       void unlistenOpen.then((stop) => stop());
       void unlistenCapture.then((stop) => stop());
       void unlistenScan.then((stop) => stop());
+      void unlistenPins.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
     };
   });

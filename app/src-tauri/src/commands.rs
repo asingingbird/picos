@@ -38,6 +38,9 @@ pub enum CommandError {
     /// A scanned code's "web address" uses another scheme, which picos does not open.
     #[error("not a web address")]
     NotWebAddress,
+    /// A pin window asked about itself after it closed.
+    #[error("no such pin")]
+    NoPin,
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -75,6 +78,7 @@ impl Serialize for CommandError {
             | Self::Reveal(_)
             | Self::NoCapture
             | Self::NotWebAddress
+            | Self::NoPin
             | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_)) => {
                 "internal"
             }

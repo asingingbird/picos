@@ -8,6 +8,7 @@ mod edits;
 mod export;
 mod files;
 mod open;
+mod pin;
 mod profile;
 mod protocol;
 mod qr;
@@ -83,6 +84,13 @@ fn main() {
             qr::qr_export,
             qr::copy_text,
             qr::open_scanned_url,
+            pin::pin_image,
+            pin::pin_info,
+            pin::show_pin,
+            pin::set_pin_click_through,
+            pin::release_pins,
+            pin::close_pins,
+            pin::pins_state,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;
@@ -92,11 +100,21 @@ fn main() {
                 profile.cache.join("thumbnails"),
             ));
             app.manage(capture::Captures::new(&profile));
+            app.manage(pin::Pins::new(&profile));
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
             }
             window::create_main(app.handle(), profile.webview.as_deref())?;
+            // Pins belong to the session: none outlives the main window.
+            if let Some(main) = app.get_webview_window(window::MAIN) {
+                let handle = app.handle().clone();
+                main.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        pin::close_all(&handle);
+                    }
+                });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

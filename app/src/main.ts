@@ -7,8 +7,18 @@ import { mount } from 'svelte';
 
 import App from './App.svelte';
 import CaptureOverlay from './features/capture/CaptureOverlay.svelte';
+import PinWindow from './features/pin/PinWindow.svelte';
 
-// One bundle for every window: the capture overlays (`capture.rs`) are named `capture-N`.
+// One bundle for every window: the capture overlays (`capture.rs`) are
+// named `capture-N`, the pins (`pin.rs`) `pin-N`.
 const target = document.getElementById('app')!;
-if (getCurrentWindow().label.startsWith('capture-')) mount(CaptureOverlay, { target });
-else mount(App, { target });
+const label = getCurrentWindow().label;
+if (label.startsWith('capture-')) {
+  mount(CaptureOverlay, { target });
+} else if (label.startsWith('pin-')) {
+  // A pin's page is see-through around and behind its image.
+  document.documentElement.classList.add('pin-window');
+  mount(PinWindow, { target });
+} else {
+  mount(App, { target });
+}

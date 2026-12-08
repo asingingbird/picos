@@ -571,8 +571,21 @@ sequenceDiagram
   picos has no tray icon and registers no global hotkey (decided in P4), so
   it does no background work (G2); the system's own screenshot shortcuts
   stay as they are.
-- **Pin** windows show an image above all other windows. Scroll to zoom,
-  adjust opacity, toggle click-through, and close with Esc.
+- **Pin** (Pin to Screen, in the ⋯ menu's Tools and the palette) puts the
+  image as shown, edits included, in a borderless, transparent window above
+  all others (`pin.rs`): one screen pixel per image pixel unless that is
+  more than two thirds of the screen, centered on the main window's screen,
+  each new pin 24 px from the last. Drag to move it; scroll to zoom around
+  the pointer (down to a 24 px shorter side, up to 800 %); Ctrl or ⌘ +
+  scroll sets the opacity, 20 % to 100 %. The right-click menu copies,
+  returns to actual size (`1`), offers opacity steps, turns on
+  click-through, and closes (also Esc). A pin that lets clicks through
+  cannot be clicked to stop, so picos's Make Pins Clickable stops it; Close
+  All Pins closes them, and closing the main window closes every pin, so
+  none outlives picos (G2). Pins are created by an async command: on
+  Windows, building a window in a synchronous one deadlocks (WebView2).
+  Transparency, opacity, and click-through work on Windows **[verified]**;
+  macOS and Linux are in the check lists.
 
 ### 6.6 QR
 
@@ -843,7 +856,7 @@ dialog.
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
-| Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images | None by default (the ⋯ menu's Tools group and the palette) | P4 |
+| Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images; pin to screen, make pins clickable, close all pins | None by default (the ⋯ menu's Tools group and the palette) | P4 |
 
 ### 7.6 Accessibility
 
