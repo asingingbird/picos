@@ -1,0 +1,58 @@
+# Checks waiting for Linux
+
+Work that only Linux can confirm. CI runs `bun run check`, the unit tests,
+and the end-to-end suite on Ubuntu 22.04 under Xvfb, so those are not
+listed here; everything below needs a person, a real desktop session, or
+real graphics hardware. When an item is done, delete it here; delete this
+file when it is empty.
+
+The development PC's only Linux is WSL2 (Ubuntu 24.04). WSLg draws through
+Mesa's D3D12 layer and copies each window to Windows, so it can never
+stand in for the GPU and desktop checks ([p0.md](perf/p0.md#still-to-measure)).
+It may serve for the checks marked *WSLg* below; none has been tried there.
+
+## Setup
+
+On Ubuntu 22.04 or newer (the release is built on 22.04), from `main`:
+
+```sh
+sudo apt-get install -y build-essential curl libwebkit2gtk-4.1-dev \
+  libappindicator3-dev librsvg2-dev patchelf xdg-utils nasm
+curl -sSf https://sh.rustup.rs | sh        # rust-toolchain.toml pins the version
+curl -fsSL https://bun.sh/install | bash
+git clone https://github.com/asingingbird/picos && cd picos
+bun install --frozen-lockfile
+bun run check && bun run test
+bun run bench:fixtures bench-fixtures-50 50
+bun tauri build                            # .deb, .rpm, and .AppImage in target/release/bundle/
+```
+
+Use a throwaway profile for every run so nothing lands in the real one:
+`PICOS_PROFILE_DIR="$(mktemp -d)" ./target/release/picos <file>`.
+
+## Needs a native Linux install with NVIDIA's driver
+
+The reference machine of DESIGN.md §8.1: the proprietary NVIDIA driver, a
+real GNOME session, ideally both Wayland and X11 (chosen at the login
+screen).
+
+| Check | Expected | Record in |
+|---|---|---|
+| **R1 gate:** the measurement run (commands in [p1.md](perf/p1.md#how-to-reproduce-1)), then zoom and pan a 24 MP JPEG by hand | 60 fps without dropped frames, as §8.1 asks. If not, stop: the UI framework is revisited before P1 closes | ROADMAP.md, P1, "Gate (R1)"; DESIGN.md §8.1 and §12 (R1) |
+| The rest of the measurement run, the idle mode, and the browse mode (three runs, 50 JPEGs with the filmstrip) | Within the §8.1 budgets. Memory as in the P0 container: `Private_Clean + Private_Dirty` from `/proc/<pid>/smaps_rollup`, summed over picos and its descendants ([p0.md](perf/p0.md#how-to-reproduce)) | A new Linux section of [p1.md](perf/p1.md); DESIGN.md §8.1; ROADMAP.md, P1, "Keep memory" item |
+| The caption buttons, on Wayland and on X11: minimize, maximize and restore, close; drag the title bar; double-click it; resize from an edge | Each works as in other GNOME apps | ROADMAP.md, P1, "custom caption buttons"; DESIGN.md §7.2 |
+| Pinch on a physical touchpad over an image | Zooms smoothly around the fingers (DESIGN.md §6.1, item 5: WebKitGTK is "[to verify]") | ROADMAP.md, P1, "Zoom modes" item |
+
+## Any Linux desktop (*WSLg* where marked)
+
+| Check | Expected | Record in |
+|---|---|---|
+| Install the `.deb` (Ubuntu) and the `.rpm` (Fedora); open a JPEG from Files with "Open With"; uninstall | picos is in the app menu and in Files' "Open With" for each of the eight formats, without becoming the default (`xdg-mime query default image/jpeg` is unchanged); the file opens at its place in the folder; uninstalling removes the menu entry and the associations | ROADMAP.md, P1, "File associations" item; DESIGN.md §10.4 |
+| Run the AppImage on a distribution neither package serves, such as Arch | It starts and opens images (it runs the WebKitGTK it bundles) | DESIGN.md §8.1 (AppImage decision) |
+| A second `picos <file>` while one runs (*WSLg*) | The running window switches to the file; the second process exits | ROADMAP.md, P1, "File associations" item |
+| `Delete` on a throwaway copy, Return in the confirmation | Nothing happens before Return; the file is in the Trash, and Files' Restore puts it back | ROADMAP.md, P1, "Copy image" item |
+| `Ctrl+C`, paste into GIMP or LibreOffice; `Ctrl+Shift+C`, paste into a text editor (*WSLg*) | The same image; the file's path | ROADMAP.md, P1, "Copy image" item |
+| Ctrl+K → "Show in Folder" | Files opens with the file selected | ROADMAP.md, P1, "Copy image" item |
+| `F`, then `Esc`; `S` in a folder, `Space`, `Esc` (*WSLg*) | Full screen hides the title bar and the filmstrip and `Esc` leaves; the slideshow advances every 4 s, pauses, and stops | ROADMAP.md, P1, "Rotate and flip" item |
+| Switch the system between light and dark (Settings → Appearance) with picos's theme on System | picos follows | ROADMAP.md, P1, "Settings" item |
+| A wide-gamut WebP and a wide-gamut JPEG larger than the window (for example a Display P3 photo, converted with `cwebp -metadata icc`), next to GNOME's Image Viewer, on a wide-gamut screen if there is one | The same colors in both, at fit and zoomed past 100 %; picos decodes the still WebP in Rust so that its profile applies (DESIGN.md §6.1, item 7) | ROADMAP.md, P1, "Color profiles" item |

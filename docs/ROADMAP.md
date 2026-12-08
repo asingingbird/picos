@@ -95,7 +95,8 @@ Carried over from P0:
       Wayland).
 
 Checks of P1 work that only a Mac can run are listed in
-[macos-checks.md](macos-checks.md).
+[macos-checks.md](macos-checks.md), and those that need Linux in
+[linux-checks.md](linux-checks.md).
 
 Viewer:
 

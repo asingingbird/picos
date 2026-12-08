@@ -48,7 +48,8 @@ Use a throwaway profile for every run so nothing lands in the real one:
 | ⌘K → "Show in Finder" | Finder opens with the file selected | ROADMAP.md, P1, "Copy image" item |
 | A real camera photo, `I` | Camera, exposure, date, color profile, location as Preview's inspector shows them | ROADMAP.md, P1, "Info panel" item |
 | `crates/picos-core/fixtures/quadrants.avif`; a large animated GIF in a small window | The AVIF shows; the GIF plays | ROADMAP.md, P1, "Animated GIF" item |
-| `bun run test:e2e` | 20/20 (the embedded WebDriver on macOS has not run anywhere yet) | ROADMAP.md, P1, "End-to-end" item |
+| A Display P3 photo larger than the window (an iPhone photo exported as JPEG keeps its profile), next to Preview, on the Mac's display | The same saturated colors at fit, zoomed past 100 %, and in the filmstrip thumbnail: every copy picos encodes now carries the photo's profile | ROADMAP.md, P1, "Color profiles" item |
+| `bun run test:e2e` | 26/26. CI's macOS job passed on `b5bef1e`, with 23; the three color-profile tests are new | ROADMAP.md, P1, "End-to-end" item |
 
 Measurements, recorded in a new macOS section of [p1.md](perf/p1.md) and in
 DESIGN.md §8.1's macOS column; the commands are under "P1 features on
@@ -65,5 +66,5 @@ Windows" in p1.md, launched through `open -n -W --env …` as before:
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,
   and Apple Silicon cannot run macOS 11 in a virtual machine).
-- The **R1 gate** and the custom caption buttons on Linux: need a native
-  Linux install with NVIDIA's driver.
+- Everything that needs Linux, the **R1 gate** first: see
+  [linux-checks.md](linux-checks.md).
