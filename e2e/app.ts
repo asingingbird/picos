@@ -34,13 +34,15 @@ async function loadedImage(): Promise<LoadedImage | null> {
 export async function expectShowing(name: string): Promise<void> {
   await expect($('.titlebar .name')).toHaveText(name);
   let last: LoadedImage | null = null;
-  await browser.waitUntil(
-    async () => {
+  try {
+    await browser.waitUntil(async () => {
       last = await loadedImage();
       return last?.alt === name && last.naturalWidth > 0;
-    },
-    { timeoutMsg: `img.image did not load ${name}; last seen ${JSON.stringify(last)}` },
-  );
+    });
+  } catch (error) {
+    // A timeout message is built before the wait, so the last state is added here.
+    throw new Error(`img.image did not load ${name}; last seen ${JSON.stringify(last)}`, { cause: error });
+  }
 }
 
 /** The linear part of `img.image`'s computed transform: x' = a·x + c·y, y' = b·x + d·y. */
@@ -63,8 +65,8 @@ export interface Transform extends Linear {
  */
 export async function expectTransform(accept: (transform: Transform) => boolean, what: string): Promise<Transform> {
   let raw = '';
-  return browser.waitUntil(
-    async () => {
+  try {
+    return await browser.waitUntil(async () => {
       raw = await browser.execute(() => {
         const image = document.querySelector('img.image');
         return image ? getComputedStyle(image).transform : '';
@@ -75,9 +77,10 @@ export async function expectTransform(accept: (transform: Transform) => boolean,
       const transform =
         values?.length === 6 ? { a: a!, b: b!, c: c!, d: d!, e: e!, f: f! } : undefined;
       return transform && accept(transform) ? transform : false;
-    },
-    { timeoutMsg: `img.image is not ${what}; its transform is "${raw}"` },
-  );
+    });
+  } catch (error) {
+    throw new Error(`img.image is not ${what}; its transform is "${raw}"`, { cause: error });
+  }
 }
 
 /** Whether `value` is zero but for rounding. */

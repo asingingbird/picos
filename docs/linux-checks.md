@@ -6,11 +6,6 @@ listed here; everything below needs a person, a real desktop session, or
 real graphics hardware. When an item is done, delete it here; delete this
 file when it is empty.
 
-The development PC's only Linux is WSL2 (Ubuntu 24.04). WSLg draws through
-Mesa's D3D12 layer and copies each window to Windows, so it can never
-stand in for the GPU and desktop checks ([p0.md](perf/p0.md#still-to-measure)).
-It may serve for the checks marked *WSLg* below; none has been tried there.
-
 ## Setup
 
 On Ubuntu 22.04 or newer (the release is built on 22.04), from `main`:
@@ -43,16 +38,17 @@ screen).
 | The caption buttons, on Wayland and on X11: minimize, maximize and restore, close; drag the title bar; double-click it; resize from an edge | Each works as in other GNOME apps | ROADMAP.md, P1, "custom caption buttons"; DESIGN.md §7.2 |
 | Pinch on a physical touchpad over an image | Zooms smoothly around the fingers (DESIGN.md §6.1, item 5: WebKitGTK is "[to verify]") | ROADMAP.md, P1, "Zoom modes" item |
 
-## Any Linux desktop (*WSLg* where marked)
+## Any Linux desktop
 
 | Check | Expected | Record in |
 |---|---|---|
 | Install the `.deb` (Ubuntu) and the `.rpm` (Fedora); open a JPEG from Files with "Open With"; uninstall | picos is in the app menu and in Files' "Open With" for each of the eight formats, without becoming the default (`xdg-mime query default image/jpeg` is unchanged); the file opens at its place in the folder; uninstalling removes the menu entry and the associations | ROADMAP.md, P1, "File associations" item; DESIGN.md §10.4 |
 | Run the AppImage on a distribution neither package serves, such as Arch | It starts and opens images (it runs the WebKitGTK it bundles) | DESIGN.md §8.1 (AppImage decision) |
-| A second `picos <file>` while one runs (*WSLg*) | The running window switches to the file; the second process exits | ROADMAP.md, P1, "File associations" item |
+| A second `picos <file>` while one runs | The running window switches to the file; the second process exits | ROADMAP.md, P1, "File associations" item |
 | `Delete` on a throwaway copy, Return in the confirmation | Nothing happens before Return; the file is in the Trash, and Files' Restore puts it back | ROADMAP.md, P1, "Copy image" item |
-| `Ctrl+C`, paste into GIMP or LibreOffice; `Ctrl+Shift+C`, paste into a text editor (*WSLg*) | The same image; the file's path | ROADMAP.md, P1, "Copy image" item |
+| `Ctrl+C`, paste into GIMP or LibreOffice; `Ctrl+Shift+C`, paste into a text editor | The same image; the file's path | ROADMAP.md, P1, "Copy image" item |
 | Ctrl+K → "Show in Folder" | Files opens with the file selected | ROADMAP.md, P1, "Copy image" item |
-| `F`, then `Esc`; `S` in a folder, `Space`, `Esc` (*WSLg*) | Full screen hides the title bar and the filmstrip and `Esc` leaves; the slideshow advances every 4 s, pauses, and stops | ROADMAP.md, P1, "Rotate and flip" item |
+| `F`, then `Esc`; `S` in a folder, `Space`, `Esc` | Full screen hides the title bar and the filmstrip and `Esc` leaves; the slideshow advances every 4 s, pauses, and stops | ROADMAP.md, P1, "Rotate and flip" item |
+| Two-finger scroll on a touchpad over a zoomed-in image; then Ctrl + scroll | The scroll pans; with Ctrl it zooms around the pointer (DESIGN.md §6.1, item 5) | ROADMAP.md, P1, "Zoom modes" item |
 | Switch the system between light and dark (Settings → Appearance) with picos's theme on System | picos follows | ROADMAP.md, P1, "Settings" item |
 | A wide-gamut WebP and a wide-gamut JPEG larger than the window (for example a Display P3 photo, converted with `cwebp -metadata icc`), next to GNOME's Image Viewer, on a wide-gamut screen if there is one | The same colors in both, at fit and zoomed past 100 %; picos decodes the still WebP in Rust so that its profile applies (DESIGN.md §6.1, item 7) | ROADMAP.md, P1, "Color profiles" item |
