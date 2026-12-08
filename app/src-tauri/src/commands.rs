@@ -7,7 +7,7 @@ use picos_core::ImageInfo;
 use serde::{Serialize, Serializer};
 use tauri::State;
 
-use crate::registry::Registry;
+use crate::registry::{Entry, Registry};
 use crate::thumbnails::{Source, Thumbnails};
 
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +27,9 @@ pub enum CommandError {
     Reveal(#[from] tauri_plugin_opener::Error),
     #[error("could not move the file to the trash: {0}")]
     Trash(#[from] trash::Error),
+    /// Save was asked of a file in a format picos does not write.
+    #[error("picos does not write {0:?} files")]
+    NotWritable(picos_core::ImageFormat),
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -38,7 +41,9 @@ impl Serialize for CommandError {
             message: String,
         }
         let kind = match self {
-            Self::Core(picos_core::Error::UnsupportedFormat) => "unsupportedFormat",
+            Self::Core(picos_core::Error::UnsupportedFormat) | Self::NotWritable(_) => {
+                "unsupportedFormat"
+            }
             Self::Core(picos_core::Error::Io(_))
             | Self::Io(_)
             | Self::Reveal(tauri_plugin_opener::Error::Io(_))
@@ -50,7 +55,9 @@ impl Serialize for CommandError {
             | Self::UnknownImage(_)
             | Self::Clipboard(_)
             | Self::Reveal(_)
-            | Self::Core(picos_core::Error::InvalidEdit(_)) => "internal",
+            | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_)) => {
+                "internal"
+            }
         };
         Wire {
             kind,
@@ -68,8 +75,21 @@ pub struct OpenedImage {
     pub path: String,
     pub name: String,
     pub info: ImageInfo,
-    /// Whether the webview can decode the original file itself.
+    /// Whether the webview can show the original file itself.
     pub webview_native: bool,
+}
+
+impl OpenedImage {
+    /// What the UI learns about the registered image `id`.
+    pub fn new(id: u64, entry: &Entry) -> Self {
+        Self {
+            id,
+            name: file_name(&entry.path),
+            path: entry.path.to_string_lossy().into_owned(),
+            webview_native: entry.shows_original(),
+            info: entry.info.clone(),
+        }
+    }
 }
 
 /// Reads an image's metadata and registers it for the `picos://` protocol.
@@ -89,14 +109,9 @@ pub async fn open_image(
     })
     .await??;
 
-    let id = registry.register(&path, info.clone(), modified);
-    Ok(OpenedImage {
-        id,
-        name: file_name(&path),
-        path: path.to_string_lossy().into_owned(),
-        webview_native: info.webview_native(),
-        info,
-    })
+    let id = registry.register(&path, info, modified);
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    Ok(OpenedImage::new(id, &entry))
 }
 
 /// Reads what the info panel shows about an opened image: pixel layout,

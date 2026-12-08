@@ -15,6 +15,7 @@ avif-parse.workspace = true
 bytemuck.workspace = true
 fast_image_resize.workspace = true
 image.workspace = true
+img-parts.workspace = true
 jpeg-decoder.workspace = true
 kamadak-exif.workspace = true
 natord.workspace = true

@@ -221,17 +221,37 @@ a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
 
 ## P2 — Basic edit (§6.2, §6.3)
 
-- [ ] `Document` with `Op` list, undo and redo, and the inspector.
-      Built: the model, in `picos-core`'s `edit` module: rotate, flip,
-      crop, and resize operations, each checked against the size it
-      applies to; undo and redo; and `apply`, which keeps 16-bit images
-      16-bit. Unit-tested. Next: the commands, the preview, and the
-      inspector.
-- [ ] Crop with presets and straighten; rotate and flip as operations.
-- [ ] Resize by pixels, percent, or long edge with filter choice.
-- [ ] Export dialog (format, quality, metadata) and "Save" with confirmation.
-- [ ] Atomic writes; lossless rotation for JPEGs through the EXIF tag.
-- [ ] Golden-image tests for every operation.
+- [x] `Document` with `Op` list, undo and redo, and the inspector.
+      The model is `picos-core`'s `edit` module; `edits.rs` keeps one
+      document per file and shows each state through a registry ID of its
+      own. Edit mode (`E`) swaps the info panel for the edit inspector:
+      undo and redo, the tools, the history, Revert, Done.
+- [x] Crop with presets and straighten; rotate and flip as operations.
+      The crop tool (`C`): handles, free / original / square / 16:9 /
+      4:3 / 3:2 / 5:4 in either orientation, and a ±45° straighten slider
+      previewed live; `Op::Straighten` keeps the largest rectangle with
+      the image's proportions.
+- [x] Resize by pixels, percent, or long edge with filter choice
+      (`Mod+Alt+I`).
+- [x] Export dialog (format, quality, metadata) and "Save" with confirmation.
+      Export (`Mod+Shift+S`) writes JPEG, PNG, lossless WebP, or TIFF,
+      keeping EXIF and XMP (tagged upright, EXIF thumbnail dropped) unless
+      stripped, and the ICC profile always; TIFF keeps only the profile.
+      Save (`Mod+S`) asks before replacing the file, until the user ticks
+      "Don't ask again until picos quits".
+- [x] Atomic writes; lossless rotation for JPEGs through the EXIF tag.
+      Both commands write through `write_atomically`. A JPEG only turned
+      and flipped, kept as a JPEG with its metadata, is re-tagged with its
+      scan untouched; EXIF without an orientation entry is encoded again
+      instead of rebuilt.
+- [x] Golden-image tests for every operation (`crates/picos-core/tests/golden.rs`):
+      exact for turns, flips, and crops, within 2/255 for resampling.
+
+The exit criteria have tests: `exported_copies_show_as_the_preview_did`
+(app `export.rs`) reopens PNG, WebP, and JPEG copies of an edited,
+EXIF-rotated JPEG and compares them with the preview, and the `edit`
+end-to-end launch checks the file's hash through editing, leaving edit
+mode, a cancelled Save, and a confirmed one.
 
 **Exit criteria:** export matches the preview within the golden-image
 tolerance; a test proves the original file is never modified without

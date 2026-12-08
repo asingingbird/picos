@@ -8,6 +8,7 @@ mod animation;
 mod avif;
 pub mod edit;
 mod error;
+pub mod export;
 pub mod folder;
 pub mod format;
 mod icc;

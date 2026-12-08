@@ -120,6 +120,49 @@ export interface RecentFile {
   name: string;
 }
 
+/** How a resize resamples (`picos_core::edit::Filter`). */
+export type ResizeFilter = 'lanczos3' | 'catmullRom' | 'bilinear' | 'nearest';
+
+/** One editing step (`picos_core::edit::Op`), applied to what the steps before it produce. */
+export type EditOp =
+  /** Quarter turns clockwise, 1 to 3. */
+  | { kind: 'rotate90'; turns: 1 | 2 | 3 }
+  /** Mirrors left to right when `horizontal`, else top to bottom. */
+  | { kind: 'flip'; horizontal: boolean }
+  | { kind: 'crop'; x: number; y: number; width: number; height: number }
+  /** Tenths of a degree clockwise, −450 to 450; keeps the largest part with the same proportions. */
+  | { kind: 'straighten'; tenths: number }
+  | { kind: 'resize'; width: number; height: number; filter: ResizeFilter };
+
+/** A rectangle as fractions of an image's width and height (`picos_core::edit::Area`). */
+export interface Area {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** An image's edit document as the edit mode shows it (`edits.rs`). */
+export interface EditState {
+  /** The file itself while nothing is in effect, else an edited version with an ID of its own. */
+  image: OpenedImage;
+  /** The operations in effect, oldest first. */
+  ops: EditOp[];
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** Formats picos writes (`picos_core::export::ExportFormat`); WebP is lossless. */
+export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'tiff';
+
+export interface ExportOptions {
+  format: ExportFormat;
+  /** JPEG quality, 1 to 100. */
+  quality: number;
+  /** Carry EXIF and XMP over; the color profile always goes in. */
+  keepMetadata: boolean;
+}
+
 export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'decode' | 'internal';
 
 export interface CommandError {
@@ -162,4 +205,23 @@ export const api = {
   revealInFolder: (id: number) => invoke<void>('reveal_in_folder', { id }),
   /** Moves the file to the OS trash (Recycle Bin on Windows). */
   moveToTrash: (id: number) => invoke<void>('move_to_trash', { id }),
+  /** The edit document of the file behind `id` (the file's ID or an edited version's). */
+  editState: (id: number) => invoke<EditState>('edit_state', { id }),
+  /** Adds `op` after the operations in effect, dropping undone ones. */
+  editPush: (id: number, op: EditOp) => invoke<EditState>('edit_push', { id, op }),
+  /**
+   * The crop tool's result: straightens by `tenths`, then keeps `area` of the straightened
+   * image, held to `aspect` (width, height) when one is chosen. Steps that change nothing are left out.
+   */
+  editCrop: (id: number, tenths: number, area: Area, aspect: readonly [number, number] | null) =>
+    invoke<EditState>('edit_crop', { id, tenths, area, aspect }),
+  editUndo: (id: number) => invoke<EditState>('edit_undo', { id }),
+  editRedo: (id: number) => invoke<EditState>('edit_redo', { id }),
+  /** Drops every operation. */
+  editRevert: (id: number) => invoke<EditState>('edit_revert', { id }),
+  /** Writes the image `id` (a file or an edited version) to `path`, replacing what is there. */
+  exportImage: (id: number, path: string, options: ExportOptions) =>
+    invoke<void>('export_image', { id, path, options }),
+  /** Writes the edited version `id` over its file, in the file's format; `unsupportedFormat` when picos does not write it. */
+  saveImage: (id: number) => invoke<void>('save_image', { id }),
 };

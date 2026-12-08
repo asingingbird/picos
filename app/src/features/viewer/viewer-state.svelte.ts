@@ -65,6 +65,21 @@ export class ViewerState {
     }
   }
 
+  /** Lists the folder again, keeping the image on screen; for after picos writes a file into it. */
+  async refreshFolder(): Promise<void> {
+    const current = this.current;
+    if (!current) return;
+    const request = this.#request;
+    try {
+      const listing = await api.listFolder(current.path);
+      if (request !== this.#request) return;
+      this.entries = listing.entries;
+      this.index = listing.index ?? -1;
+    } catch {
+      // The old listing stays; only the new file is missing from it.
+    }
+  }
+
   /** Moves `offset` images through the folder. */
   go(offset: number): Promise<void> {
     return this.goTo(this.index + offset);

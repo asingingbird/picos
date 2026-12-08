@@ -61,6 +61,20 @@ Windows" in p1.md, launched through `open -n -W --env …` as before:
 3. The browse mode, three times: the budget figure 15 s after the last
    image, now with 50 JPEGs and the filmstrip.
 
+## P2 features (built 2026-12-08 on Windows)
+
+Same setup and throwaway profile as above. Work on copies: Save replaces
+the file it is given.
+
+| Check | Expected | Record in |
+|---|---|---|
+| `E`, `R`, `H`; ⌘Z, ⇧⌘Z; `Esc`; `E` again | Edit mode opens beside the image; each turn and flip changes the image and adds a history line; undo and redo step through them; `Esc` leaves, and the history is still there on `E` | ROADMAP.md, P2, first item |
+| `C` on a photo: drag a corner, an edge, and the frame with the trackpad; pick 16:9, then Portrait; drag the straighten slider; Return | The frame follows the pointer and keeps 9:16; the image turns live and always covers the frame; Return applies, and the size in the title bar is the one the panel showed | ROADMAP.md, P2, crop item |
+| ⌥⌘I in the installed app (a debug build may open the Web Inspector instead) | The resize panel opens; 50 % gives half the size; `Esc` in a field cancels | ROADMAP.md, P2, resize item |
+| ⇧⌘S → Export... | The macOS save panel offers `name-edited.jpg` in the photo's folder; after saving, the copy is in the filmstrip and opens in Preview as picos showed it | ROADMAP.md, P2, export item |
+| An iPhone photo (EXIF orientation 6): `E`, `R`, ⌘S, Replace; open it in Preview | Preview shows it turned once more, and `exiftool -Orientation` reads the new value; the file size barely changes (re-tagged, not re-encoded) | ROADMAP.md, P2, lossless item |
+| A copy with Finder tags and a comment: crop, ⌘S, Replace; Get Info | **[to decide]** Save renames a new file over the old one, so tags, comments, and the creation date are expected to be lost; note what Finder shows, so we can decide whether to copy them over | DESIGN.md §6.2, "Save semantics" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

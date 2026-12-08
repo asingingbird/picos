@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::commands::CommandError;
+use crate::edits::Edits;
 use crate::registry::Registry;
 
 fn registered_path(registry: &Registry, id: u64) -> Result<PathBuf, CommandError> {
@@ -17,19 +18,20 @@ fn registered_path(registry: &Registry, id: u64) -> Result<PathBuf, CommandError
         .ok_or(CommandError::UnknownImage(id))
 }
 
-/// Decodes the image and puts its pixels on the clipboard as RGBA, upright
-/// as shown, so it pastes into any app whatever the file's format.
+/// Decodes the image, with its edits when it is an edited version, and puts
+/// its pixels on the clipboard as RGBA, upright as shown, so it pastes into
+/// any app whatever the file's format.
 #[tauri::command]
 pub async fn copy_image<R: Runtime>(
     id: u64,
     app: AppHandle<R>,
     registry: State<'_, Registry>,
 ) -> Result<(), CommandError> {
-    let path = registered_path(&registry, id)?;
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
     tauri::async_runtime::spawn_blocking(move || {
         // The clipboard takes bare pixels, so the file's color profile is
         // left behind (DESIGN.md §6.1, item 7).
-        let pixels = picos_core::render::decode_file(&path)?.image.into_rgba8();
+        let pixels = app.state::<Edits>().decode(&entry)?.image.into_rgba8();
         let (width, height) = pixels.dimensions();
         let image = tauri::image::Image::new(pixels.as_raw(), width, height);
         app.clipboard().write_image(&image)?;

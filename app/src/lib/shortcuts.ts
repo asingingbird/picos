@@ -37,9 +37,16 @@ export type ActionId =
   | 'trash'
   | 'commandPalette'
   | 'settings'
-  | 'shortcuts';
+  | 'shortcuts'
+  | 'edit'
+  | 'undo'
+  | 'redo'
+  | 'crop'
+  | 'resize'
+  | 'export'
+  | 'save';
 
-export type ActionGroup = 'file' | 'navigate' | 'view' | 'window';
+export type ActionGroup = 'file' | 'navigate' | 'view' | 'edit' | 'window';
 
 export interface ActionSpec {
   id: ActionId;
@@ -78,6 +85,13 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'rotateLeft', label: 'action.rotateLeft', group: 'view', keys: ['Shift+R'] },
   { id: 'flipHorizontal', label: 'action.flipHorizontal', group: 'view', keys: ['H'] },
   { id: 'flipVertical', label: 'action.flipVertical', group: 'view', keys: ['V'] },
+  { id: 'edit', label: 'action.edit', group: 'edit', keys: ['E'] },
+  { id: 'undo', label: 'action.undo', group: 'edit', keys: ['Mod+Z'] },
+  { id: 'redo', label: 'action.redo', group: 'edit', keys: ['Mod+Shift+Z'] },
+  { id: 'crop', label: 'action.crop', group: 'edit', keys: ['C'] },
+  { id: 'resize', label: 'action.resize', group: 'edit', keys: ['Mod+Alt+I'] },
+  { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
+  { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
   { id: 'info', label: 'action.info', group: 'window', keys: ['I'] },
   { id: 'filmstrip', label: 'action.filmstrip', group: 'window', keys: ['T'] },
   { id: 'fullscreen', label: 'action.fullscreen', group: 'window', keys: ['F'] },

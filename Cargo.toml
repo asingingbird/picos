@@ -30,6 +30,9 @@ image = { version = "0.25.10", default-features = false, features = [
   "tiff",
   "webp",
 ] }
+# Reads and rewrites JPEG, PNG, and WebP containers: XMP in exported
+# copies, and the EXIF orientation of JPEGs turned without re-encoding.
+img-parts = "0.4.2"
 jpeg-decoder = "0.3.2"
 kamadak-exif = "0.6.2"
 lru = "0.19"

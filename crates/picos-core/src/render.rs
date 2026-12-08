@@ -189,14 +189,28 @@ fn embed(encoder: &mut impl ImageEncoder, icc_profile: Option<&[u8]>) -> Result<
 }
 
 /// Decodes `path`, fits it inside `max_width` × `max_height`, and encodes
-/// it. `encoding` defaults to [`default_encoding`].
+/// it. `encoding` defaults to [`default_encoding`]. Display renditions
+/// decode JPEGs at full size: decoding at a reduced DCT scale with
+/// `jpeg-decoder` measured no faster (`examples/jpeg_scaling.rs`), and only
+/// thumbnails need its memory savings.
 pub fn render_file(
     path: &Path,
     max_width: u32,
     max_height: u32,
     encoding: Option<Encoding>,
 ) -> Result<Encoded> {
-    let Decoded { image, icc_profile } = decode_fitted(path, max_width, max_height)?;
+    render(decode_file(path)?, max_width, max_height, encoding)
+}
+
+/// Fits `decoded` inside `max_width` × `max_height` and encodes it, in its
+/// color profile. `encoding` defaults to [`default_encoding`].
+pub fn render(
+    decoded: Decoded,
+    max_width: u32,
+    max_height: u32,
+    encoding: Option<Encoding>,
+) -> Result<Encoded> {
+    let Decoded { image, icc_profile } = fit(decoded, max_width, max_height)?;
     let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
     encode(&image, icc_profile.as_deref(), encoding)
 }
@@ -207,7 +221,7 @@ pub fn render_file(
 pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
     let decoded = match decode_jpeg_reduced(path, side)? {
         Some(decoded) => decoded,
-        None => decode_fitted(path, side, side)?,
+        None => fit(decode_file(path)?, side, side)?,
     };
     let Decoded { image, icc_profile } = decoded;
     let encoding = if image.color().has_alpha() {
@@ -292,13 +306,8 @@ fn decode_jpeg_reduced(path: &Path, side: u32) -> Result<Option<Decoded>> {
     Ok(Some(Decoded { image, icc_profile }))
 }
 
-/// Decodes `path` with its orientation applied and fits it inside
-/// `max_width` × `max_height`. Display renditions decode JPEGs at full
-/// size: decoding at a reduced DCT scale with `jpeg-decoder` measured no
-/// faster (`examples/jpeg_scaling.rs`), and only thumbnails need its
-/// memory savings.
-fn decode_fitted(path: &Path, max_width: u32, max_height: u32) -> Result<Decoded> {
-    let decoded = decode_file(path)?;
+/// `decoded` fitted inside `max_width` × `max_height`.
+fn fit(decoded: Decoded, max_width: u32, max_height: u32) -> Result<Decoded> {
     let (width, height) = fit_within(
         decoded.image.width(),
         decoded.image.height(),

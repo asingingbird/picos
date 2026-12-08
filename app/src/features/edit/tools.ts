@@ -1,0 +1,5 @@
+import type { CropTool } from './crop-tool.svelte';
+import type { ResizeTool } from './resize-tool.svelte';
+
+/** A tool open in edit mode; it takes over the edit panel until Apply or Cancel. */
+export type EditTool = { kind: 'crop'; crop: CropTool } | { kind: 'resize'; resize: ResizeTool };

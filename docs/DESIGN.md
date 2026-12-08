@@ -395,25 +395,70 @@ sequenceDiagram
 
 - An open image is a `Document`: its source plus an ordered list of `Op`s
   (§5.5). Undo and redo move a cursor through that list.
-- **Preview** applies the operations to a screen-sized proxy so sliders react
-  immediately; **export** applies them to the full-resolution source.
-- **Save semantics.** "Export…" writes a new file and is the default.
-  "Save" overwrites the original only after a confirmation, which can be
-  turned off per session. Every write goes to a temporary file in the same
-  directory and is then renamed over the target, so a crash never leaves a
-  half-written file.
-- **Metadata.** Export keeps EXIF, XMP, and the ICC profile by default (via
-  `img-parts`), resets the orientation tag after pixels are rotated, and can
-  strip everything (§6.10, metadata scrub).
-- **Rotate-only JPEGs.** When the only operation is a 90° rotation, picos
-  updates the EXIF orientation tag instead of re-encoding, so no quality is
-  lost.
+- **Preview and export share one path.** Each state of the document is
+  decoded at full resolution from the file (cached per file in
+  `edits.rs`) with the operations applied; the viewer shows renditions
+  and tiles of that, and export encodes it. So the preview is what export
+  writes, which `exported_copies_show_as_the_preview_did` checks by
+  reopening copies.
+- **Save semantics.** Export (`Mod+Shift+S`) writes a new file and is the
+  default: a sheet picks the format (JPEG, PNG, lossless WebP, TIFF), the
+  JPEG quality (92 to start), and whether to keep metadata, then the
+  native save dialog picks the place, offering `name-edited.ext` beside the
+  original. Save (`Mod+S`) writes the edits over the original, in its own
+  format (GIF, BMP, ICO, and AVIF cannot be saved, only exported), and
+  only after a confirmation, which a "Don't ask again until picos quits"
+  box turns off for the session. Every write goes to a temporary file in
+  the same directory and is then renamed over the target, so a crash never
+  leaves a half-written file. After Save, picos opens the file again, out
+  of edit mode.
+- **Metadata.** Copies keep EXIF and XMP by default (EXIF through the
+  encoders of the `image` crate, XMP added with `img-parts`), tagged
+  upright because the pixels are, and without the EXIF thumbnail, which
+  shows the unedited image. Stripping removes both; the ICC profile is
+  always kept, since it says what the pixel values mean. TIFF copies keep
+  only the profile. An XMP packet too large for one JPEG segment is left
+  out (picos writes no extended XMP).
+- **Turned-only JPEGs.** When every operation is a quarter turn or a flip
+  and the copy stays a JPEG with its metadata, picos composes them with
+  the current EXIF orientation and writes the new tag (and XMP's
+  `tiff:Orientation`), leaving the scan byte for byte as it was, so no
+  quality is lost. A JPEG without EXIF gets a minimal one; EXIF without an
+  orientation entry is encoded again instead, as picos does not rebuild
+  EXIF structures.
+- **Edit mode.** `E` or the title bar's edit button (✎) replaces the info
+  panel with the edit inspector: undo and redo, the tools, the history of
+  operations, Revert to Original, and Done. In edit mode, turning and
+  flipping (keys, ⋯ menu, the HUD's ⟳) add operations to the document
+  instead of turning the view; browsing to another image and moving to the
+  trash are off until Done or `Esc`. Leaving keeps the document, so its
+  operations are still there the next time the image is edited in the
+  session. Each state of the document is shown through a registry ID of its
+  own, so the viewer, renditions, tiles, and copy work on it unchanged.
+- **Crop and straighten.** `C`, or the edit inspector's Crop button, opens
+  the crop tool over the image as edited so far: a frame with corner and
+  edge handles, aspect presets (free, original, square, 16:9, 4:3, 3:2,
+  5:4, each landscape or portrait), and a straighten slider (±45° in
+  tenths). Straightening turns the image live and zooms it so the frame
+  stays covered, as the result will be: `Op::Straighten` keeps the largest
+  centered rectangle with the image's proportions. Enter or Apply adds the
+  straightening and the crop together (`edit_crop`; a step that changes
+  nothing is left out), and `Esc` or Cancel leaves the document as it was.
+  The UI sends the crop as fractions of the straightened image and Rust
+  rounds it to pixels, so both always agree on the size.
 
 ### 6.3 Resize
 
 Classic resizing uses `fast_image_resize` (Lanczos3 default; bilinear,
 Catmull-Rom, and nearest for pixel art). Inputs: exact pixels, percent, or
 long edge, with aspect lock. AI upscaling is a separate tool (§6.8).
+
+The Resize tool (`Mod+Alt+I`, or the edit inspector) takes over the
+inspector: a Pixels / Percent / Long Edge switch, the fields for that
+mode (width and height are linked while Keep Proportions is on), the
+resampling filter, and the size it will produce. A size Rust would refuse
+(a side outside 1 to 65,535 pixels, or more than 2²⁸ pixels in all) shows
+why and disables Apply. Enter applies; `Esc` cancels, from a field too.
 
 ### 6.4 Annotate
 
@@ -573,10 +618,10 @@ only on the NPU of Copilot+ PCs **[verified]**.
 ```
 
 The title bar holds Open (▭) at the leading edge and, at the trailing edge,
-the command palette (⌕), the info panel toggle (ⓘ), and the ⋯ menu with the
-remaining actions; the HUD carries previous, zoom, fit or fill, rotate, and
-next. In full screen the title bar, the filmstrip, and the info panel step
-aside (§6.1, item 10).
+the command palette (⌕), the edit toggle (✎, §6.2), the info panel toggle
+(ⓘ), and the ⋯ menu with the remaining actions; the HUD carries previous,
+zoom, fit or fill, rotate, and next. In full screen the title bar, the
+filmstrip, and the info panel step aside (§6.1, item 10).
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the

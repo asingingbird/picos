@@ -1,5 +1,6 @@
 <script lang="ts">
   import { AlertDialog } from 'bits-ui';
+  import type { Snippet } from 'svelte';
 
   import Button from './Button.svelte';
 
@@ -12,6 +13,8 @@
     /** Shows the confirm button in the danger color. */
     destructive?: boolean;
     onconfirm: () => void;
+    /** Shown under the description, such as a "don't ask again" check box. */
+    children?: Snippet;
   }
 
   let {
@@ -22,6 +25,7 @@
     cancelLabel,
     destructive = false,
     onconfirm,
+    children,
   }: Props = $props();
 
   let content = $state<HTMLElement | null>(null);
@@ -48,6 +52,7 @@
     <AlertDialog.Content class="picos-alert" bind:ref={content} onOpenAutoFocus={focusConfirm}>
       <AlertDialog.Title level={2} class="picos-alert-title">{title}</AlertDialog.Title>
       <AlertDialog.Description class="picos-alert-description">{description}</AlertDialog.Description>
+      {#if children}<div class="extra">{@render children()}</div>{/if}
       <div class="buttons">
         <AlertDialog.Cancel>
           {#snippet child({ props })}<Button {...props}>{cancelLabel}</Button>{/snippet}
@@ -108,6 +113,10 @@
     margin: 0;
     color: var(--text-secondary);
     font: var(--text-body);
+  }
+
+  .extra {
+    margin-top: var(--space-2);
   }
 
   .buttons {

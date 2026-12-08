@@ -69,6 +69,7 @@ export const LAUNCHES: readonly Launch[] = [
     args: (fixtures) => fixtures.colorProfile.slice(0, 1),
   },
   { name: 'wheel', spec: 'specs/wheel.e2e.ts', args: (fixtures) => [fixtures.large] },
+  { name: 'edit', spec: 'specs/edit.e2e.ts', args: (fixtures) => [fixtures.edit] },
 ];
 
 /** The repository root. */

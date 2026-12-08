@@ -14,6 +14,11 @@ pub enum Error {
     #[error("could not resize image: {0}")]
     Resize(String),
 
+    /// Encoding a copy failed, or the file it starts from is not the
+    /// container it claims to be.
+    #[error("could not write image: {0}")]
+    Encode(String),
+
     /// An editing operation that cannot apply to the image it is given.
     #[error("invalid edit: {0}")]
     InvalidEdit(&'static str),

@@ -2,7 +2,6 @@
 //! (`picos_core::tiles`). Each image is decoded once even when the webview
 //! asks for many of its tiles at the same moment.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
@@ -48,19 +47,13 @@ impl TileCache {
         }
     }
 
-    /// The pyramid for image `id`, decoding `path` the first time.
-    pub fn pyramid(&self, id: u64, path: &Path) -> picos_core::Result<Arc<Pyramid>> {
-        self.get_or_build(id, || {
-            picos_core::render::decode_file(path).map(Pyramid::new)
-        })
-    }
-
     /// Forgets image `id`; the UI calls this when it stops showing its tiles.
     pub fn release(&self, id: u64) {
         self.lock().pop(&id);
     }
 
-    fn get_or_build(
+    /// The pyramid for image `id`, built with `build` the first time.
+    pub fn pyramid(
         &self,
         id: u64,
         build: impl FnOnce() -> picos_core::Result<Pyramid>,
@@ -124,7 +117,7 @@ mod tests {
             for _ in 0..8 {
                 scope.spawn(|| {
                     cache
-                        .get_or_build(1, || {
+                        .pyramid(1, || {
                             builds.fetch_add(1, Ordering::SeqCst);
                             std::thread::sleep(std::time::Duration::from_millis(50));
                             Ok(pyramid(4))
@@ -141,10 +134,10 @@ mod tests {
         let cache = TileCache::with_budget(usize::MAX);
         assert!(
             cache
-                .get_or_build(1, || Err(picos_core::Error::UnsupportedFormat))
+                .pyramid(1, || Err(picos_core::Error::UnsupportedFormat))
                 .is_err()
         );
-        assert!(cache.get_or_build(1, || Ok(pyramid(4))).is_ok());
+        assert!(cache.pyramid(1, || Ok(pyramid(4))).is_ok());
     }
 
     #[test]
@@ -152,13 +145,13 @@ mod tests {
         // Each 10 × 10 pyramid counts 400 bytes.
         let cache = TileCache::with_budget(900);
         for id in 1..=3 {
-            cache.get_or_build(id, || Ok(pyramid(10))).unwrap();
+            cache.pyramid(id, || Ok(pyramid(10))).unwrap();
         }
         let ids: Vec<u64> = cache.lock().iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, [3, 2]);
 
         let huge = TileCache::with_budget(10);
-        huge.get_or_build(1, || Ok(pyramid(10))).unwrap();
+        huge.pyramid(1, || Ok(pyramid(10))).unwrap();
         assert_eq!(huge.lock().len(), 1);
 
         cache.release(3);

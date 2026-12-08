@@ -3,6 +3,8 @@
 
 mod bench;
 mod commands;
+mod edits;
+mod export;
 mod files;
 mod open;
 mod profile;
@@ -36,6 +38,7 @@ fn main() {
         .manage(tiles::TileCache::default())
         .manage(bench::Bench::from_env(started))
         .manage(open::PendingOpen::default())
+        .manage(edits::Edits::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -45,6 +48,14 @@ fn main() {
             open::take_pending_open,
             open::resolve_open,
             tiles::release_tiles,
+            edits::edit_state,
+            edits::edit_push,
+            edits::edit_crop,
+            edits::edit_undo,
+            edits::edit_redo,
+            edits::edit_revert,
+            export::export_image,
+            export::save_image,
             settings::get_settings,
             settings::set_settings,
             recent::recent_files,

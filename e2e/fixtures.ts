@@ -26,6 +26,8 @@ export interface Fixtures {
   colorProfile: string[];
   /** A still PNG larger than any window, alone in its folder. */
   large: string;
+  /** A JPEG with EXIF, alone in its folder; the edit spec saves over it. */
+  edit: string;
 }
 
 export type Rgb = readonly [number, number, number];
@@ -462,11 +464,22 @@ export function writeFixtures(root: string): Fixtures {
     ['03-swapped.webp', solidWebp(64, 64, red, swappedProfile())],
   ]);
   const [large] = writeFolder(join(root, 'large'), [['large.png', solidPng(LARGE_SIDE, LARGE_SIDE, [120, 120, 120])]]);
+  const [edit] = writeFolder(join(root, 'edit'), [['photo.jpg', exifJpeg()]]);
 
   const avifDir = join(root, 'avif');
   mkdirSync(avifDir, { recursive: true });
   const avif = join(avifDir, 'quadrants.avif');
   copyFileSync(AVIF, avif);
 
-  return { folder, damaged: damaged!, camera: camera!, animation, trash, avif, colorProfile, large: large! };
+  return {
+    folder,
+    damaged: damaged!,
+    camera: camera!,
+    animation,
+    trash,
+    avif,
+    colorProfile,
+    large: large!,
+    edit: edit!,
+  };
 }

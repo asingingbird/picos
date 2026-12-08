@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FolderOpen, ImageDown, Info, Search } from '@lucide/svelte';
+  import { FolderOpen, ImageDown, Info, Search, SquarePen } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -8,6 +8,14 @@
   import { onMount } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
+  import { CropTool } from './features/edit/crop-tool.svelte';
+  import CropStage from './features/edit/CropStage.svelte';
+  import EditPanel from './features/edit/EditPanel.svelte';
+  import { fileName, savingFormat } from './features/edit/export';
+  import ExportSheet from './features/edit/ExportSheet.svelte';
+  import { opForAction } from './features/edit/ops';
+  import { ResizeTool } from './features/edit/resize-tool.svelte';
+  import type { EditTool } from './features/edit/tools';
   import Filmstrip from './features/filmstrip/Filmstrip.svelte';
   import Inspector from './features/inspector/Inspector.svelte';
   import CommandPalette from './features/palette/CommandPalette.svelte';
@@ -20,11 +28,19 @@
   import Viewer from './features/viewer/Viewer.svelte';
   import { ViewerState } from './features/viewer/viewer-state.svelte';
   import TitleBar from './lib/chrome/TitleBar.svelte';
-  import IconButton from './lib/design/IconButton.svelte';
+  import Checkbox from './lib/design/Checkbox.svelte';
   import ConfirmDialog from './lib/design/ConfirmDialog.svelte';
+  import IconButton from './lib/design/IconButton.svelte';
   import Toast from './lib/design/Toast.svelte';
   import { t, type MessageKey } from './lib/i18n/index.svelte';
-  import { api, OPEN_REQUESTED, type OpenedImage, type RecentFile } from './lib/ipc/api';
+  import {
+    api,
+    errorKind,
+    OPEN_REQUESTED,
+    type EditState,
+    type OpenedImage,
+    type RecentFile,
+  } from './lib/ipc/api';
   import { platform } from './lib/platform';
   import { settings } from './lib/settings.svelte';
   import {
@@ -50,6 +66,11 @@
   /** The image the trash confirmation asks about; the dialog shows while it is set. */
   let trashTarget = $state<OpenedImage | null>(null);
   let confirmingTrash = $state(false);
+  let exporting = $state(false);
+  let confirmingSave = $state(false);
+  /** Save asks before replacing the file until the user says not to, for this run of picos. */
+  let askBeforeSave = true;
+  let dontAskAgain = $state(false);
   /** Recent files offered by the palette, loaded each time it opens. */
   let recent = $state<RecentFile[]>([]);
   /** Whether the window was in full screen before the slideshow took it there. */
@@ -57,6 +78,12 @@
   /** In full screen, the title bar slides in while the pointer is at the top edge. */
   let barRevealed = $state(false);
   let menuOpen = $state(false);
+  /** Edit mode's document while it is on (DESIGN.md §6.2); null in the viewer. */
+  let edit = $state<EditState | null>(null);
+  /** The ID of the file being edited, as the viewer opened it. */
+  let editSource = -1;
+  /** The edit tool while one is open (crop over the viewer, or resize in the panel). */
+  let tool = $state<EditTool | null>(null);
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
   const slideshow = new Slideshow({
@@ -70,7 +97,8 @@
   const detail = $derived.by(() => {
     const current = viewer.current;
     if (!current) return undefined;
-    const size = `${current.info.width} × ${current.info.height}`;
+    const shown = edit?.image ?? current;
+    const size = `${shown.info.width} × ${shown.info.height}`;
     if (viewer.index < 0 || viewer.entries.length < 2) return size;
     const position = t('viewer.position', {
       index: viewer.index + 1,
@@ -82,15 +110,26 @@
   const showInspector = $derived(settings.value.inspector && !fullscreen);
 
   function available(id: ActionId): boolean {
+    // An open tool holds the image until Apply or Cancel.
+    if (tool) return id === 'settings' || id === 'shortcuts';
     switch (id) {
+      // Edit mode stays on one image until it is done.
       case 'previous':
-        return viewer.hasPrevious;
+        return edit === null && viewer.hasPrevious;
       case 'next':
-        return viewer.hasNext;
+        return edit === null && viewer.hasNext;
       case 'first':
       case 'last':
       case 'slideshow':
-        return viewer.entries.length > 1;
+        return edit === null && viewer.entries.length > 1;
+      case 'trash':
+        return edit === null && image !== null;
+      case 'save':
+        return edit !== null && edit.ops.length > 0;
+      case 'undo':
+        return edit?.canUndo ?? false;
+      case 'redo':
+        return edit?.canRedo ?? false;
       case 'zoomIn':
       case 'zoomOut':
       case 'fit':
@@ -102,7 +141,10 @@
       case 'copyImage':
       case 'copyPath':
       case 'reveal':
-      case 'trash':
+      case 'edit':
+      case 'crop':
+      case 'resize':
+      case 'export':
         return image !== null;
       default:
         return true;
@@ -110,6 +152,8 @@
   }
 
   function run(id: ActionId): void {
+    const op = edit ? opForAction(id) : null;
+    if (op) return void changeEdit((target) => api.editPush(target, op));
     switch (id) {
       case 'open':
         return void openDialog();
@@ -160,8 +204,89 @@
         return openSettings('general');
       case 'shortcuts':
         return openSettings('shortcuts');
+      case 'edit':
+        return void (edit ? finishEditing() : startEditing());
+      case 'undo':
+        return void changeEdit(api.editUndo);
+      case 'redo':
+        return void changeEdit(api.editRedo);
+      case 'crop':
+      case 'resize':
+        return void openTool(id);
+      case 'export':
+        exporting = true;
+        return;
+      case 'save':
+        return askToSave();
     }
   }
+
+  async function startEditing(): Promise<void> {
+    const current = image;
+    if (!current) return;
+    try {
+      const state = await api.editState(current.id);
+      if (viewer.current?.id !== current.id) return;
+      editSource = current.id;
+      edit = state;
+    } catch {
+      showToast(t('toast.editFailed'));
+    }
+  }
+
+  /** Leaves edit mode; the document keeps its operations for the next time. */
+  function finishEditing(): void {
+    tool = null;
+    edit = null;
+  }
+
+  /**
+   * Changes the document being edited, showing its new state if edit mode is still on.
+   * Resolves to whether the change went in.
+   */
+  async function changeEdit(call: (id: number) => Promise<EditState>): Promise<boolean> {
+    const current = edit;
+    if (!current) return false;
+    try {
+      const next = await call(current.image.id);
+      if (edit) edit = next;
+      return true;
+    } catch {
+      showToast(t('toast.editFailed'));
+      return false;
+    }
+  }
+
+  /** Opens a tool on the image as edited so far, entering edit mode first if needed. */
+  async function openTool(kind: EditTool['kind']): Promise<void> {
+    if (!edit) await startEditing();
+    if (!edit) return;
+    const { image } = edit;
+    tool =
+      kind === 'crop'
+        ? { kind, crop: new CropTool(image) }
+        : { kind, resize: new ResizeTool({ width: image.info.width, height: image.info.height }) };
+  }
+
+  /** Adds what the open tool does to the document, then closes it; a failed change keeps it open. */
+  async function applyTool(): Promise<void> {
+    const open = tool;
+    if (!open) return;
+    if (open.kind === 'crop') {
+      const { crop } = open;
+      if (crop.changed && !(await changeEdit((id) => api.editCrop(id, crop.tenths, crop.area, crop.aspect)))) return;
+    } else {
+      const op = open.resize.op;
+      if (open.resize.target === null) return;
+      if (op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+    }
+    if (tool === open) tool = null;
+  }
+
+  // Another file opened from outside (a drop, "Open with") ends edit mode.
+  $effect(() => {
+    if (edit && viewer.current?.id !== editSource) finishEditing();
+  });
 
   function openSettings(tab: SettingsTab): void {
     settingsTab = tab;
@@ -197,6 +322,9 @@
     'rotateRight',
     'flipHorizontal',
     'flipVertical',
+    'edit',
+    'export',
+    'save',
     'fullscreen',
     'slideshow',
     'filmstrip',
@@ -272,7 +400,7 @@
   };
 
   async function fileAction(kind: FileAction): Promise<void> {
-    const target = image;
+    const target = edit?.image ?? image;
     if (!target) return;
     const { call, done, failed } = FILE_ACTIONS[kind];
     try {
@@ -288,6 +416,32 @@
     if (!image) return;
     trashTarget = image;
     confirmingTrash = true;
+  }
+
+  /** Save replaces the file, so it asks first unless the user said not to. */
+  function askToSave(): void {
+    if (!edit || !viewer.current) return;
+    if (!savingFormat(viewer.current.info.format)) return showToast(t('toast.saveUnsupported'));
+    if (!askBeforeSave) return void saveEdits();
+    dontAskAgain = false;
+    confirmingSave = true;
+  }
+
+  /** Writes the edits into the file, then shows the file as it now is. */
+  async function saveEdits(): Promise<void> {
+    const current = edit;
+    const file = viewer.current;
+    if (!current || !file) return;
+    try {
+      await api.saveImage(current.image.id);
+    } catch (error) {
+      showToast(t(errorKind(error) === 'unsupportedFormat' ? 'toast.saveUnsupported' : 'toast.saveFailed'));
+      return;
+    }
+    finishEditing();
+    showToast(t('toast.saved', { name: file.name }));
+    // The file is a new version now, with new pixels and a new thumbnail.
+    await viewer.openFile(file.path);
   }
 
   async function moveToTrash(target: OpenedImage): Promise<void> {
@@ -310,16 +464,41 @@
     return (
       target instanceof Element &&
       target.closest(
-        'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="alertdialog"]',
+        'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]',
       ) !== null
     );
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || ownsKeys(event.target)) return;
+    if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || confirmingSave || exporting) {
+      return;
+    }
+    // A tool's number field keeps its keys, but Escape still cancels the tool.
+    if (tool && event.key === 'Escape' && event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      tool = null;
+      return;
+    }
+    if (ownsKeys(event.target)) return;
     if (event.key === 'Escape' && (slideshow.playing || fullscreen)) {
       event.preventDefault();
       void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
+      return;
+    }
+    if (tool && event.key === 'Escape') {
+      event.preventDefault();
+      tool = null;
+      return;
+    }
+    // Enter applies, except where it presses a button or picks a preset.
+    if (tool && event.key === 'Enter' && !(event.target instanceof Element && event.target.closest('button'))) {
+      event.preventDefault();
+      void applyTool();
+      return;
+    }
+    if (event.key === 'Escape' && edit) {
+      event.preventDefault();
+      finishEditing();
       return;
     }
     if (event.key === ' ' && slideshow.playing) {
@@ -442,6 +621,15 @@
               <Search size={16} strokeWidth={1.5} />
             </IconButton>
             <IconButton
+              label={t('action.edit')}
+              shortcut={shortcutLabel('edit', overrides)}
+              pressed={edit !== null}
+              disabled={image === null}
+              onclick={() => run('edit')}
+            >
+              <SquarePen size={16} strokeWidth={1.5} />
+            </IconButton>
+            <IconButton
               label={t('action.info')}
               shortcut={shortcutLabel('info', overrides)}
               pressed={settings.value.inspector}
@@ -457,19 +645,45 @@
 
     <div class="body">
       <div class="stage">
-        <Viewer
-          bind:this={viewerView}
-          {viewer}
-          onopen={openDialog}
-          onopenrecent={(path) => void openFrom(path, true)}
-          {ondisplay}
-          {dropping}
-          immersive={fullscreen}
-        />
-        {#if showInspector}<Inspector {image} />{/if}
+        <div class="canvas-area">
+          <Viewer
+            bind:this={viewerView}
+            {viewer}
+            onopen={openDialog}
+            onopenrecent={(path) => void openFrom(path, true)}
+            {ondisplay}
+            {dropping}
+            immersive={fullscreen}
+            edited={edit?.image ?? null}
+            onturn={edit ? () => run('rotateRight') : undefined}
+          />
+          {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
+        </div>
+        {#if edit && !fullscreen}
+          <EditPanel
+            state={edit}
+            {tool}
+            shortcut={(id) => shortcutLabel(id, overrides)}
+            onaction={(id) => {
+              if (available(id)) run(id);
+            }}
+            onrevert={() => void changeEdit(api.editRevert)}
+            ondone={finishEditing}
+            onapply={() => void applyTool()}
+            oncancel={() => (tool = null)}
+          />
+        {:else if showInspector}
+          <Inspector {image} />
+        {/if}
       </div>
       {#if showFilmstrip}
-        <Filmstrip entries={viewer.entries} index={viewer.index} onselect={(index) => void viewer.goTo(index)} />
+        <Filmstrip
+          entries={viewer.entries}
+          index={viewer.index}
+          onselect={(index) => {
+            if (!edit) void viewer.goTo(index);
+          }}
+        />
       {/if}
     </div>
 
@@ -498,6 +712,34 @@
       onconfirm={() => void moveToTrash(target)}
     />
   {/if}
+  {#if exporting && image}
+    <ExportSheet
+      bind:open={exporting}
+      image={edit?.image ?? image}
+      source={image}
+      ops={edit?.ops ?? []}
+      onexported={(path) => {
+        showToast(t('toast.exported', { name: fileName(path) }));
+        void viewer.refreshFolder();
+      }}
+      onfailed={() => showToast(t('toast.exportFailed'))}
+    />
+  {/if}
+  {#if viewer.current}
+    <ConfirmDialog
+      bind:open={confirmingSave}
+      title={t('save.confirmTitle', { name: viewer.current.name })}
+      description={t('save.confirmBody')}
+      confirmLabel={t('save.confirm')}
+      cancelLabel={t('trash.cancel')}
+      onconfirm={() => {
+        if (dontAskAgain) askBeforeSave = false;
+        void saveEdits();
+      }}
+    >
+      <Checkbox checked={dontAskAgain} onCheckedChange={(checked) => (dontAskAgain = checked)} label={t('save.dontAsk')} />
+    </ConfirmDialog>
+  {/if}
 </Tooltip.Provider>
 
 <style>
@@ -518,6 +760,15 @@
   .stage {
     display: flex;
     flex: 1;
+    min-height: 0;
+  }
+
+  /* The viewer, and the crop tool over it. */
+  .canvas-area {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
     min-height: 0;
   }
 

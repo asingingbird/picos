@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { Slider } from 'bits-ui';
-
+  import Slider from '../../lib/design/Slider.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { settings } from '../../lib/settings.svelte';
@@ -31,61 +30,19 @@
     />
   </Row>
   <Row id="settings-slideshow" label={t('settings.slideshow')} detail={t('settings.slideshow.detail')}>
-    <Slider.Root
-      type="single"
+    <Slider
       value={stop}
       onValueChange={(index) => settings.update({ slideshowSeconds: SLIDESHOW_STEPS[index]! })}
       min={0}
       max={SLIDESHOW_STEPS.length - 1}
-      class="slider"
-    >
-      <span class="track"><Slider.Range class="range" /></span>
-      <Slider.Thumb
-        index={0}
-        class="thumb"
-        aria-labelledby="settings-slideshow"
-        aria-valuetext={t('settings.seconds', { seconds })}
-      />
-    </Slider.Root>
+      labelledby="settings-slideshow"
+      valuetext={t('settings.seconds', { seconds })}
+    />
     <span class="value tabular">{t('settings.seconds', { seconds })}</span>
   </Row>
 </Group>
 
 <style>
-  :global(.slider) {
-    position: relative;
-    display: flex;
-    align-items: center;
-    width: calc(160px * var(--ui-scale));
-    height: var(--control-height);
-    touch-action: none;
-  }
-
-  .track {
-    position: relative;
-    flex: 1;
-    height: calc(4px * var(--ui-scale));
-    overflow: hidden;
-    border-radius: var(--radius-pill);
-    background: var(--fill-pressed);
-  }
-
-  :global(.slider .range) {
-    position: absolute;
-    height: 100%;
-    background: var(--accent);
-  }
-
-  :global(.slider .thumb) {
-    display: block;
-    width: calc(16px * var(--ui-scale));
-    height: calc(16px * var(--ui-scale));
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    background: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  }
-
   .value {
     min-width: calc(40px * var(--ui-scale));
     color: var(--text-secondary);

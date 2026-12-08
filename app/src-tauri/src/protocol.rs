@@ -7,7 +7,9 @@
 //!   `w` × `h` device pixels, and re-encoded; cached in memory. When the
 //!   webview decodes the format and the image already fits or is animated,
 //!   the original file is served instead (the webview scales an animation
-//!   itself; a rendition would freeze it on its first frame).
+//!   itself; a rendition would freeze it on its first frame). An edited
+//!   version of a file (`registry::Entry::ops`) is always rendered, with
+//!   its edits applied.
 //! - `/img/{id}/tile?l={level}&x={column}&y={row}` — one tile of the image
 //!   (`picos_core::tiles`), lossless PNG; the viewer draws these for formats
 //!   decoded in Rust when zoomed past the display rendition. The decoded
@@ -27,13 +29,14 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
-use picos_core::ImageInfo;
 use picos_core::render::{self, Encoded, Encoding};
 use picos_core::tiles::MAX_LEVEL;
+use picos_core::tiles::Pyramid;
 use tauri::http::header::{self, HeaderName, HeaderValue};
 use tauri::http::{Request, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
+use crate::edits::Edits;
 use crate::registry::{Entry, Registry};
 use crate::thumbnails::Thumbnails;
 use crate::tiles::TileCache;
@@ -72,14 +75,15 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
         .state::<Registry>()
         .get(route.id)
         .ok_or(ProtocolError::NotFound)?;
-    let native = route.encoding.is_none() && entry.info.webview_native();
+    let native = route.encoding.is_none() && entry.shows_original();
+    let edits = app.state::<Edits>();
 
     match route.variant {
         Variant::Display {
             max_width,
             max_height,
         } => {
-            if display_serves_original(&entry.info, route.encoding, max_width, max_height) {
+            if display_serves_original(&entry, route.encoding, max_width, max_height) {
                 return original(&entry);
             }
             let key = CacheKey {
@@ -92,8 +96,9 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
             let encoded = match cache.get(&key) {
                 Some(encoded) => encoded,
                 None => {
-                    let encoded = Arc::new(render::render_file(
-                        &entry.path,
+                    let decoded = edits.decode(&entry)?;
+                    let encoded = Arc::new(render::render(
+                        decoded,
                         max_width,
                         max_height,
                         route.encoding,
@@ -107,11 +112,14 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
         Variant::Full if native => original(&entry),
         Variant::Full => {
             let encoding = route.encoding.unwrap_or(Encoding::Png);
-            let encoded = render::render_file(&entry.path, u32::MAX, u32::MAX, Some(encoding))?;
+            let encoded =
+                render::render(edits.decode(&entry)?, u32::MAX, u32::MAX, Some(encoding))?;
             Ok(rendition(encoded))
         }
         Variant::Tile { level, x, y } => {
-            let pyramid = app.state::<TileCache>().pyramid(route.id, &entry.path)?;
+            let pyramid = app
+                .state::<TileCache>()
+                .pyramid(route.id, || edits.decode(&entry).map(Pyramid::new))?;
             let encoding = route.encoding.unwrap_or(Encoding::Png);
             let tile = pyramid
                 .tile(level, x, y, encoding)?
@@ -140,17 +148,18 @@ fn thumbnail<R: Runtime>(app: &AppHandle<R>, id: u64) -> Result<Response<Vec<u8>
 }
 
 /// Whether the display route serves the original file instead of a
-/// rendition: no encoding is forced, the webview shows the file as it
-/// should look, and the image either fits inside `max_width` ×
-/// `max_height` or is animated.
+/// rendition: no encoding is forced, the webview may show the file itself
+/// (`Entry::shows_original`), and the image either fits inside
+/// `max_width` × `max_height` or is animated.
 fn display_serves_original(
-    info: &ImageInfo,
+    entry: &Entry,
     encoding: Option<Encoding>,
     max_width: u32,
     max_height: u32,
 ) -> bool {
+    let info = &entry.info;
     let fits = info.width <= max_width && info.height <= max_height;
-    encoding.is_none() && info.webview_native() && (fits || info.animated)
+    encoding.is_none() && entry.shows_original() && (fits || info.animated)
 }
 
 fn original(entry: &Entry) -> Result<Response<Vec<u8>>, ProtocolError> {
@@ -459,36 +468,69 @@ mod tests {
         assert!(id("picos://localhost/img/1/full").is_none());
     }
 
-    fn info(format: picos_core::ImageFormat, animated: bool) -> ImageInfo {
-        ImageInfo {
-            format,
-            width: 4000,
-            height: 3000,
-            orientation: 1,
-            file_size: 1,
-            animated,
-            icc_profile: false,
+    fn entry(format: picos_core::ImageFormat, animated: bool) -> Entry {
+        Entry {
+            path: "a".into(),
+            info: picos_core::ImageInfo {
+                format,
+                width: 4000,
+                height: 3000,
+                orientation: 1,
+                file_size: 1,
+                animated,
+                icc_profile: false,
+            },
+            source: 1,
+            ops: Arc::new([]),
         }
     }
 
     #[test]
     fn display_serves_animations_and_fitting_images_as_they_are() {
-        use picos_core::ImageFormat::{Gif, Tiff, Webp};
+        use picos_core::ImageFormat::{Gif, Jpeg, Tiff, Webp};
 
         // Too large for the screen: still images get a rendition,
         // animations the original file at any size.
-        assert!(!display_serves_original(&info(Gif, false), None, 1600, 900));
-        assert!(display_serves_original(&info(Gif, true), None, 1600, 900));
-        assert!(display_serves_original(&info(Webp, true), None, 1600, 900));
-        assert!(display_serves_original(&info(Gif, false), None, 4000, 3000));
+        assert!(!display_serves_original(
+            &entry(Gif, false),
+            None,
+            1600,
+            900
+        ));
+        assert!(display_serves_original(&entry(Gif, true), None, 1600, 900));
+        assert!(display_serves_original(&entry(Webp, true), None, 1600, 900));
+        assert!(display_serves_original(
+            &entry(Gif, false),
+            None,
+            4000,
+            3000
+        ));
 
         // A forced encoding or a format the webview cannot decode always
         // gets a rendition.
         let png = Some(Encoding::Png);
-        assert!(!display_serves_original(&info(Gif, true), png, 1600, 900));
-        assert!(!display_serves_original(&info(Gif, false), png, 4000, 3000));
-        let tiff = info(Tiff, false);
+        assert!(!display_serves_original(&entry(Gif, true), png, 1600, 900));
+        assert!(!display_serves_original(
+            &entry(Gif, false),
+            png,
+            4000,
+            3000
+        ));
+        let tiff = entry(Tiff, false);
         assert!(!display_serves_original(&tiff, None, 4000, 3000));
+
+        // So does an edited version, though the file itself would fit.
+        let edited = Entry {
+            ops: Arc::new([picos_core::edit::Op::Rotate90 { turns: 1 }]),
+            ..entry(Jpeg, false)
+        };
+        assert!(display_serves_original(
+            &entry(Jpeg, false),
+            None,
+            4000,
+            3000
+        ));
+        assert!(!display_serves_original(&edited, None, 4000, 3000));
     }
 
     fn encoded(bytes: usize) -> Arc<Encoded> {

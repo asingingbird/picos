@@ -61,6 +61,10 @@
     dropping?: boolean;
     /** Full screen: the pointer hides along with the HUD. */
     immersive?: boolean;
+    /** Shown instead of `viewer.current` while editing: its edit state's image. */
+    edited?: OpenedImage | null;
+    /** Turns the image for the HUD's turn button instead of turning the view (edit mode). */
+    onturn?: () => void;
   }
 
   let {
@@ -70,7 +74,12 @@
     ondisplay,
     dropping = false,
     immersive = false,
+    edited = null,
+    onturn,
   }: Props = $props();
+
+  /** The image to show. */
+  const target = $derived(edited ?? viewer.current);
 
   /** What the `<img>` element shows: the display rendition, or the original. */
   interface Shown {
@@ -193,15 +202,16 @@
     releaseTiles();
   });
 
-  // A newly selected image: decode its display rendition, then fit it.
+  // A newly selected image, or a new edit of it: decode its display
+  // rendition, then fit it.
   $effect(() => {
-    const image = viewer.current;
+    const image = target;
     if (image && ready) untrack(() => void show(image));
   });
 
   // An error, or no image left (the last one went to the trash).
   $effect(() => {
-    if (viewer.error || !viewer.current) {
+    if (viewer.error || !target) {
       untrack(() => {
         loadToken++;
         shown = null;
@@ -588,8 +598,8 @@
     <Hud
       visible={hudRecent || hudHovered}
       zoomPercent={zoomPercent(view.scale, dpr)}
-      canPrevious={viewer.hasPrevious}
-      canNext={viewer.hasNext}
+      canPrevious={edited === null && viewer.hasPrevious}
+      canNext={edited === null && viewer.hasNext}
       onprevious={() => viewer.go(-1)}
       onnext={() => viewer.go(1)}
       onzoomin={zoomIn}
@@ -597,7 +607,7 @@
       fitted={mode === 'fit'}
       ontogglefit={toggleFit}
       ontogglezoom={toggleZoom}
-      onturn={() => turn(1)}
+      onturn={onturn ?? (() => turn(1))}
       onhoverchange={(hovering) => (hudHovered = hovering)}
     />
   {/if}

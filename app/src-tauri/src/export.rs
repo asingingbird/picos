@@ -1,0 +1,209 @@
+//! Export and Save (DESIGN.md §6.2): the image as edited, written to a new
+//! file or over the one it was made from. Every write goes to a temporary
+//! file in the target's folder that is then renamed over the target, so a
+//! crash never leaves a half-written file (`profile::write_atomically`).
+
+use std::path::Path;
+
+use picos_core::ImageFormat;
+use picos_core::export::{self, DEFAULT_JPEG_QUALITY, Embedded, ExportFormat, ExportOptions};
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use crate::commands::CommandError;
+use crate::edits::Edits;
+use crate::profile::write_atomically;
+use crate::registry::{Entry, Registry};
+
+/// Writes the image `id`, a file or an edited version of one, to `path`
+/// as `options` say.
+#[tauri::command]
+pub async fn export_image<R: Runtime>(
+    id: u64,
+    path: String,
+    options: ExportOptions,
+    app: AppHandle<R>,
+    registry: State<'_, Registry>,
+) -> Result<(), CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = encoded(&entry, options, &app.state::<Edits>())?;
+        write_atomically(Path::new(&path), &bytes)?;
+        Ok(())
+    })
+    .await?
+}
+
+/// Writes the edited version `id` over the file it was made from, in that
+/// file's format and with its metadata. The file then has a new version,
+/// which the UI opens again.
+#[tauri::command]
+pub async fn save_image<R: Runtime>(
+    id: u64,
+    app: AppHandle<R>,
+    registry: State<'_, Registry>,
+) -> Result<(), CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    let format = ExportFormat::for_saving(entry.info.format)
+        .ok_or(CommandError::NotWritable(entry.info.format))?;
+    let options = ExportOptions {
+        format,
+        quality: DEFAULT_JPEG_QUALITY,
+        keep_metadata: true,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = encoded(&entry, options, &app.state::<Edits>())?;
+        write_atomically(&entry.path, &bytes)?;
+        Ok(())
+    })
+    .await?
+}
+
+/// What `entry` shows, encoded as `options` say. A JPEG that is only turned
+/// and flipped, kept as a JPEG with its metadata, is re-tagged instead of
+/// encoded again, so it loses nothing.
+fn encoded(entry: &Entry, options: ExportOptions, edits: &Edits) -> Result<Vec<u8>, CommandError> {
+    let retag = options.format == ExportFormat::Jpeg
+        && options.keep_metadata
+        && entry.info.format == ImageFormat::Jpeg;
+    if retag && let Some(bytes) = export::reorient_jpeg(&std::fs::read(&entry.path)?, &entry.ops)? {
+        return Ok(bytes);
+    }
+    let decoded = edits.decode(entry)?;
+    let embedded = if options.keep_metadata {
+        export::read_embedded(&entry.path)?
+    } else {
+        Embedded::default()
+    };
+    Ok(export::encode(
+        &decoded.image,
+        decoded.icc_profile.as_deref(),
+        &embedded,
+        options,
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{GenericImageView, Rgb, RgbImage};
+    use picos_core::edit::Op;
+    use picos_core::render::decode_file;
+
+    use super::*;
+
+    /// A registry holding a JPEG written to `dir`, and its ID.
+    fn opened(dir: &Path) -> (Registry, u64) {
+        let path = dir.join("photo.jpg");
+        RgbImage::from_fn(16, 8, |x, y| Rgb([x as u8 * 16, y as u8 * 32, 0]))
+            .save(&path)
+            .unwrap();
+        let registry = Registry::default();
+        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None);
+        (registry, id)
+    }
+
+    #[test]
+    fn turned_jpegs_keep_their_compressed_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, id) = opened(dir.path());
+        let source = registry.get(id).unwrap();
+        let turned = registry.register_edit(&source, [Op::Rotate90 { turns: 1 }].into(), (8, 16));
+        let options = ExportOptions {
+            format: ExportFormat::Jpeg,
+            quality: 50,
+            keep_metadata: true,
+        };
+        let bytes = encoded(&registry.get(turned).unwrap(), options, &Edits::default()).unwrap();
+        let original = std::fs::read(&source.path).unwrap();
+        // Only an EXIF segment was added; the scan is the file's own.
+        let scan = |jpeg: &[u8]| {
+            jpeg[jpeg
+                .windows(2)
+                .position(|pair| pair == [0xFF, 0xDA])
+                .unwrap()..]
+                .to_vec()
+        };
+        assert_eq!(scan(&bytes), scan(&original));
+
+        // Stripping the metadata takes encoding again, at the quality asked.
+        let stripped = ExportOptions {
+            keep_metadata: false,
+            ..options
+        };
+        let bytes = encoded(&registry.get(turned).unwrap(), stripped, &Edits::default()).unwrap();
+        assert_ne!(scan(&bytes), scan(&original));
+        let copy = dir.path().join("copy.jpg");
+        std::fs::write(&copy, &bytes).unwrap();
+        assert_eq!(decode_file(&copy).unwrap().image.dimensions(), (8, 16));
+    }
+
+    /// A JPEG stored on its side and tagged with EXIF orientation 6, so it
+    /// shows upright only when the tag is honored.
+    fn sideways_jpeg(path: &Path) {
+        let stored = RgbImage::from_fn(48, 64, |x, y| Rgb([x as u8 * 5, y as u8 * 4, 120]));
+        let mut exif = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        exif.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+            std::fs::File::create(path).unwrap(),
+            95,
+        );
+        image::ImageEncoder::set_exif_metadata(&mut encoder, exif).unwrap();
+        image::DynamicImage::ImageRgb8(stored)
+            .write_with_encoder(encoder)
+            .unwrap();
+    }
+
+    /// The exit test of P2 (ROADMAP.md): an exported copy, opened again,
+    /// shows what the preview showed. Exactly as PNG; within JPEG's loss as
+    /// JPEG. The source's orientation tag must not turn the copy again.
+    #[test]
+    fn exported_copies_show_as_the_preview_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sideways.jpg");
+        sideways_jpeg(&path);
+        let registry = Registry::default();
+        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None);
+        let source = registry.get(id).unwrap();
+        assert_eq!((source.info.width, source.info.height), (64, 48));
+        let ops = [
+            Op::Crop {
+                x: 8,
+                y: 4,
+                width: 40,
+                height: 36,
+            },
+            Op::Straighten { tenths: 25 },
+        ];
+        let size = ops
+            .iter()
+            .try_fold((64, 48), |size, op| op.output_size(size))
+            .unwrap();
+        let edited = registry.register_edit(&source, ops.into(), size);
+        let entry = registry.get(edited).unwrap();
+        let edits = Edits::default();
+        let preview = edits.decode(&entry).unwrap().image.to_rgb8();
+
+        for (format, extension, tolerance) in [
+            (ExportFormat::Png, "png", 0.0),
+            (ExportFormat::Webp, "webp", 0.0),
+            (ExportFormat::Jpeg, "jpg", 2.5),
+        ] {
+            let options = ExportOptions {
+                format,
+                quality: 95,
+                keep_metadata: true,
+            };
+            let copy = dir.path().join(format!("copy.{extension}"));
+            std::fs::write(&copy, encoded(&entry, options, &edits).unwrap()).unwrap();
+            let shown = decode_file(&copy).unwrap().image.to_rgb8();
+            assert_eq!(shown.dimensions(), preview.dimensions(), "{format:?}");
+            let total: f64 = shown
+                .as_raw()
+                .iter()
+                .zip(preview.as_raw())
+                .map(|(a, b)| f64::from(a.abs_diff(*b)))
+                .sum();
+            let mean = total / shown.as_raw().len() as f64;
+            assert!(mean <= tolerance, "{format:?}: off by {mean:.2} on average");
+        }
+    }
+}

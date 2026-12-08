@@ -1,0 +1,195 @@
+<script lang="ts">
+  import { save } from '@tauri-apps/plugin-dialog';
+  import { untrack } from 'svelte';
+
+  import Button from '../../lib/design/Button.svelte';
+  import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Sheet from '../../lib/design/Sheet.svelte';
+  import Slider from '../../lib/design/Slider.svelte';
+  import Switch from '../../lib/design/Switch.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
+  import { api, type EditOp, type ExportFormat, type OpenedImage } from '../../lib/ipc/api';
+  import {
+    DEFAULT_QUALITY,
+    EXPORT_FORMATS,
+    EXTENSIONS,
+    FORMAT_NAMES,
+    onlyTurns,
+    savingFormat,
+    suggestedPath,
+  } from './export';
+
+  interface Props {
+    open: boolean;
+    /** What is exported: the file, or its edited version. */
+    image: OpenedImage;
+    /** The file `image` shows, for its format and folder. */
+    source: OpenedImage;
+    /** The edits in effect; none outside edit mode. */
+    ops: readonly EditOp[];
+    onexported: (path: string) => void;
+    onfailed: () => void;
+  }
+
+  let { open = $bindable(), image, source, ops, onexported, onfailed }: Props = $props();
+
+  const uid = $props.id();
+  // The sheet is made each time it opens, so it starts from that image's format.
+  let format = $state<ExportFormat>(untrack(() => savingFormat(source.info.format) ?? 'png'));
+  let quality = $state(DEFAULT_QUALITY);
+  let keepMetadata = $state(true);
+  let busy = $state(false);
+  let footer = $state<HTMLElement | null>(null);
+
+  /** Focus starts on Export..., so Return goes on to choosing where. */
+  function focusExport(event: Event): void {
+    event.preventDefault();
+    footer?.querySelector<HTMLElement>('[data-primary]')?.focus();
+  }
+
+  const formats = EXPORT_FORMATS.map((value) => ({ value, label: FORMAT_NAMES[value] }));
+  const carriesMetadata = $derived(format !== 'tiff');
+  /** A JPEG only turned and flipped, kept as a JPEG with its metadata, is re-tagged, not encoded again. */
+  const lossless = $derived(
+    format === 'jpeg' && keepMetadata && source.info.format === 'jpeg' && onlyTurns(ops),
+  );
+
+  async function choosePath(): Promise<void> {
+    const rename = ops.length > 0 ? (stem: string) => t('export.editedName', { stem }) : undefined;
+    const path = await save({
+      defaultPath: suggestedPath(source.path, format, rename),
+      filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
+    });
+    if (!path) return;
+    busy = true;
+    try {
+      await api.exportImage(image.id, path, { format, quality, keepMetadata: keepMetadata && carriesMetadata });
+      open = false;
+      onexported(path);
+    } catch {
+      onfailed();
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<!-- Export (DESIGN.md §6.2): a copy in a chosen format, never the original. -->
+<Sheet
+  bind:open
+  title={t('export.title')}
+  closeLabel={t('export.cancel')}
+  width="calc(420px * var(--ui-scale))"
+  onOpenAutoFocus={focusExport}
+>
+  <div class="body">
+    <div class="field">
+      <span class="label" id="{uid}-format">{t('export.format')}</span>
+      <SegmentedControl
+        value={format}
+        options={formats}
+        onValueChange={(value) => (format = value as ExportFormat)}
+        labelledby="{uid}-format"
+      />
+    </div>
+
+    {#if format === 'jpeg'}
+      <div class="field">
+        <span class="label" id="{uid}-quality">{t('export.quality')}</span>
+        {#if lossless}
+          <p class="detail">{t('export.lossless')}</p>
+        {:else}
+          <div class="quality">
+            <Slider
+              value={quality}
+              min={1}
+              max={100}
+              onValueChange={(value) => (quality = value)}
+              labelledby="{uid}-quality"
+            />
+            <span class="value tabular">{quality}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="field">
+      <div class="text">
+        <span class="label" id="{uid}-metadata">{t('export.metadata')}</span>
+        <p class="detail" id="{uid}-metadata-detail">
+          {carriesMetadata ? t('export.metadataDetail') : t('export.metadataTiff')}
+        </p>
+      </div>
+      <Switch
+        checked={keepMetadata && carriesMetadata}
+        disabled={!carriesMetadata}
+        onCheckedChange={(checked) => (keepMetadata = checked)}
+        labelledby="{uid}-metadata"
+        describedby="{uid}-metadata-detail"
+      />
+    </div>
+  </div>
+
+  <footer bind:this={footer}>
+    <Button onclick={() => (open = false)}>{t('export.cancel')}</Button>
+    <Button variant="primary" disabled={busy} onclick={() => void choosePath()} data-primary>
+      {t('export.confirm')}
+    </Button>
+  </footer>
+</Sheet>
+
+<style>
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: 0 var(--space-5) var(--space-4);
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: var(--control-height);
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .label {
+    flex: none;
+    color: var(--text);
+    font: var(--text-body);
+  }
+
+  .detail {
+    margin: 0;
+    color: var(--text-secondary);
+    font: var(--text-footnote);
+  }
+
+  .quality {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .value {
+    min-width: calc(28px * var(--ui-scale));
+    color: var(--text-secondary);
+    font: var(--text-body);
+    text-align: right;
+  }
+
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-5);
+    border-top: 1px solid var(--border);
+  }
+</style>

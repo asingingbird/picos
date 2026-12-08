@@ -1,19 +1,36 @@
-//! Opaque IDs for the files the user opened.
+//! Opaque IDs for the files the user opened, and for the edited versions
+//! of them the edit mode shows.
 //!
 //! The `picos://` protocol serves only IDs registered here, so the webview
 //! can never request an arbitrary path (DESIGN.md §8.2).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use picos_core::ImageInfo;
+use picos_core::edit::Op;
 
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub path: PathBuf,
+    /// What the entry shows: for an edited version, its size after the
+    /// edits.
     pub info: ImageInfo,
+    /// The ID of the file as it is: this entry's own, or the one an edited
+    /// version was made from.
+    pub source: u64,
+    /// Edits applied to the file, oldest first; empty for the file as it is.
+    pub ops: Arc<[Op]>,
+}
+
+impl Entry {
+    /// Whether the webview may show the file itself: nothing is edited, and
+    /// the webview shows the file as it should look.
+    pub fn shows_original(&self) -> bool {
+        self.ops.is_empty() && self.info.webview_native()
+    }
 }
 
 /// One version of one file. A file that changes on disk gets a new ID, so
@@ -57,6 +74,40 @@ impl Registry {
             Entry {
                 path: path.to_owned(),
                 info,
+                source: id,
+                ops: Arc::new([]),
+            },
+        );
+        id
+    }
+
+    /// Registers a new ID for `source` with `ops` applied, which turn it
+    /// into an image of `width` × `height`. Each call gets a new ID, so
+    /// renditions cached for one set of edits are never served for another.
+    pub fn register_edit(
+        &self,
+        source: &Entry,
+        ops: Arc<[Op]>,
+        (width, height): (u32, u32),
+    ) -> u64 {
+        let mut inner = self.lock();
+        inner.last_id += 1;
+        let id = inner.last_id;
+        let info = ImageInfo {
+            width,
+            height,
+            // The edits work on upright pixels, and keep no animation.
+            orientation: 1,
+            animated: false,
+            ..source.info.clone()
+        };
+        inner.entries.insert(
+            id,
+            Entry {
+                path: source.path.clone(),
+                info,
+                source: source.source,
+                ops,
             },
         );
         id
@@ -115,5 +166,28 @@ mod tests {
     fn unknown_ids_resolve_to_nothing() {
         let registry = Registry::default();
         assert!(registry.get(1).is_none());
+    }
+
+    #[test]
+    fn edited_versions_get_new_ids_and_never_serve_the_file() {
+        let registry = Registry::default();
+        let a = registry.register(Path::new("a.png"), info(10), None);
+        let source = registry.get(a).unwrap();
+        assert!(source.shows_original());
+
+        let turn: Arc<[Op]> = Arc::new([Op::Rotate90 { turns: 1 }]);
+        let edited = registry.register_edit(&source, Arc::clone(&turn), (1, 1));
+        assert_ne!(edited, a);
+        assert_ne!(registry.register_edit(&source, turn, (1, 1)), edited);
+        let entry = registry.get(edited).unwrap();
+        assert_eq!(
+            (entry.source, entry.path.as_path()),
+            (a, Path::new("a.png"))
+        );
+        assert!(!entry.shows_original());
+        // An edit of an edited version still names the file as its source.
+        let again =
+            registry.register_edit(&entry, Arc::new([Op::Flip { horizontal: true }]), (1, 1));
+        assert_eq!(registry.get(again).unwrap().source, a);
     }
 }
