@@ -284,8 +284,9 @@ sequenceDiagram
    24 MP JPEG, but the original costs the webview a 96 MB bitmap instead of
    about 10 MB, so the rendition stays. Decoding JPEGs at reduced scale
    (`jpeg-decoder`'s 1/2 to 1/8 IDCT scaling) was measured in P1 and was no
-   faster than zune-jpeg's full decode plus Lanczos3, so it is not used
-   ([p1.md](perf/p1.md)).
+   faster than zune-jpeg's full decode plus Lanczos3, so display renditions
+   do not use it; thumbnails do, for its memory (item 11,
+   [p1.md](perf/p1.md)).
 4. **Full resolution.** Zooming past the display rendition swaps in the
    original for formats the webview decodes. Formats decoded in Rust get
    512-pixel tiles of the visible region instead, cut from the decoded image
@@ -362,7 +363,12 @@ sequenceDiagram
     each side, and a cell asks for its thumbnail only once scrolling has
     settled for 120 ms or it has been on screen for 150 ms. Rust generates
     at most max(1, min(3, cores / 2)) thumbnails at once and merges
-    concurrent requests for the same one.
+    concurrent requests for the same one. An 8-bit gray or color JPEG is
+    decoded at the smallest DCT scale that still covers its 256 px fit
+    (1/8 for a 24 MP photo), into about 2 MB instead of 80 MB, which took
+    picos's peak while the filmstrip fills from 242 MB to 17–19 MB; other
+    JPEGs (CMYK, 12-bit, lossless) and other formats are decoded in full
+    ([p1.md](perf/p1.md)).
 12. **Info panel** (280 px, at the right): file (name, kind, dimensions,
     size, modified, folder), camera, exposure, date taken, color (profile,
     channels, bit depth, alpha), animation frames, GPS location, artist,
@@ -725,7 +731,7 @@ bytes.
 | Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms |
 | Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms |
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
-| Memory of the picos process | ≤ 50 MB private | 10 MB; 12 MB in P1 at rest, 242 MB at peak while three thumbnails decode | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
+| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
 | Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it |
 | Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 410–500 MB in P1 (24 JPEGs, before the filmstrip), met; most in WebContent, 99 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
@@ -935,6 +941,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Plugins | `tauri-plugin-dialog`, `-fs`, `-clipboard-manager`, `-global-shortcut`, `-updater`, `-window-state`, `-single-instance`, `-opener` | 2.4–2.14 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
+| Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |
 | Resize | `fast_image_resize` | 6.2.0 | MIT OR Apache-2.0 |
 | EXIF read | `kamadak-exif` | 0.6.2 | BSD-2-Clause |
 | AVIF decode | `avif-decode` over `rav1d` (a Rust port of dav1d) and `avif-parse` | 3.0.0, 1.1.0, 2.1.0 | BSD-3-Clause, BSD-2-Clause, **MPL-2.0** (file-level copyleft: its source, as published on crates.io, stays available; picos does not modify it) |
@@ -961,7 +968,6 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Font | `@fontsource-variable/inter` | 5.3.1 | OFL-1.1 |
 | Tests | `vitest`, `@playwright/test` | 5.1.2, 1.65.2 | MIT, Apache-2.0 |
 | End-to-end tests (dev only) | `webdriverio` and `@wdio/*`, `@wdio/tauri-service`, `tauri-plugin-wdio-webdriver` | 10.2.0, 2.0.0-next.1, 2.0.0-next.1 | MIT |
-| Reduced-scale JPEG measurement (dev only) | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |
 
 ## 12. Risks
 

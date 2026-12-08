@@ -8,7 +8,11 @@ use std::path::Path;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{self, PngEncoder};
-use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageReader};
+use image::metadata::Orientation;
+use image::{
+    DynamicImage, GrayImage, ImageDecoder, ImageEncoder, ImageError, ImageReader, RgbImage,
+};
+use jpeg_decoder::PixelFormat;
 
 use crate::{Error, ImageFormat, Result, avif, icc};
 
@@ -201,7 +205,11 @@ pub fn render_file(
 /// [`THUMBNAIL_JPEG_QUALITY`] for opaque images, fast PNG for images with
 /// an alpha channel.
 pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
-    let Decoded { image, icc_profile } = decode_fitted(path, side, side)?;
+    let decoded = match decode_jpeg_reduced(path, side)? {
+        Some(decoded) => decoded,
+        None => decode_fitted(path, side, side)?,
+    };
+    let Decoded { image, icc_profile } = decoded;
     let encoding = if image.color().has_alpha() {
         Encoding::Png
     } else {
@@ -212,10 +220,83 @@ pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
     encode(&image, icc_profile.as_deref(), encoding)
 }
 
+/// Decodes the 8-bit gray or color JPEG at `path` at the smallest DCT scale
+/// (1/8, 1/4, 1/2, or full) whose size still covers its fit inside
+/// `side` × `side`, then fits it and applies its orientation. A 24 MP
+/// photo's thumbnail is then decoded into about 1 MB of pixels instead of
+/// 72 MB, faster for baseline JPEGs and about 10 % slower for progressive
+/// ones (docs/perf/p1.md, "Thumbnails at reduced scale"). `None`
+/// for any other file, which takes the full path instead: other formats,
+/// JPEGs whose pixels are not 8-bit gray or RGB (CMYK, or more than 8
+/// bits), and JPEGs jpeg-decoder fails on.
+fn decode_jpeg_reduced(path: &Path, side: u32) -> Result<Option<Decoded>> {
+    let mut reader = BufReader::new(File::open(path)?);
+    if ImageFormat::detect(reader.fill_buf()?) != Some(ImageFormat::Jpeg) {
+        return Ok(None);
+    }
+    let mut decoder = jpeg_decoder::Decoder::new(reader);
+    let Some(info) = decoder.read_info().ok().and_then(|()| decoder.info()) else {
+        return Ok(None);
+    };
+    if !matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24) {
+        return Ok(None);
+    }
+    // A square fits the same whichever way the orientation turns the image.
+    let (width, height) = (u32::from(info.width), u32::from(info.height));
+    let (fitted_width, fitted_height) = fit_within(width, height, side, side);
+    let (covering_width, covering_height) = [1, 2, 4, 8]
+        .into_iter()
+        .map(|eighths| {
+            (
+                (width * eighths).div_ceil(8),
+                (height * eighths).div_ceil(8),
+            )
+        })
+        .find(|&(w, h)| w >= fitted_width && h >= fitted_height)
+        .unwrap_or((width, height));
+    let (Ok(covering_width), Ok(covering_height)) = (
+        u16::try_from(covering_width),
+        u16::try_from(covering_height),
+    ) else {
+        return Ok(None);
+    };
+    let Ok((scaled_width, scaled_height)) = decoder.scale(covering_width, covering_height) else {
+        return Ok(None);
+    };
+    let Ok(pixels) = decoder.decode() else {
+        return Ok(None);
+    };
+
+    let (scaled_width, scaled_height) = (u32::from(scaled_width), u32::from(scaled_height));
+    let image = if info.pixel_format == PixelFormat::L8 {
+        GrayImage::from_raw(scaled_width, scaled_height, pixels).map(DynamicImage::ImageLuma8)
+    } else {
+        RgbImage::from_raw(scaled_width, scaled_height, pixels).map(DynamicImage::ImageRgb8)
+    };
+    let Some(image) = image else {
+        return Ok(None);
+    };
+    let mut image = if (scaled_width, scaled_height) == (fitted_width, fitted_height) {
+        image
+    } else {
+        resize(&image, fitted_width, fitted_height)?
+    };
+    let orientation = decoder
+        .exif_data()
+        .and_then(Orientation::from_exif_chunk)
+        .unwrap_or(Orientation::NoTransforms);
+    image.apply_orientation(orientation);
+    let icc_profile = decoder
+        .icc_profile()
+        .filter(|profile| icc::describes_rgb(profile));
+    Ok(Some(Decoded { image, icc_profile }))
+}
+
 /// Decodes `path` with its orientation applied and fits it inside
-/// `max_width` × `max_height`. JPEGs are decoded at full size: decoding at
-/// a reduced DCT scale with `jpeg-decoder` measured no faster
-/// (`examples/jpeg_scaling.rs`).
+/// `max_width` × `max_height`. Display renditions decode JPEGs at full
+/// size: decoding at a reduced DCT scale with `jpeg-decoder` measured no
+/// faster (`examples/jpeg_scaling.rs`), and only thumbnails need its
+/// memory savings.
 fn decode_fitted(path: &Path, max_width: u32, max_height: u32) -> Result<Decoded> {
     let decoded = decode_file(path)?;
     let (width, height) = fit_within(
@@ -291,6 +372,41 @@ pub(crate) mod tests {
         let decoded = image::load_from_memory(&encoded.bytes).unwrap().to_rgba8();
         assert_eq!(decoded.dimensions(), (20, 10));
         assert_eq!(decoded.get_pixel(10, 5)[3], 0);
+    }
+
+    #[test]
+    fn jpeg_thumbnails_decode_reduced_with_their_colors_and_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let icc = rgb_profile("Display P3");
+        let path = dir.path().join("p3.jpg");
+        let mut encoder = JpegEncoder::new_with_quality(File::create(&path).unwrap(), 90);
+        encoder.set_icc_profile(icc.clone()).unwrap();
+        DynamicImage::ImageRgb8(RgbImage::from_pixel(1200, 800, Rgb([200, 120, 40])))
+            .write_with_encoder(encoder)
+            .unwrap();
+
+        let reduced = decode_jpeg_reduced(&path, 256)
+            .unwrap()
+            .expect("an RGB JPEG");
+        assert_eq!((reduced.image.width(), reduced.image.height()), (256, 171));
+        assert_eq!(reduced.icc_profile.as_ref(), Some(&icc));
+        let [r, g, b] = reduced.image.to_rgb8().get_pixel(128, 85).0;
+        let near = |value: u8, expected: u8| value.abs_diff(expected) <= 3;
+        assert!(
+            near(r, 200) && near(g, 120) && near(b, 40),
+            "{:?}",
+            [r, g, b]
+        );
+        let thumbnail = render_thumbnail(&path, 256).unwrap();
+        assert_eq!(embedded_profile(&thumbnail), Some(icc));
+
+        // Every other format takes the full path.
+        let png = dir.path().join("plain.png");
+        RgbImage::from_pixel(600, 400, Rgb([1, 2, 3]))
+            .save(&png)
+            .unwrap();
+        assert!(decode_jpeg_reduced(&png, 256).unwrap().is_none());
+        assert_eq!(render_thumbnail(&png, 256).unwrap().width, 256);
     }
 
     #[test]

@@ -199,7 +199,10 @@ Viewer:
       measured yet.
 - [x] Evaluate faster display renditions, such as reduced-scale JPEG
       decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
-      the current path, so it is not used ([p1.md](perf/p1.md)).
+      the current path, so display renditions do not use it
+      ([p1.md](perf/p1.md)). Thumbnails do: it took picos's peak while the
+      filmstrip fills from 242 MB to 17–19 MB, and 20 cold thumbnails from
+      656–666 ms to 611–619 ms.
 
 **Exit criteria:** the §8.1 budgets hold on the three reference machines with
 a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
