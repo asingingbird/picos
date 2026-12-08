@@ -57,13 +57,18 @@
     | { type: 'handle'; index: number; handle: HandleId; original: Shape };
   let gesture: (Gesture & { pointerId: number }) | null = null;
 
-  /** The image fitted inside the padding, never enlarged past one CSS pixel per pixel; `scale` is CSS pixels per image pixel. */
+  /**
+   * The image fitted inside the padding, never enlarged past one CSS pixel per pixel; `scale` is
+   * CSS pixels per image pixel. Its corner sits on a whole device pixel: centered on a half one,
+   * the canvas would be resampled across pixels and come out blurred.
+   */
   const box = $derived.by(() => {
     const { width, height } = tool.size;
     const fit = Math.min((stageSize.width - 2 * PADDING) / width, (stageSize.height - 2 * PADDING) / height);
     const scale = Math.max(0, Math.min(fit, 1));
     const [w, h] = [width * scale, height * scale];
-    return { x: (stageSize.width - w) / 2, y: (stageSize.height - h) / 2, width: w, height: h, scale };
+    const snap = (value: number) => Math.round(value * dpr) / dpr;
+    return { x: snap((stageSize.width - w) / 2), y: snap((stageSize.height - h) / 2), width: w, height: h, scale };
   });
 
   const src = $derived(box.scale > 0 ? displayUrl(tool.image.id, box.width * dpr, box.height * dpr) : '');
