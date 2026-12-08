@@ -44,9 +44,13 @@ impl Serialize for CommandError {
             | Self::Reveal(tauri_plugin_opener::Error::Io(_))
             | Self::Trash(_) => "io",
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
-            Self::Task(_) | Self::UnknownImage(_) | Self::Clipboard(_) | Self::Reveal(_) => {
-                "internal"
-            }
+            // The UI builds operations from the document's size, so one that
+            // does not fit is a bug, not something the user can fix.
+            Self::Task(_)
+            | Self::UnknownImage(_)
+            | Self::Clipboard(_)
+            | Self::Reveal(_)
+            | Self::Core(picos_core::Error::InvalidEdit(_)) => "internal",
         };
         Wire {
             kind,

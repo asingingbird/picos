@@ -214,6 +214,11 @@ a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
 ## P2 — Basic edit (§6.2, §6.3)
 
 - [ ] `Document` with `Op` list, undo and redo, and the inspector.
+      Built: the model, in `picos-core`'s `edit` module: rotate, flip,
+      crop, and resize operations, each checked against the size it
+      applies to; undo and redo; and `apply`, which keeps 16-bit images
+      16-bit. Unit-tested. Next: the commands, the preview, and the
+      inspector.
 - [ ] Crop with presets and straighten; rotate and flip as operations.
 - [ ] Resize by pixels, percent, or long edge with filter choice.
 - [ ] Export dialog (format, quality, metadata) and "Save" with confirmation.

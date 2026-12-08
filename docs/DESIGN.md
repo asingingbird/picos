@@ -205,7 +205,8 @@ pub struct Document { source: SourceId, ops: Vec<Op> }
 ```
 
 The type sketch above illustrates the shape; field names will change during
-implementation.
+implementation. The editing model built so far is `picos-core`'s `edit`
+module (P2).
 
 ### 5.6 Concurrency
 

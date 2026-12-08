@@ -13,6 +13,10 @@ pub enum Error {
 
     #[error("could not resize image: {0}")]
     Resize(String),
+
+    /// An editing operation that cannot apply to the image it is given.
+    #[error("invalid edit: {0}")]
+    InvalidEdit(&'static str),
 }
 
 impl From<fast_image_resize::ResizeError> for Error {
