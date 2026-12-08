@@ -344,6 +344,9 @@
   }
 
   function onpointerdown(event: PointerEvent): void {
+    // Only an image on screen pans; capturing the pointer over the empty
+    // state would retarget its buttons' clicks to the canvas.
+    if (!shown || viewer.error || failed) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     stopGlide();
     canvas.setPointerCapture(event.pointerId);
