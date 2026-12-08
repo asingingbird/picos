@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { browser } from '@wdio/globals';
 
 import { expectShowing, expectTransform } from '../app.ts';
+import { LARGE_SIDE } from '../fixtures.ts';
 import { currentFixtures } from '../launches.ts';
 
 // Launched with a still PNG larger than any window.
@@ -10,6 +11,28 @@ const name = basename(currentFixtures().large);
 
 /** Equal but for what the computed transform's serialization rounds off. */
 const near = (value: number, expected: number) => Math.abs(value - expected) < 0.5;
+
+/**
+ * The scale that fits the PNG in the viewer once the window is at most
+ * `width` × `height` (`fitScale`). `setWindowSize` can return before the
+ * webview lays out again, as on macOS in CI, while the image still fits the
+ * larger window it had.
+ */
+async function fitOnceResized(width: number, height: number): Promise<number> {
+  let canvas = { width: 0, height: 0 };
+  await browser.waitUntil(
+    async () => {
+      canvas = await browser.execute(() => {
+        const rect = document.querySelector('.viewer .canvas')?.getBoundingClientRect();
+        return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
+      });
+      return canvas.width > 0 && canvas.width <= width && canvas.height > 0 && canvas.height <= height;
+    },
+    { timeoutMsg: `the viewer did not shrink to ${width} × ${height}` },
+  );
+  const dpr = await browser.execute(() => devicePixelRatio);
+  return Math.min(canvas.width / LARGE_SIDE, canvas.height / LARGE_SIDE, 1 / dpr);
+}
 
 /**
  * Dispatches a wheel event at the middle of the viewer. Synthetic, so Ctrl
@@ -31,8 +54,11 @@ describe('the wheel', () => {
     await expectShowing(name);
     // The smallest window picos allows.
     await browser.setWindowSize(500, 360);
-    const dpr = await browser.execute(() => devicePixelRatio);
-    const fit = await expectTransform(({ a }) => a > 0 && a * dpr < 1, 'scaled down to fit the window');
+    const expected = await fitOnceResized(500, 360);
+    const fit = await expectTransform(
+      ({ a }) => Math.abs(a / expected - 1) < 0.01,
+      `scaled to fit the resized window (${expected.toFixed(4)})`,
+    );
 
     for (let notch = 0; notch < 8; notch++) await wheel({ deltaY: -100, ctrlKey: true });
     const zoomed = await expectTransform(({ a }) => a > fit.a * 4, 'zoomed in by Ctrl + wheel');
