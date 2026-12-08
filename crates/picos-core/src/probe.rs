@@ -6,7 +6,7 @@ use image::metadata::Orientation;
 use image::{ImageDecoder, ImageReader};
 use serde::Serialize;
 
-use crate::{Error, ImageFormat, Result, animation, avif};
+use crate::{Error, ImageFormat, Result, animation, avif, icc};
 
 /// What picos knows about an image before decoding its pixels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -23,10 +23,31 @@ pub struct ImageInfo {
     pub file_size: u64,
     /// A GIF with two or more frames, or a WebP with an animation.
     pub animated: bool,
+    /// The file embeds an ICC profile for its RGB pixels, which picos keeps
+    /// in every copy it encodes (`render::Decoded::icc_profile`).
+    pub icc_profile: bool,
 }
 
-/// Reads the format, dimensions, and orientation of an image file without
-/// decoding its pixels.
+impl ImageInfo {
+    /// Whether the webview on this OS shows the original file as it should
+    /// look; otherwise picos decodes it in Rust and serves renditions. On
+    /// top of the formats no webview decodes ([`ImageFormat::webview_native`]),
+    /// WebKitGTK ignores the profile of a WebP (DESIGN.md §6.1, item 7), so
+    /// on Linux a still WebP with one is decoded in Rust. An animated one
+    /// stays with the webview, which alone plays it.
+    pub fn webview_native(&self) -> bool {
+        self.webview_native_on(cfg!(target_os = "linux"))
+    }
+
+    fn webview_native_on(&self, webkitgtk: bool) -> bool {
+        let profile_ignored =
+            webkitgtk && self.format == ImageFormat::Webp && self.icc_profile && !self.animated;
+        self.format.webview_native() && !profile_ignored
+    }
+}
+
+/// Reads the format, dimensions, orientation, and color profile of an image
+/// file without decoding its pixels.
 pub fn probe_file(path: &Path) -> Result<ImageInfo> {
     let file = File::open(path)?;
     let file_size = file.metadata()?.len();
@@ -34,13 +55,21 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
     let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
     let animated = is_animated(format, &mut reader)?;
 
-    let (orientation, (stored_width, stored_height)) = if format == ImageFormat::Avif {
-        let header = avif::read_header(&avif::read_all(reader)?)?;
-        (header.orientation, (header.width, header.height))
+    let (orientation, (stored_width, stored_height), icc_profile) = if format == ImageFormat::Avif {
+        let data = avif::read_all(reader)?;
+        let header = avif::read_header(&data)?;
+        let profile = avif::icc_profile(&data).is_some_and(icc::describes_rgb);
+        (header.orientation, (header.width, header.height), profile)
     } else {
         let mut decoder =
             ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
-        (decoder.orientation()?, decoder.dimensions())
+        // A damaged profile counts as none, as it does when decoding.
+        let profile = decoder
+            .icc_profile()
+            .ok()
+            .flatten()
+            .is_some_and(|profile| icc::describes_rgb(&profile));
+        (decoder.orientation()?, decoder.dimensions(), profile)
     };
     let (width, height) = if swaps_axes(orientation) {
         (stored_height, stored_width)
@@ -55,6 +84,7 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
         orientation: orientation.to_exif(),
         file_size,
         animated,
+        icc_profile,
     })
 }
 
@@ -213,5 +243,65 @@ pub(crate) mod tests {
         let info = probe_bytes("mislabeled.jpg", QUADRANTS).unwrap();
         assert_eq!(info.format, ImageFormat::Avif);
         assert_eq!((info.width, info.height, info.orientation), (64, 48, 1));
+    }
+
+    #[test]
+    fn reports_an_embedded_rgb_profile() {
+        use image::codecs::webp::WebPEncoder;
+        use image::{ExtendedColorType, ImageEncoder, Rgb, Rgba, RgbaImage};
+
+        use crate::animation::tests::still_webp_bytes;
+        use crate::icc::tests::rgb_profile;
+        use crate::render::tests::write_tagged_png;
+
+        let icc = rgb_profile("Display P3");
+        let image = RgbaImage::from_pixel(12, 10, Rgba([10, 90, 200, 255]));
+        let mut webp = Vec::new();
+        let mut encoder = WebPEncoder::new_lossless(&mut webp);
+        encoder.set_icc_profile(icc.clone()).unwrap();
+        encoder
+            .encode(image.as_raw(), 12, 10, ExtendedColorType::Rgba8)
+            .unwrap();
+        let info = probe_bytes("p3.webp", &webp).unwrap();
+        assert_eq!((info.format, info.animated), (ImageFormat::Webp, false));
+        assert!(info.icc_profile);
+        assert!(
+            !probe_bytes("still.webp", &still_webp_bytes())
+                .unwrap()
+                .icc_profile
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("p3.png");
+        write_tagged_png(&png, RgbImage::from_pixel(4, 4, Rgb([1, 2, 3])).into(), icc);
+        assert!(probe_file(&png).unwrap().icc_profile);
+        assert!(
+            !probe_bytes("plain.jpg", &jpeg_bytes(8, 8))
+                .unwrap()
+                .icc_profile
+        );
+    }
+
+    #[test]
+    fn webkitgtk_leaves_still_webps_with_a_profile_to_rust() {
+        let info = |format, animated, icc_profile| ImageInfo {
+            format,
+            width: 8,
+            height: 8,
+            orientation: 1,
+            file_size: 100,
+            animated,
+            icc_profile,
+        };
+        let tagged_webp = info(ImageFormat::Webp, false, true);
+        assert!(tagged_webp.webview_native_on(false));
+        assert!(!tagged_webp.webview_native_on(true));
+        // WebKitGTK plays animations, and applies profiles in JPEG and PNG.
+        assert!(info(ImageFormat::Webp, true, true).webview_native_on(true));
+        assert!(info(ImageFormat::Webp, false, false).webview_native_on(true));
+        assert!(info(ImageFormat::Jpeg, false, true).webview_native_on(true));
+        assert!(info(ImageFormat::Png, false, true).webview_native_on(true));
+        // No webview decodes TIFF.
+        assert!(!info(ImageFormat::Tiff, false, false).webview_native_on(false));
     }
 }

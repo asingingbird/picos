@@ -17,6 +17,8 @@ export interface ImageInfo {
   fileSize: number;
   /** A GIF or WebP with more than one frame; the webview plays the original. */
   animated: boolean;
+  /** The file embeds an ICC profile for its RGB pixels; renditions keep it. */
+  iccProfile: boolean;
 }
 
 export interface OpenedImage {
@@ -24,6 +26,10 @@ export interface OpenedImage {
   path: string;
   name: string;
   info: ImageInfo;
+  /**
+   * The webview shows the original file as it should look; otherwise Rust
+   * serves renditions and tiles (`ImageInfo::webview_native` in picos-core).
+   */
   webviewNative: boolean;
 }
 

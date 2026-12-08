@@ -19,9 +19,14 @@ export interface Fixtures {
   trash: string[];
   /** An AVIF from picos-core's test fixtures, copied. */
   avif: string;
+  /**
+   * Red images: an untagged PNG, then a PNG larger than any window and a
+   * small WebP, both tagged with `swappedProfile`.
+   */
+  colorProfile: string[];
 }
 
-type Rgb = readonly [number, number, number];
+export type Rgb = readonly [number, number, number];
 
 /** What the EXIF of `Fixtures.camera` records. */
 export const CAMERA = {
@@ -36,8 +41,8 @@ export const CAMERA = {
   iso: 200,
 } as const;
 
-/** Side of the animated GIF: larger than a 500 × 360 window at any common display scale. */
-export const ANIMATION_SIDE = 1200;
+/** Side of the fixtures larger than a 500 × 360 window at any common display scale. */
+export const LARGE_SIDE = 1200;
 
 /** A 6 × 4 baseline JPEG of one blue (ImageMagick, quality 80, 4:2:0, stripped). */
 const JPEG = Buffer.from(
@@ -59,8 +64,8 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, body, crc]);
 }
 
-/** An 8-bit RGB PNG of one color. */
-export function solidPng(width: number, height: number, color: Rgb): Buffer {
+/** An 8-bit RGB PNG of one color, with `profile` embedded (iCCP) when given. */
+export function solidPng(width: number, height: number, color: Rgb, profile?: Buffer): Buffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -69,12 +74,154 @@ export function solidPng(width: number, height: number, color: Rgb): Buffer {
   const row = Buffer.alloc(1 + width * 3);
   for (let x = 0; x < width; x++) row.set(color, 1 + x * 3);
   const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  // The profile's name, its terminator, then the compression method (deflate).
+  const iccp = profile && Buffer.concat([Buffer.from('picos\0\0', 'latin1'), deflateSync(profile)]);
   return Buffer.concat([
     PNG_SIGNATURE,
     chunk('IHDR', header),
+    ...(iccp ? [chunk('iCCP', iccp)] : []),
     chunk('IDAT', deflateSync(pixels)),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+function u16(value: number): Buffer {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16BE(value);
+  return bytes;
+}
+
+function u32(value: number): Buffer {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(value);
+  return bytes;
+}
+
+/** An ICC `XYZType` holding one XYZ value as s15Fixed16 numbers. */
+function xyzTag([x, y, z]: readonly [number, number, number]): Buffer {
+  const value = Buffer.alloc(12);
+  [x, y, z].forEach((part, index) => value.writeInt32BE(Math.round(part * 65536), index * 4));
+  return Buffer.concat([Buffer.from('XYZ \0\0\0\0', 'latin1'), value]);
+}
+
+/** The D50 white point, and sRGB's colorants adapted to it (as in the sRGB IEC61966-2.1 profile). */
+const D50 = [0.9642, 1, 0.8249] as const;
+const SRGB_RED = [0.436066, 0.222488, 0.013916] as const;
+const SRGB_GREEN = [0.385147, 0.716873, 0.097076] as const;
+const SRGB_BLUE = [0.143066, 0.060608, 0.714096] as const;
+
+/**
+ * A version 2.1 display profile like sRGB, but with the red and blue
+ * colorants swapped and a plain 2.2 gamma: a viewer that applies it shows
+ * pure red as pure blue, and one that ignores it shows red.
+ */
+export function swappedProfile(): Buffer {
+  const name = 'picos red-blue swap';
+  const desc = Buffer.concat([
+    Buffer.from('desc\0\0\0\0', 'latin1'),
+    u32(name.length + 1),
+    Buffer.from(`${name}\0`, 'latin1'),
+    Buffer.alloc(8 + 3 + 67), // empty Unicode and ScriptCode descriptions
+  ]);
+  const gamma = Buffer.concat([Buffer.from('curv\0\0\0\0', 'latin1'), u32(1), u16(0x0233)]); // 2.2, u8Fixed8
+  const tags: ReadonlyArray<readonly [string, Buffer]> = [
+    ['desc', desc],
+    ['cprt', Buffer.from('text\0\0\0\0No copyright\0', 'latin1')],
+    ['wtpt', xyzTag(D50)],
+    ['rXYZ', xyzTag(SRGB_BLUE)],
+    ['gXYZ', xyzTag(SRGB_GREEN)],
+    ['bXYZ', xyzTag(SRGB_RED)],
+    ['rTRC', gamma],
+    ['gTRC', gamma],
+    ['bTRC', gamma],
+  ];
+
+  // Tag data follows the table, each piece starting on a 4-byte boundary.
+  const table: Buffer[] = [u32(tags.length)];
+  const data: Buffer[] = [];
+  let offset = 128 + 4 + 12 * tags.length;
+  for (const [signature, tag] of tags) {
+    table.push(Buffer.from(signature, 'latin1'), u32(offset), u32(tag.length));
+    const padded = Buffer.alloc(Math.ceil(tag.length / 4) * 4);
+    tag.copy(padded);
+    data.push(padded);
+    offset += padded.length;
+  }
+
+  const header = Buffer.alloc(128);
+  header.writeUInt32BE(offset, 0); // profile size
+  header.writeUInt32BE(0x02100000, 8); // version 2.1
+  header.write('mntrRGB XYZ ', 12, 'latin1'); // device class, data color space, connection space
+  [2026, 12, 8, 0, 0, 0].forEach((part, index) => header.writeUInt16BE(part, 24 + index * 2));
+  header.write('acsp', 36, 'latin1');
+  xyzTag(D50).copy(header, 68, 8); // the connection space's illuminant
+  return Buffer.concat([header, ...table, ...data]);
+}
+
+/** One RIFF chunk: FourCC, little-endian size, payload, padded to an even length. */
+function riffChunk(fourcc: string, payload: Buffer): Buffer {
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(payload.length);
+  const padding = Buffer.alloc(payload.length % 2);
+  return Buffer.concat([Buffer.from(fourcc, 'latin1'), size, payload, padding]);
+}
+
+function u24le(value: number): Buffer {
+  const bytes = Buffer.alloc(3);
+  bytes.writeUIntLE(value, 0, 3);
+  return bytes;
+}
+
+/** Bits written least significant first, as WebP lossless reads them. */
+class BitWriter {
+  #bytes: number[] = [];
+  #count = 0;
+
+  write(value: number, bits: number): void {
+    for (let bit = 0; bit < bits; bit++, this.#count++) {
+      if (this.#count % 8 === 0) this.#bytes.push(0);
+      if ((value >> bit) & 1) this.#bytes[this.#bytes.length - 1]! |= 1 << this.#count % 8;
+    }
+  }
+
+  bytes(): Buffer {
+    return Buffer.from(this.#bytes);
+  }
+}
+
+/**
+ * A lossless WebP of one opaque color with `profile` embedded: a VP8X
+ * header with the ICC flag, an ICCP chunk, then a VP8L bitstream (RFC 9649)
+ * whose five prefix codes hold one symbol each, so the pixels take no bits.
+ */
+export function solidWebp(width: number, height: number, [red, green, blue]: Rgb, profile: Buffer): Buffer {
+  const bits = new BitWriter();
+  bits.write(0x2f, 8); // signature
+  bits.write(width - 1, 14);
+  bits.write(height - 1, 14);
+  bits.write(0, 1); // alpha is not used
+  bits.write(0, 3); // version
+  bits.write(0, 1); // no transform
+  bits.write(0, 1); // no color cache
+  bits.write(0, 1); // no meta prefix codes
+  // Green (with lengths and cache), red, blue, alpha, distance.
+  for (const symbol of [green, red, blue, 255, 0]) {
+    bits.write(1, 1); // simple code
+    bits.write(0, 1); // one symbol
+    const wide = symbol > 1 ? 1 : 0;
+    bits.write(wide, 1);
+    bits.write(symbol, wide ? 8 : 1);
+  }
+
+  const ICC_FLAG = 0x20;
+  const vp8x = Buffer.concat([Buffer.from([ICC_FLAG, 0, 0, 0]), u24le(width - 1), u24le(height - 1)]);
+  const body = Buffer.concat([
+    Buffer.from('WEBP', 'latin1'),
+    riffChunk('VP8X', vp8x),
+    riffChunk('ICCP', profile),
+    riffChunk('VP8L', bits.bytes()),
+  ]);
+  return riffChunk('RIFF', body);
 }
 
 /** An EXIF value and the TIFF type it is stored as. */
@@ -300,14 +447,17 @@ export function writeFixtures(root: string): Fixtures {
   const [camera] = writeFolder(join(root, 'camera'), [['exif.jpg', exifJpeg()]]);
   const animation = writeFolder(join(root, 'animation'), [
     ['01-still.png', solidPng(8, 8, [120, 120, 120])],
-    [
-      '02-animated.gif',
-      animatedGif(ANIMATION_SIDE, ANIMATION_SIDE, [[220, 38, 38], [37, 99, 235]], 20),
-    ],
+    ['02-animated.gif', animatedGif(LARGE_SIDE, LARGE_SIDE, [[220, 38, 38], [37, 99, 235]], 20)],
   ]);
   const trash = writeFolder(join(root, 'trash'), [
     ['01-throwaway.png', solidPng(6, 6, [168, 85, 247])],
     ['02-kept.png', solidPng(6, 6, [20, 184, 166])],
+  ]);
+  const red: Rgb = [255, 0, 0];
+  const colorProfile = writeFolder(join(root, 'color-profile'), [
+    ['01-plain.png', solidPng(64, 64, red)],
+    ['02-swapped-large.png', solidPng(LARGE_SIDE, LARGE_SIDE, red, swappedProfile())],
+    ['03-swapped.webp', solidWebp(64, 64, red, swappedProfile())],
   ]);
 
   const avifDir = join(root, 'avif');
@@ -315,5 +465,5 @@ export function writeFixtures(root: string): Fixtures {
   const avif = join(avifDir, 'quadrants.avif');
   copyFileSync(AVIF, avif);
 
-  return { folder, damaged: damaged!, camera: camera!, animation, trash, avif };
+  return { folder, damaged: damaged!, camera: camera!, animation, trash, avif, colorProfile };
 }

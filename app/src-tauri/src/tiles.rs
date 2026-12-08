@@ -104,12 +104,16 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use image::{DynamicImage, RgbImage};
+    use picos_core::render::Decoded;
 
     use super::*;
 
     /// A pyramid whose `bytes()` is `side * side * 4`.
     fn pyramid(side: u32) -> Pyramid {
-        Pyramid::new(DynamicImage::ImageRgb8(RgbImage::new(side, side)))
+        Pyramid::new(Decoded {
+            image: DynamicImage::ImageRgb8(RgbImage::new(side, side)),
+            icc_profile: None,
+        })
     }
 
     #[test]

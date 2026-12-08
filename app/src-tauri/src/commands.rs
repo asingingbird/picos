@@ -90,7 +90,7 @@ pub async fn open_image(
         id,
         name: file_name(&path),
         path: path.to_string_lossy().into_owned(),
-        webview_native: info.format.webview_native(),
+        webview_native: info.webview_native(),
         info,
     })
 }

@@ -63,6 +63,11 @@ export const LAUNCHES: readonly Launch[] = [
     args: (fixtures) => fixtures.animation.slice(0, 1),
   },
   { name: 'avif', spec: 'specs/avif.e2e.ts', args: (fixtures) => [fixtures.avif] },
+  {
+    name: 'color-profile',
+    spec: 'specs/color-profile.e2e.ts',
+    args: (fixtures) => fixtures.colorProfile.slice(0, 1),
+  },
 ];
 
 /** The repository root. */

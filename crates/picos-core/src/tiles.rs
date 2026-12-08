@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use image::{DynamicImage, GenericImageView};
 
 use crate::Result;
-use crate::render::{self, Encoded, Encoding};
+use crate::render::{self, Decoded, Encoded, Encoding};
 
 /// Side of a square tile, in pixels of its level.
 pub const TILE_SIZE: u32 = 512;
@@ -29,16 +29,19 @@ pub struct Pyramid {
     full_bytes: usize,
     /// `levels[0]` is the full-resolution image.
     levels: Mutex<Vec<Arc<DynamicImage>>>,
+    /// The profile of the decoded file, embedded in every tile.
+    icc_profile: Option<Vec<u8>>,
 }
 
 impl Pyramid {
     /// Takes the decoded image; it is converted to 8-bit, which every tile
     /// is encoded as.
-    pub fn new(full: DynamicImage) -> Self {
-        let full = render::into_8bit(full);
+    pub fn new(decoded: Decoded) -> Self {
+        let full = render::into_8bit(decoded.image);
         Self {
             full_bytes: full.as_bytes().len(),
             levels: Mutex::new(vec![Arc::new(full)]),
+            icc_profile: decoded.icc_profile,
         }
     }
 
@@ -68,7 +71,7 @@ impl Pyramid {
             TILE_SIZE.min(width - left),
             TILE_SIZE.min(height - top),
         );
-        render::encode(&tile, encoding).map(Some)
+        render::encode(&tile, self.icc_profile.as_deref(), encoding).map(Some)
     }
 
     fn level(&self, level: u32) -> Result<Arc<DynamicImage>> {
@@ -91,10 +94,19 @@ mod tests {
     use super::*;
 
     /// Each pixel encodes its own position, so a tile shows where it was cut.
-    fn gradient(width: u32, height: u32) -> DynamicImage {
-        DynamicImage::ImageRgb8(RgbImage::from_fn(width, height, |x, y| {
-            Rgb([(x % 256) as u8, (y % 256) as u8, (x / 256 + y / 256) as u8])
-        }))
+    fn gradient(width: u32, height: u32) -> Decoded {
+        untagged(DynamicImage::ImageRgb8(RgbImage::from_fn(
+            width,
+            height,
+            |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, (x / 256 + y / 256) as u8]),
+        )))
+    }
+
+    fn untagged(image: DynamicImage) -> Decoded {
+        Decoded {
+            image,
+            icc_profile: None,
+        }
     }
 
     fn decode(tile: &Encoded) -> RgbImage {
@@ -160,11 +172,27 @@ mod tests {
             10,
             image::Rgba([0, 0, 255, 0]),
         ));
-        let tile = Pyramid::new(image)
+        let tile = Pyramid::new(untagged(image))
             .tile(0, 0, 0, Encoding::Png)
             .unwrap()
             .unwrap();
         let decoded = image::load_from_memory(&tile.bytes).unwrap().to_rgba8();
         assert_eq!(decoded.get_pixel(3, 3)[3], 0);
+    }
+
+    #[test]
+    fn every_tile_carries_the_profile_of_the_file() {
+        use crate::icc::tests::rgb_profile;
+        use crate::render::tests::embedded_profile;
+
+        let icc = rgb_profile("Display P3");
+        let pyramid = Pyramid::new(Decoded {
+            icc_profile: Some(icc.clone()),
+            ..gradient(1100, 600)
+        });
+        for (level, encoding) in [(0, Encoding::Png), (1, Encoding::Jpeg { quality: 90 })] {
+            let tile = pyramid.tile(level, 1, 0, encoding).unwrap().unwrap();
+            assert_eq!(embedded_profile(&tile), Some(icc.clone()), "level {level}");
+        }
     }
 }

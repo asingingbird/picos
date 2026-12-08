@@ -1,8 +1,23 @@
-//! Reading the description of an ICC color profile (ICC.1:2001-04 § 6.5.17
-//! for version 2, ICC.1:2022 § 10.15 for version 4).
+//! Reading ICC color profiles: their description (ICC.1:2001-04 § 6.5.17
+//! for version 2, ICC.1:2022 § 10.15 for version 4) and the header fields
+//! that say which pixels they describe (ICC.1:2022 § 7.2).
 
 /// Offset of the tag table, right after the 128-byte profile header.
 const TAG_TABLE: usize = 128;
+
+/// Whether `profile` describes the RGB pixels of an image: an input,
+/// display, output, or color space profile with RGB data. picos embeds such
+/// a profile in the 8-bit RGB(A) copies it encodes; a gray or CMYK profile
+/// would not fit them, and a device link or abstract profile describes no
+/// image's colors.
+pub(crate) fn describes_rgb(profile: &[u8]) -> bool {
+    profile.get(36..40) == Some(b"acsp".as_slice())
+        && profile.get(16..20) == Some(b"RGB ".as_slice())
+        && matches!(
+            profile.get(12..16),
+            Some(b"scnr" | b"mntr" | b"prtr" | b"spac")
+        )
+}
 
 /// The profile's description (its `desc` tag), e.g. "Display P3": the
 /// ASCII text of a version 2 `textDescriptionType`, or the English record
@@ -118,6 +133,24 @@ pub(crate) mod tests {
         tag
     }
 
+    /// A display profile for RGB pixels named `description`, which picos
+    /// keeps when it re-encodes an image ([`describes_rgb`]).
+    pub(crate) fn rgb_profile(description: &str) -> Vec<u8> {
+        with_header(
+            &profile(&[(b"desc", text_description(description))]),
+            b"mntr",
+            b"RGB ",
+        )
+    }
+
+    /// `icc` with its device class and data color space replaced.
+    pub(crate) fn with_header(icc: &[u8], class: &[u8; 4], space: &[u8; 4]) -> Vec<u8> {
+        let mut icc = icc.to_vec();
+        icc[12..16].copy_from_slice(class);
+        icc[16..20].copy_from_slice(space);
+        icc
+    }
+
     /// A `multiLocalizedUnicodeType` with one record per (language,
     /// country, text).
     fn localized(records: &[(&[u8; 2], &[u8; 2], &str)]) -> Vec<u8> {
@@ -143,6 +176,24 @@ pub(crate) mod tests {
         let mut tag = b"XYZ \0\0\0\0".to_vec();
         tag.extend_from_slice(&[0; 12]);
         tag
+    }
+
+    #[test]
+    fn keeps_only_profiles_of_rgb_images() {
+        let rgb = rgb_profile("Display P3");
+        assert!(describes_rgb(&rgb));
+        for class in [b"scnr", b"prtr", b"spac"] {
+            assert!(describes_rgb(&with_header(&rgb, class, b"RGB ")));
+        }
+        assert!(!describes_rgb(&with_header(&rgb, b"mntr", b"GRAY")));
+        assert!(!describes_rgb(&with_header(&rgb, b"prtr", b"CMYK")));
+        assert!(!describes_rgb(&with_header(&rgb, b"link", b"RGB ")));
+        assert!(!describes_rgb(&with_header(&rgb, b"abst", b"RGB ")));
+
+        let mut unsigned = rgb.clone();
+        unsigned[36..40].copy_from_slice(b"none");
+        assert!(!describes_rgb(&unsigned));
+        assert!(!describes_rgb(&rgb[..20]));
     }
 
     #[test]

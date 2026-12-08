@@ -72,7 +72,7 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
         .state::<Registry>()
         .get(route.id)
         .ok_or(ProtocolError::NotFound)?;
-    let native = route.encoding.is_none() && entry.info.format.webview_native();
+    let native = route.encoding.is_none() && entry.info.webview_native();
 
     match route.variant {
         Variant::Display {
@@ -140,8 +140,9 @@ fn thumbnail<R: Runtime>(app: &AppHandle<R>, id: u64) -> Result<Response<Vec<u8>
 }
 
 /// Whether the display route serves the original file instead of a
-/// rendition: no encoding is forced, the webview decodes the format, and
-/// the image either fits inside `max_width` × `max_height` or is animated.
+/// rendition: no encoding is forced, the webview shows the file as it
+/// should look, and the image either fits inside `max_width` ×
+/// `max_height` or is animated.
 fn display_serves_original(
     info: &ImageInfo,
     encoding: Option<Encoding>,
@@ -149,7 +150,7 @@ fn display_serves_original(
     max_height: u32,
 ) -> bool {
     let fits = info.width <= max_width && info.height <= max_height;
-    encoding.is_none() && info.format.webview_native() && (fits || info.animated)
+    encoding.is_none() && info.webview_native() && (fits || info.animated)
 }
 
 fn original(entry: &Entry) -> Result<Response<Vec<u8>>, ProtocolError> {
@@ -466,6 +467,7 @@ mod tests {
             orientation: 1,
             file_size: 1,
             animated,
+            icc_profile: false,
         }
     }
 

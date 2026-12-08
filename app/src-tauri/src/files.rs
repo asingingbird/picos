@@ -27,7 +27,9 @@ pub async fn copy_image<R: Runtime>(
 ) -> Result<(), CommandError> {
     let path = registered_path(&registry, id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let pixels = picos_core::render::decode_file(&path)?.into_rgba8();
+        // The clipboard takes bare pixels, so the file's color profile is
+        // left behind (DESIGN.md §6.1, item 7).
+        let pixels = picos_core::render::decode_file(&path)?.image.into_rgba8();
         let (width, height) = pixels.dimensions();
         let image = tauri::image::Image::new(pixels.as_raw(), width, height);
         app.clipboard().write_image(&image)?;

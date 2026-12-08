@@ -88,7 +88,7 @@ fn main() -> Result<(), Error> {
     for file in &files {
         std::fs::read(file)?;
     }
-    let (width, height) = decode_file(&files[0])?.into_rgb8().dimensions();
+    let (width, height) = decode_file(&files[0])?.image.into_rgb8().dimensions();
     println!(
         "{} files of {width} x {height}, {runs} runs each; median wall time, total (decoding alone):",
         files.len()
@@ -141,7 +141,7 @@ fn main() -> Result<(), Error> {
 /// Full decode, then Lanczos3 to the fitted size.
 fn full_path(path: &Path, max_width: u32, max_height: u32) -> Result<Rendition, Error> {
     let started = Instant::now();
-    let image = decode_file(path)?;
+    let image = decode_file(path)?.image;
     let decode = started.elapsed();
     let (width, height) = fit_within(image.width(), image.height(), max_width, max_height);
     let image = resize(&image, width, height)?.into_rgb8();

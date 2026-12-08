@@ -8,9 +8,9 @@ use std::path::Path;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{self, PngEncoder};
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageReader};
 
-use crate::{Error, ImageFormat, Result, avif};
+use crate::{Error, ImageFormat, Result, avif, icc};
 
 /// How a rendition is encoded for the webview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,8 +20,20 @@ pub enum Encoding {
     },
     /// PNG with the fastest compression setting; used for images with alpha.
     Png,
-    /// Uncompressed 8-bit RGBA, row-major, no header.
+    /// Uncompressed 8-bit RGBA, row-major, no header. It cannot carry a
+    /// color profile; only the bench reads it.
     RawRgba8,
+}
+
+/// Pixels decoded from a file, and the color profile they are in.
+#[derive(Debug, Clone)]
+pub struct Decoded {
+    pub image: DynamicImage,
+    /// The file's embedded ICC profile, when it describes RGB pixels
+    /// (`icc::describes_rgb`); `None` means sRGB. JPEG and PNG encodings
+    /// embed it, so the webview converts the colors as it does for the
+    /// original file (DESIGN.md §6.1, item 7).
+    pub icc_profile: Option<Vec<u8>>,
 }
 
 /// Encoded pixels ready to send to the webview.
@@ -41,19 +53,31 @@ pub const DISPLAY_JPEG_QUALITY: u8 = 90;
 /// thumbnail size.
 pub const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 
-/// Decodes `path` into pixels with its orientation applied. The format is
-/// detected from the content, not the name.
-pub fn decode_file(path: &Path) -> Result<DynamicImage> {
+/// Decodes `path` into pixels with its orientation applied, and reads its
+/// color profile. The format is detected from the content, not the name.
+pub fn decode_file(path: &Path) -> Result<Decoded> {
     let mut reader = BufReader::new(File::open(path)?);
     let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
     if format == ImageFormat::Avif {
-        return avif::decode(&avif::read_all(reader)?);
+        let data = avif::read_all(reader)?;
+        return Ok(Decoded {
+            image: avif::decode(&data)?,
+            icc_profile: avif::icc_profile(&data)
+                .filter(|profile| icc::describes_rgb(profile))
+                .map(<[u8]>::to_vec),
+        });
     }
     let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
     let orientation = decoder.orientation()?;
+    // A damaged profile costs only the colors, not the image.
+    let icc_profile = decoder
+        .icc_profile()
+        .ok()
+        .flatten()
+        .filter(|profile| icc::describes_rgb(profile));
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Ok(image)
+    Ok(Decoded { image, icc_profile })
 }
 
 /// The largest size inside `max_width` × `max_height` with the aspect ratio
@@ -113,23 +137,30 @@ pub fn default_encoding(image: &DynamicImage) -> Encoding {
     }
 }
 
-/// Encodes `image` as 8-bit pixels in the requested encoding.
-pub fn encode(image: &DynamicImage, encoding: Encoding) -> Result<Encoded> {
+/// Encodes `image` as 8-bit pixels in the requested encoding. JPEG and PNG
+/// embed `icc_profile`, the profile the pixels are in (`None` for sRGB).
+pub fn encode(
+    image: &DynamicImage,
+    icc_profile: Option<&[u8]>,
+    encoding: Encoding,
+) -> Result<Encoded> {
     let (width, height) = (image.width(), image.height());
     let (mime_type, bytes) = match encoding {
         Encoding::Jpeg { quality } => {
             let mut out = Cursor::new(Vec::new());
-            to_8bit(image, false)
-                .write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality))?;
+            let mut encoder = JpegEncoder::new_with_quality(&mut out, quality);
+            embed(&mut encoder, icc_profile)?;
+            to_8bit(image, false).write_with_encoder(encoder)?;
             ("image/jpeg", out.into_inner())
         }
         Encoding::Png => {
             let mut out = Cursor::new(Vec::new());
-            let encoder = PngEncoder::new_with_quality(
+            let mut encoder = PngEncoder::new_with_quality(
                 &mut out,
                 png::CompressionType::Fast,
                 png::FilterType::Sub,
             );
+            embed(&mut encoder, icc_profile)?;
             to_8bit(image, image.color().has_alpha()).write_with_encoder(encoder)?;
             ("image/png", out.into_inner())
         }
@@ -143,6 +174,16 @@ pub fn encode(image: &DynamicImage, encoding: Encoding) -> Result<Encoded> {
     })
 }
 
+/// Has `encoder` embed `icc_profile`, if any.
+fn embed(encoder: &mut impl ImageEncoder, icc_profile: Option<&[u8]>) -> Result<()> {
+    if let Some(profile) = icc_profile {
+        encoder
+            .set_icc_profile(profile.to_vec())
+            .map_err(ImageError::Unsupported)?;
+    }
+    Ok(())
+}
+
 /// Decodes `path`, fits it inside `max_width` × `max_height`, and encodes
 /// it. `encoding` defaults to [`default_encoding`].
 pub fn render_file(
@@ -151,16 +192,16 @@ pub fn render_file(
     max_height: u32,
     encoding: Option<Encoding>,
 ) -> Result<Encoded> {
-    let image = decode_fitted(path, max_width, max_height)?;
+    let Decoded { image, icc_profile } = decode_fitted(path, max_width, max_height)?;
     let encoding = encoding.unwrap_or_else(|| default_encoding(&image));
-    encode(&image, encoding)
+    encode(&image, icc_profile.as_deref(), encoding)
 }
 
 /// Decodes `path` and fits it inside `side` × `side`: JPEG at
 /// [`THUMBNAIL_JPEG_QUALITY`] for opaque images, fast PNG for images with
 /// an alpha channel.
 pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
-    let image = decode_fitted(path, side, side)?;
+    let Decoded { image, icc_profile } = decode_fitted(path, side, side)?;
     let encoding = if image.color().has_alpha() {
         Encoding::Png
     } else {
@@ -168,30 +209,57 @@ pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
             quality: THUMBNAIL_JPEG_QUALITY,
         }
     };
-    encode(&image, encoding)
+    encode(&image, icc_profile.as_deref(), encoding)
 }
 
 /// Decodes `path` with its orientation applied and fits it inside
 /// `max_width` × `max_height`. JPEGs are decoded at full size: decoding at
 /// a reduced DCT scale with `jpeg-decoder` measured no faster
 /// (`examples/jpeg_scaling.rs`).
-fn decode_fitted(path: &Path, max_width: u32, max_height: u32) -> Result<DynamicImage> {
-    let image = decode_file(path)?;
-    let (width, height) = fit_within(image.width(), image.height(), max_width, max_height);
+fn decode_fitted(path: &Path, max_width: u32, max_height: u32) -> Result<Decoded> {
+    let decoded = decode_file(path)?;
+    let (width, height) = fit_within(
+        decoded.image.width(),
+        decoded.image.height(),
+        max_width,
+        max_height,
+    );
     // A full-resolution request keeps the decoded pixels instead of a copy.
-    if (width, height) == (image.width(), image.height()) {
-        Ok(image)
+    if (width, height) == (decoded.image.width(), decoded.image.height()) {
+        Ok(decoded)
     } else {
-        resize(&image, width, height)
+        Ok(Decoded {
+            image: resize(&decoded.image, width, height)?,
+            icc_profile: decoded.icc_profile,
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use image::{Rgba, RgbaImage};
+pub(crate) mod tests {
+    use image::{Luma, Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::*;
+    use crate::icc::tests::{profile, rgb_profile, text_description, with_header};
     use crate::probe::tests::{jpeg_bytes, with_exif_orientation};
+
+    /// Writes `image` to `path` as a PNG with `icc` embedded.
+    pub(crate) fn write_tagged_png(path: &Path, image: DynamicImage, icc: Vec<u8>) {
+        let mut encoder = PngEncoder::new(File::create(path).unwrap());
+        encoder.set_icc_profile(icc).unwrap();
+        image.write_with_encoder(encoder).unwrap();
+    }
+
+    /// The ICC profile embedded in an encoded JPEG or PNG.
+    pub(crate) fn embedded_profile(encoded: &Encoded) -> Option<Vec<u8>> {
+        ImageReader::new(Cursor::new(&encoded.bytes))
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap()
+            .icc_profile()
+            .unwrap()
+    }
 
     #[test]
     fn fit_keeps_aspect_ratio_and_never_upscales() {
@@ -218,7 +286,7 @@ mod tests {
     fn alpha_images_default_to_png_and_keep_transparency() {
         let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(40, 20, Rgba([0, 0, 255, 0])));
         let resized = resize(&image, 20, 10).unwrap();
-        let encoded = encode(&resized, default_encoding(&resized)).unwrap();
+        let encoded = encode(&resized, None, default_encoding(&resized)).unwrap();
         assert_eq!(encoded.mime_type, "image/png");
         let decoded = image::load_from_memory(&encoded.bytes).unwrap().to_rgba8();
         assert_eq!(decoded.dimensions(), (20, 10));
@@ -226,9 +294,53 @@ mod tests {
     }
 
     #[test]
+    fn renditions_and_thumbnails_keep_the_profile_of_rgb_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let icc = rgb_profile("Display P3");
+        let opaque = dir.path().join("p3.png");
+        let image = RgbImage::from_pixel(400, 200, Rgb([255, 90, 0]));
+        write_tagged_png(&opaque, image.into(), icc.clone());
+        let clear = dir.path().join("p3-alpha.png");
+        let image = RgbaImage::from_pixel(300, 100, Rgba([255, 90, 0, 128]));
+        write_tagged_png(&clear, image.into(), icc.clone());
+
+        let display = render_file(&opaque, 100, 100, None).unwrap();
+        assert_eq!(display.mime_type, "image/jpeg");
+        assert_eq!(embedded_profile(&display), Some(icc.clone()));
+        let full = render_file(&opaque, u32::MAX, u32::MAX, Some(Encoding::Png)).unwrap();
+        assert_eq!((full.width, full.mime_type), (400, "image/png"));
+        assert_eq!(embedded_profile(&full), Some(icc.clone()));
+        let thumbnail = render_thumbnail(&opaque, 64).unwrap();
+        assert_eq!(embedded_profile(&thumbnail), Some(icc.clone()));
+        let thumbnail = render_thumbnail(&clear, 64).unwrap();
+        assert_eq!(thumbnail.mime_type, "image/png");
+        assert_eq!(embedded_profile(&thumbnail), Some(icc));
+
+        let plain = dir.path().join("plain.jpg");
+        std::fs::write(&plain, jpeg_bytes(400, 200)).unwrap();
+        let display = render_file(&plain, 100, 100, None).unwrap();
+        assert_eq!(embedded_profile(&display), None);
+    }
+
+    #[test]
+    fn profiles_that_do_not_describe_rgb_pixels_are_dropped() {
+        // Renditions are RGB, so a gray profile would misdescribe them.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gray.png");
+        let gray = profile(&[(b"desc", text_description("Gray Gamma 2.2"))]);
+        let gray = with_header(&gray, b"mntr", b"GRAY");
+        let image = image::ImageBuffer::<Luma<u16>, _>::from_pixel(40, 20, Luma([40_000]));
+        write_tagged_png(&path, DynamicImage::ImageLuma16(image), gray);
+
+        assert_eq!(decode_file(&path).unwrap().icc_profile, None);
+        let display = render_file(&path, 20, 20, None).unwrap();
+        assert_eq!(embedded_profile(&display), None);
+    }
+
+    #[test]
     fn raw_rgba_has_four_bytes_per_pixel() {
         let image = DynamicImage::ImageRgb8(image::RgbImage::new(7, 3));
-        let encoded = encode(&image, Encoding::RawRgba8).unwrap();
+        let encoded = encode(&image, None, Encoding::RawRgba8).unwrap();
         assert_eq!(encoded.bytes.len(), 7 * 3 * 4);
     }
 

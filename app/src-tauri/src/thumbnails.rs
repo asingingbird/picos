@@ -33,7 +33,7 @@ pub const SIDE: u32 = 256;
 
 /// Part of every cache key; raise it when thumbnails are rendered
 /// differently, so files made the old way are never served again.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 /// Disk space for cached thumbnails.
 const BUDGET_BYTES: u64 = 128 * 1024 * 1024;

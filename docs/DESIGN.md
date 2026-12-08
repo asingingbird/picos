@@ -267,9 +267,10 @@ sequenceDiagram
    anyway. AVIF grids, image sequences, and files whose main brand is not
    `avif` are not supported (`avif-parse` refuses them); the `clap` crop is
    ignored. picos reads AVIF's `irot`, `imir`, and `colr` boxes itself,
-   because neither crate does. An animated GIF or WebP is always served as
-   its original file, even when it is larger than the window, so the
-   webview plays it. In P0, raw RGBA
+   because neither crate does. On Linux a still WebP with an embedded
+   color profile is decoded in Rust too (item 7). An animated GIF or WebP
+   is always served as its original file, even when it is larger than the
+   window, so the webview plays it. In P0, raw RGBA
    drawn through `createImageBitmap` was only 6 % faster for a 24 MP TIFF on
    WebView2 while moving 65 % more bytes, so PNG keeps a single `<img>` path
    for every format at display size ([measurements](perf/p0.md)). On
@@ -316,17 +317,29 @@ sequenceDiagram
    skipped past while one decodes are never decoded, and a decode already
    running finishes and is dropped. After an image shows, its neighbors ±2
    are decoded ahead ([measurements](perf/p1.md)).
-7. **Color.** For Rust-decoded formats, Rust converts embedded profiles to
-   sRGB with `lcms2` **[not built yet: today the PNG and JPEG renditions
-   Rust encodes, including display renditions of JPEGs larger than the
-   window, carry no profile, so a wide-gamut photo shows its colors as sRGB
-   until zoom swaps in the original]**. For natively decoded formats the
-   webview applies the embedded profile. WKWebView on macOS 27.2 and
-   WebView2 158 on Windows do so for JPEG, PNG, WebP, and AVIF, matching
-   LittleCMS within 3 levels; Ubuntu 22.04's WebKitGTK does so for JPEG and
-   PNG but ignores profiles in WebP **[verified, [p0.md](perf/p0.md)]**. On
-   Linux a WebP with an embedded profile is therefore shown unconverted
-   unless Rust decodes it **[to decide]**.
+7. **Color.** The webview applies embedded ICC profiles; picos does not
+   convert colors itself. WKWebView on macOS 27.2 and WebView2 158 on
+   Windows do so for JPEG, PNG, WebP, and AVIF, matching LittleCMS within
+   3 levels; Ubuntu 22.04's WebKitGTK does so for JPEG and PNG but ignores
+   profiles in WebP **[verified, [p0.md](perf/p0.md)]**, and WebKit's WebP
+   decoder on `main` still reads no profile (checked 2026-12-08). So:
+   - Every JPEG and PNG that Rust encodes (display renditions, the full
+     image, tiles, and thumbnails) embeds the source file's profile when it
+     describes RGB pixels (`render::Decoded`). Gray and CMYK profiles do
+     not fit the 8-bit RGB copy and are dropped.
+   - On Linux a still WebP with such a profile is decoded in Rust, like
+     TIFF (`ImageInfo::webview_native`), and its renditions carry the
+     profile to WebKitGTK as JPEG or PNG.
+
+   The webview then maps the profile to the screen, so a wide-gamut photo
+   keeps its colors on a wide-gamut display, which converting to sRGB in
+   Rust would have clipped (and it would have needed LittleCMS). The
+   end-to-end suite checks both cases with a profile that swaps red and
+   blue **[verified on Windows; Linux and macOS run it in CI]**. Limits: an
+   animated WebP with a profile still plays in WebKitGTK, its colors read
+   as sRGB; copied images (the clipboard takes bare pixels) and the bench's
+   raw RGBA renditions carry no profile; and AVIF colors given only as
+   `nclx` code points, without an ICC profile, are not converted.
 8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
 9. **Rotate and flip** change the view only, never the file; every image
    opens upright. The orientation is quarter turns plus a mirror, applied as

@@ -149,6 +149,14 @@ Viewer:
       Frame detection matched ImageMagick on real GIF and WebP files; the
       end-to-end suite plays a GIF larger than the window and opens an
       AVIF on Windows. AVIF grids and sequences are not supported.
+- [x] Color profiles survive every copy Rust encodes (§6.1, item 7):
+      display renditions, the full image, tiles, and thumbnails embed the
+      file's RGB profile, and on Linux a still WebP with a profile is
+      decoded in Rust, since WebKitGTK ignores WebP profiles. Unit tests
+      cover the round trips, the dropped gray profiles, and the routing;
+      the end-to-end suite checks both cases on Windows with a profile that
+      swaps red and blue. On Linux, where the WebP case matters, it has
+      yet to run in CI.
 - [x] Copy image or path, reveal in folder, move to trash, recent files.
       Each command was run against a real file on Windows (clipboard read
       back, Explorer opened with the file selected, the file in the Recycle
@@ -172,10 +180,13 @@ Viewer:
       image, `R` no longer does, and `settings.json` keeps the change, on
       Windows.
 - [x] End-to-end test harness (WebdriverIO + Tauri service) in `e2e.yml`
-      (§10.2): 23 tests over 12 launches pass on Windows (the 20 of the
-      first version passed 3 runs in a row, 78–87 s; of the 3 added, the
-      rebinding tests passed 2 runs and the Escape-keeps-the-file test 1).
-      The macOS and Linux jobs have not run yet.
+      (§10.2): 26 tests over 13 launches pass on Windows, 99 s (the 20 of
+      the first version passed 3 runs in a row, 78–87 s; of the 6 added,
+      the rebinding and color-profile tests passed 2 runs and the
+      Escape-keeps-the-file test 1).
+      CI on `b5bef1e` passed on Linux and Windows, check and end-to-end
+      alike; its macOS jobs got no runner at first and passed on a re-run
+      (reported 2026-12-08).
 - [ ] Keep memory under the revised §8.1 budget while browsing, read 15 s
       after the last image. Tiles are built and used for formats decoded in
       Rust; formats the webview decodes swap in the original. Windows meets

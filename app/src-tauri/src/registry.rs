@@ -88,6 +88,7 @@ mod tests {
             orientation: 1,
             file_size,
             animated: false,
+            icc_profile: false,
         }
     }
 

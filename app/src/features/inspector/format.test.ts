@@ -252,6 +252,7 @@ describe('inspectorSections', () => {
       orientation: 1,
       fileSize: 4_200_000,
       animated: false,
+      iccProfile: false,
     },
     webviewNative: true,
   };
