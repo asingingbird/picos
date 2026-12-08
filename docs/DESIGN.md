@@ -707,7 +707,7 @@ bytes.
 
 | Metric | Target | Windows (P0 unless noted) | macOS (P0) |
 |---|---|---|---|
-| Installer size, without models | ≤ 15 MB | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
+| Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
 | Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
 | Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms |
 | Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms |
@@ -738,10 +738,15 @@ footprint, so picos held over 100 MB it no longer used. The app's
 returns them at once for about 5 ms per large allocation.
 
 The P0 test release also gives the Linux installers: `.deb` and `.rpm`
-are 4.8 MiB, but the AppImage is 79.3 MiB, over the installer budget. It
-bundles WebKitGTK, JavaScriptCore, and ICU, about 54 MiB compressed on
-their own, so no AppImage that bundles WebKitGTK can meet the budget;
-whether the budget covers the AppImage is **[to decide]**.
+are 4.8 MiB, but the AppImage is 79.3 MiB. It bundles WebKitGTK,
+JavaScriptCore, and ICU, about 54 MiB compressed on their own, so no
+AppImage that bundles WebKitGTK can meet the budget. **Decided:** the
+installer budget covers the `.deb`, `.rpm`, `.dmg`, NSIS, and MSI
+installers, not the AppImage. The AppImage stays as the download that
+runs on any distribution, such as Arch, which neither package serves, at
+the cost of its size on every download and update and of running the web
+engine it bundles (Ubuntu 22.04's WebKitGTK) rather than the
+distribution's.
 
 A Linux data point from a container on the Mac, in software rendering
 ([p0.md](perf/p0.md)), met the time and idle budgets and the one-image
@@ -791,7 +796,13 @@ is still to be measured.
 - Atomic writes (temporary file, then rename).
 - "Delete" moves files to the OS trash (`trash` crate) after a
   confirmation that names the file; its button starts focused, so Return
-  confirms and Escape cancels. A toast names the file afterwards.
+  confirms and Escape cancels. A toast names the file afterwards. Nothing
+  touches the file before the confirmation. On macOS the `trash` crate
+  asks Finder to move it (its default), so Finder's Put Back can restore
+  it; the cost is Finder's trash sound and a one-time macOS prompt to let
+  picos control Finder (Automation), and if that is refused the move fails
+  with a message. `NSFileManager`, the other method, needs no permission
+  but loses Put Back on some macOS versions; Finder was chosen.
 - Settings carry a schema version and migrate forward on load. Changes are
   saved 300 ms after the last one, and a pending change is saved before the
   window closes.
@@ -970,3 +981,5 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |
 | AVIF transport | The webview where it decodes AVIF / Rust everywhere | Rust everywhere, as the P1 roadmap item says; built in P1 (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
 | Two-finger trackpad scroll | Zoom (today, like the wheel) / pan, as in Preview | Open: see §6.1, item 5 |
+| macOS trash method | Ask Finder / `NSFileManager` | **Decided:** Finder, so Put Back works (§8.4) |
+| AppImage and the installer budget | Exempt / drop the AppImage | **Decided:** keep it, exempt from the 15 MB budget (§8.1) |

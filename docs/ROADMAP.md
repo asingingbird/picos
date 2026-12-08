@@ -154,8 +154,10 @@ Viewer:
       back, Explorer opened with the file selected, the file in the Recycle
       Bin); moving to the trash asks first (Return confirms, Escape keeps
       the file), and the end-to-end suite checks both answers on a
-      throwaway file. On macOS the `trash` crate asks Finder, which needs
-      Automation permission: on the Mac list.
+      throwaway file. On macOS picos asks Finder to move the file, so
+      Finder's Put Back works (decided over `NSFileManager`, DESIGN.md
+      §8.4); macOS asks once for permission to control Finder: on the Mac
+      list.
 - [x] Settings: theme, accent, canvas color, UI scale, update-check choice
       (§7.3, §8.3). The store, the appearance mapping, and the semver
       compare are unit-tested; the sheet was checked in Chromium in both

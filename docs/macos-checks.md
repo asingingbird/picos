@@ -42,7 +42,7 @@ Use a throwaway profile for every run so nothing lands in the real one:
 | ⌘, → Appearance → Dark while macOS is light (and the reverse) | The whole window, including the traffic-light area, turns dark | ROADMAP.md, P1, "Settings" item |
 | Change a setting, then quit at once with ⌘Q; reopen | The setting is kept (the save runs on window close; ⌘Q may skip it) | ROADMAP.md, P1, "Settings" item |
 | UI scale 130 % | Controls grow; the traffic lights stay centered on the 44 pt bar | DESIGN.md §7.3 |
-| ⌘⌫ on a throwaway copy, Return in the confirmation, the first time | Note exactly what macOS asks (the `trash` crate drives Finder, which needs Automation permission), whether the file reaches the Trash, and whether Finder's Put Back restores it. Then the same with the permission denied | ROADMAP.md, P1, "Copy image" item; a decision follows |
+| ⌘⌫ on a throwaway copy, Return in the confirmation, the first time | Nothing happens before Return; then macOS asks once whether picos may control Finder (picos asks Finder, decided for Put Back). Allowed: the file is in the Trash, with Finder's sound, and Put Back restores it. Refused (reset with `tccutil reset AppleEvents io.github.asingingbird.picos`, then refuse): the "couldn't move" message and the file stays | ROADMAP.md, P1, "Copy image" item |
 | ⌘, → Shortcuts: change Rotate Right to another key | The new key turns the image and `R` no longer does; ⌘ chords show as ⌘ | ROADMAP.md, P1, "Command palette" item |
 | ⌘C, then Preview → File → New from Clipboard; ⇧⌘C, then paste in TextEdit | The same image; the file's path | ROADMAP.md, P1, "Copy image" item |
 | ⌘K → "Show in Finder" | Finder opens with the file selected | ROADMAP.md, P1, "Copy image" item |
