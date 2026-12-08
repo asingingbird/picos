@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
+  import { trailingCropSteps } from './features/edit/crop';
   import { CropTool } from './features/edit/crop-tool.svelte';
   import CropStage from './features/edit/CropStage.svelte';
   import EditPanel from './features/edit/EditPanel.svelte';
@@ -108,6 +109,13 @@
   });
   const showFilmstrip = $derived(settings.value.filmstrip && !fullscreen && viewer.entries.length > 1);
   const showInspector = $derived(settings.value.inspector && !fullscreen);
+
+  // Prompts mounted outside the app (the update question) step aside for
+  // the info or edit panel at the right.
+  $effect(() => {
+    const panel = !fullscreen && (edit !== null || settings.value.inspector);
+    document.documentElement.style.setProperty('--side-panel', panel ? 'var(--inspector-width)' : '0px');
+  });
 
   function available(id: ActionId): boolean {
     // An open tool holds the image until Apply or Cancel.
@@ -236,8 +244,11 @@
 
   /** Leaves edit mode; the document keeps its operations for the next time. */
   function finishEditing(): void {
+    const open = tool;
+    const current = edit;
     tool = null;
     edit = null;
+    if (current) void putBack(open, current.image.id).catch(() => showToast(t('toast.editFailed')));
   }
 
   /**
@@ -257,15 +268,52 @@
     }
   }
 
-  /** Opens a tool on the image as edited so far, entering edit mode first if needed. */
+  /**
+   * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop
+   * tool opens on what its own last steps started from, so they are edited, not stacked.
+   */
   async function openTool(kind: EditTool['kind']): Promise<void> {
     if (!edit) await startEditing();
     if (!edit) return;
-    const { image } = edit;
-    tool =
-      kind === 'crop'
-        ? { kind, crop: new CropTool(image) }
-        : { kind, resize: new ResizeTool({ width: image.info.width, height: image.info.height }) };
+    if (kind === 'resize') {
+      const { width, height } = edit.image.info;
+      tool = { kind, resize: new ResizeTool({ width, height }) };
+      return;
+    }
+    const earlier = trailingCropSteps(edit.ops);
+    let state = edit;
+    try {
+      for (let step = 0; step < earlier.count; step++) state = await api.editUndo(state.image.id);
+    } catch {
+      showToast(t('toast.editFailed'));
+      return;
+    }
+    if (!edit) return;
+    edit = state;
+    tool = { kind, crop: new CropTool(state.image, earlier) };
+  }
+
+  /** Puts back the steps the crop tool `open` took back to open, when it closes without Apply. */
+  async function putBack(open: EditTool | null, id: number): Promise<EditState | null> {
+    let state: EditState | null = null;
+    if (open?.kind === 'crop') {
+      for (let step = 0; step < open.crop.reopened; step++) state = await api.editRedo(id);
+    }
+    return state;
+  }
+
+  /** Closes the open tool without applying it. */
+  async function cancelTool(): Promise<void> {
+    const open = tool;
+    const current = edit;
+    tool = null;
+    if (!current) return;
+    try {
+      const state = await putBack(open, current.image.id);
+      if (state && edit) edit = state;
+    } catch {
+      showToast(t('toast.editFailed'));
+    }
   }
 
   /** Adds what the open tool does to the document, then closes it; a failed change keeps it open. */
@@ -435,7 +483,10 @@
     try {
       await api.saveImage(current.image.id);
     } catch (error) {
-      showToast(t(errorKind(error) === 'unsupportedFormat' ? 'toast.saveUnsupported' : 'toast.saveFailed'));
+      const kind = errorKind(error);
+      const message: MessageKey =
+        kind === 'unsupportedFormat' ? 'toast.saveUnsupported' : kind === 'denied' ? 'toast.saveDenied' : 'toast.saveFailed';
+      showToast(t(message));
       return;
     }
     finishEditing();
@@ -476,7 +527,7 @@
     // A tool's number field keeps its keys, but Escape still cancels the tool.
     if (tool && event.key === 'Escape' && event.target instanceof HTMLInputElement) {
       event.preventDefault();
-      tool = null;
+      void cancelTool();
       return;
     }
     if (ownsKeys(event.target)) return;
@@ -487,7 +538,7 @@
     }
     if (tool && event.key === 'Escape') {
       event.preventDefault();
-      tool = null;
+      void cancelTool();
       return;
     }
     // Enter applies, except where it presses a button or picks a preset.
@@ -670,7 +721,7 @@
             onrevert={() => void changeEdit(api.editRevert)}
             ondone={finishEditing}
             onapply={() => void applyTool()}
-            oncancel={() => (tool = null)}
+            oncancel={() => void cancelTool()}
           />
         {:else if showInspector}
           <Inspector {image} />
@@ -722,7 +773,7 @@
         showToast(t('toast.exported', { name: fileName(path) }));
         void viewer.refreshFolder();
       }}
-      onfailed={() => showToast(t('toast.exportFailed'))}
+      onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'))}
     />
   {/if}
   {#if viewer.current}

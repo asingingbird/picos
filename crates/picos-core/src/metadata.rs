@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use exif::{DateTime, Exif, In, Tag, Value};
-use image::{ExtendedColorType, ImageDecoder, ImageReader};
+use image::{ExtendedColorType, ImageDecoder};
 use serde::Serialize;
 
 use crate::{Error, ImageFormat, Result, animation, avif, icc};
@@ -149,7 +149,7 @@ fn decoder_layout(
     } else {
         None
     };
-    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
+    let (decoder, profile) = crate::render::open_decoder(reader, format)?;
     let (color_type, bit_depth) = jpeg_layout.unwrap_or_else(|| {
         let stored = match decoder.original_color_type() {
             ExtendedColorType::Unknown(_) => decoder.color_type().into(),
@@ -158,11 +158,7 @@ fn decoder_layout(
         layout(stored)
     });
     // A damaged profile costs only its name, not the rest of the metadata.
-    let color_profile = decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .and_then(|profile| icc::profile_description(&profile));
+    let color_profile = profile.and_then(|profile| icc::profile_description(&profile));
     Ok((color_type, bit_depth, color_profile))
 }
 

@@ -42,6 +42,17 @@
     open = false;
     onconfirm();
   }
+
+  /**
+   * Return confirms from the check box too, as in macOS alerts (a check box
+   * itself ignores Return); the buttons keep their own Return.
+   */
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter') return;
+    if (!(event.target instanceof Element && event.target.closest('[role="checkbox"]'))) return;
+    event.preventDefault();
+    confirm();
+  }
 </script>
 
 <!-- An alert that asks before an action (DESIGN.md §7.4): title, one line
@@ -49,7 +60,7 @@
 <AlertDialog.Root bind:open>
   <AlertDialog.Portal>
     <AlertDialog.Overlay class="picos-alert-overlay" />
-    <AlertDialog.Content class="picos-alert" bind:ref={content} onOpenAutoFocus={focusConfirm}>
+    <AlertDialog.Content class="picos-alert" bind:ref={content} onOpenAutoFocus={focusConfirm} {onkeydown}>
       <AlertDialog.Title level={2} class="picos-alert-title">{title}</AlertDialog.Title>
       <AlertDialog.Description class="picos-alert-description">{description}</AlertDialog.Description>
       {#if children}<div class="extra">{@render children()}</div>{/if}

@@ -1,9 +1,18 @@
 //! Reading ICC color profiles: their description (ICC.1:2001-04 § 6.5.17
-//! for version 2, ICC.1:2022 § 10.15 for version 4) and the header fields
-//! that say which pixels they describe (ICC.1:2022 § 7.2).
+//! for version 2, ICC.1:2022 § 10.15 for version 4), the header fields
+//! that say which pixels they describe (ICC.1:2022 § 7.2), and the profile
+//! a TIFF file embeds.
+
+use std::io::{self, Read, Seek, SeekFrom};
 
 /// Offset of the tag table, right after the 128-byte profile header.
 const TAG_TABLE: usize = 128;
+
+/// The TIFF tag that holds an embedded ICC profile (TIFF/EP, ICC.1 Annex B).
+const TIFF_ICC_PROFILE: u16 = 34_675;
+
+/// Larger than any real profile; a count past it means a damaged file.
+const MAX_TIFF_PROFILE: usize = 64 << 20;
 
 /// Whether `profile` describes the RGB pixels of an image: an input,
 /// display, output, or color space profile with RGB data. picos embeds such
@@ -91,6 +100,77 @@ fn localized_description(tag: &[u8]) -> Option<String> {
 fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
     let field = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(field.try_into().ok()?))
+}
+
+/// The profile in the ICCProfile entry of the first IFD of the TIFF file
+/// `reader` holds, read directly: the `image` crate (0.25.10, `tiff`
+/// 0.11.3) reads it back wrong unless it is a single byte, for picos's own
+/// TIFF copies too, while other readers such as Pillow read them right.
+/// `None` for BigTIFF, damaged files, and files without one. Leaves
+/// `reader` at the start of the file.
+pub(crate) fn tiff_profile<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let profile = read_tiff_profile(reader);
+    reader.rewind()?;
+    Ok(profile)
+}
+
+fn read_tiff_profile(reader: &mut (impl Read + Seek)) -> Option<Vec<u8>> {
+    let mut header = [0; 8];
+    reader.rewind().ok()?;
+    reader.read_exact(&mut header).ok()?;
+    let big = match &header[..2] {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let u16_of = |bytes: &[u8]| {
+        let pair = [bytes[0], bytes[1]];
+        if big {
+            u16::from_be_bytes(pair)
+        } else {
+            u16::from_le_bytes(pair)
+        }
+    };
+    let u32_of = |bytes: &[u8]| {
+        let quad = [bytes[0], bytes[1], bytes[2], bytes[3]];
+        if big {
+            u32::from_be_bytes(quad)
+        } else {
+            u32::from_le_bytes(quad)
+        }
+    };
+    // 43 would be BigTIFF, whose entries are laid out differently.
+    if u16_of(&header[2..4]) != 42 {
+        return None;
+    }
+    reader
+        .seek(SeekFrom::Start(u64::from(u32_of(&header[4..]))))
+        .ok()?;
+    let mut count = [0; 2];
+    reader.read_exact(&mut count).ok()?;
+    let mut entries = vec![0; usize::from(u16_of(&count)) * 12];
+    reader.read_exact(&mut entries).ok()?;
+    let (entries, _) = entries.as_chunks::<12>();
+    let entry = entries
+        .iter()
+        .find(|entry| u16_of(&entry[..2]) == TIFF_ICC_PROFILE)?;
+    // BYTE or UNDEFINED: one byte per value.
+    if !matches!(u16_of(&entry[2..4]), 1 | 7) {
+        return None;
+    }
+    let length = usize::try_from(u32_of(&entry[4..8])).ok()?;
+    if length <= 4 {
+        return Some(entry[8..8 + length].to_vec());
+    }
+    if length > MAX_TIFF_PROFILE {
+        return None;
+    }
+    reader
+        .seek(SeekFrom::Start(u64::from(u32_of(&entry[8..]))))
+        .ok()?;
+    let mut profile = vec![0; length];
+    reader.read_exact(&mut profile).ok()?;
+    Some(profile)
 }
 
 #[cfg(test)]
@@ -265,5 +345,51 @@ pub(crate) mod tests {
         let mut tag = localized(&[(b"en", b"US", "Display P3")]);
         tag[24..28].copy_from_slice(&5000u32.to_be_bytes());
         assert_eq!(profile_description(&profile(&[(b"desc", tag)])), None);
+    }
+
+    /// A big-endian TIFF header and IFD0 holding `entries` (tag, type,
+    /// count, value or offset), followed by `data`.
+    fn tiff(entries: &[(u16, u16, u32, [u8; 4])], data: &[u8]) -> Vec<u8> {
+        let mut tiff = b"MM\0\x2a\0\0\0\x08".to_vec();
+        tiff.extend_from_slice(&u16::try_from(entries.len()).unwrap().to_be_bytes());
+        for (tag, kind, count, value) in entries {
+            tiff.extend_from_slice(&tag.to_be_bytes());
+            tiff.extend_from_slice(&kind.to_be_bytes());
+            tiff.extend_from_slice(&count.to_be_bytes());
+            tiff.extend_from_slice(value);
+        }
+        tiff.extend_from_slice(&[0; 4]);
+        tiff.extend_from_slice(data);
+        tiff
+    }
+
+    #[test]
+    fn tiff_profiles_come_from_the_first_ifd_in_either_byte_order() {
+        use std::io::Cursor;
+
+        let read = |bytes: Vec<u8>| {
+            let mut reader = Cursor::new(bytes);
+            let profile = tiff_profile(&mut reader).unwrap();
+            assert_eq!(reader.position(), 0, "left where it started");
+            profile
+        };
+        // Behind the IFD: header 8, count 2, two entries 24, next IFD 4.
+        let offset = 8 + 2 + 2 * 12 + 4_u32;
+        let width = (256, 3, 1, [0, 6, 0, 0]);
+        let stored = tiff(
+            &[width, (TIFF_ICC_PROFILE, 7, 6, offset.to_be_bytes())],
+            b"abcdef",
+        );
+        assert_eq!(read(stored).as_deref(), Some(&b"abcdef"[..]));
+        // Four bytes or fewer sit in the entry itself.
+        let inline = tiff(&[(TIFF_ICC_PROFILE, 1, 3, *b"xyz\0")], b"");
+        assert_eq!(read(inline).as_deref(), Some(&b"xyz"[..]));
+
+        assert_eq!(read(tiff(&[width], b"")), None);
+        // A profile as SHORTs, one past the end of the file, and BigTIFF.
+        assert_eq!(read(tiff(&[(TIFF_ICC_PROFILE, 3, 1, [0; 4])], b"")), None);
+        let past_end = tiff(&[(TIFF_ICC_PROFILE, 7, 100, 18_u32.to_be_bytes())], b"");
+        assert_eq!(read(past_end), None);
+        assert_eq!(read(b"MM\0\x2b\0\x08\0\0\0\0\0\0\0\0\0\x10".to_vec()), None);
     }
 }

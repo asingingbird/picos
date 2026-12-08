@@ -28,7 +28,8 @@
     /** The edits in effect; none outside edit mode. */
     ops: readonly EditOp[];
     onexported: (path: string) => void;
-    onfailed: () => void;
+    /** The command's error, for the message to show. */
+    onfailed: (error: unknown) => void;
   }
 
   let { open = $bindable(), image, source, ops, onexported, onfailed }: Props = $props();
@@ -66,8 +67,8 @@
       await api.exportImage(image.id, path, { format, quality, keepMetadata: keepMetadata && carriesMetadata });
       open = false;
       onexported(path);
-    } catch {
-      onfailed();
+    } catch (error) {
+      onfailed(error);
     } finally {
       busy = false;
     }

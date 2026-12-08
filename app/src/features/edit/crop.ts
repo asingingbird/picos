@@ -5,6 +5,8 @@
  * result to whole pixels (`picos_core::edit::Area::crop`).
  */
 
+import type { EditOp } from '../../lib/ipc/api';
+
 export interface Size {
   width: number;
   height: number;
@@ -59,6 +61,42 @@ export function straightenScale(image: Size, degrees: number): number {
   const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
   const { width: w, height: h } = image;
   return Math.min(w / (w * cos + h * sin), h / (w * sin + h * cos));
+}
+
+/** The whole pixels `straightened_size` in Rust keeps of `image` straightened by `tenths`. */
+export function straightenedSize(image: Size, tenths: number): Size {
+  const scale = straightenScale(image, tenths / 10);
+  return {
+    width: Math.max(1, Math.floor(image.width * scale)),
+    height: Math.max(1, Math.floor(image.height * scale)),
+  };
+}
+
+/** What the crop tool added last, which opening it again takes back to show (`trailingCropSteps`). */
+export interface CropSteps {
+  /** How many of the last operations are the crop tool's: none, a straightening or a crop, or both. */
+  count: 0 | 1 | 2;
+  tenths: number;
+  crop: Extract<EditOp, { kind: 'crop' }> | null;
+}
+
+export const NO_CROP_STEPS: CropSteps = { count: 0, tenths: 0, crop: null };
+
+/**
+ * The crop tool's steps at the end of `ops`, so opening it again edits them
+ * instead of straightening and cropping what they made (which would resample
+ * the image twice).
+ */
+export function trailingCropSteps(ops: readonly EditOp[]): CropSteps {
+  const last = ops.at(-1);
+  const before = ops.at(-2);
+  if (last?.kind === 'crop') {
+    return before?.kind === 'straighten'
+      ? { count: 2, tenths: before.tenths, crop: last }
+      : { count: 1, tenths: 0, crop: last };
+  }
+  if (last?.kind === 'straighten') return { count: 1, tenths: last.tenths, crop: null };
+  return NO_CROP_STEPS;
 }
 
 /** The largest rectangle of `aspect` (width ÷ height) inside `bounds`, centered. */

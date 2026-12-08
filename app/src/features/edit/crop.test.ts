@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { dragRect, fitAspect, presetAspect, straightenScale, type Rect } from './crop';
+import type { EditOp, OpenedImage } from '../../lib/ipc/api';
+import { CropTool } from './crop-tool.svelte';
+import { dragRect, fitAspect, presetAspect, straightenScale, trailingCropSteps, type Rect } from './crop';
 
 const bounds = { width: 400, height: 300 };
 const start: Rect = { x: 100, y: 100, width: 200, height: 100 };
@@ -62,5 +64,49 @@ describe('dragRect', () => {
     expect(dragRect(start, 'e', 40, 0, bounds, 2, 10)).toEqual({ x: 100, y: 90, width: 240, height: 120 });
     // It grows only as far as the image allows on both sides of that center.
     expect(dragRect(start, 's', 0, 500, bounds, 2, 10)).toEqual({ x: 0, y: 100, width: 400, height: 200 });
+  });
+});
+
+describe('trailingCropSteps', () => {
+  const turn: EditOp = { kind: 'rotate90', turns: 1 };
+  const straighten: EditOp = { kind: 'straighten', tenths: -35 };
+  const crop = { kind: 'crop', x: 10, y: 20, width: 300, height: 200 } as const;
+
+  it('takes the straightening and the crop the tool added together', () => {
+    expect(trailingCropSteps([turn, straighten, crop])).toEqual({ count: 2, tenths: -35, crop });
+    expect(trailingCropSteps([straighten, turn, crop])).toEqual({ count: 1, tenths: 0, crop });
+    expect(trailingCropSteps([turn, straighten])).toEqual({ count: 1, tenths: -35, crop: null });
+  });
+
+  it('takes nothing when something else came last', () => {
+    expect(trailingCropSteps([])).toEqual({ count: 0, tenths: 0, crop: null });
+    expect(trailingCropSteps([straighten, crop, turn]).count).toBe(0);
+  });
+});
+
+describe('CropTool', () => {
+  const image = (width: number, height: number): OpenedImage => ({
+    id: 1,
+    path: 'photo.jpg',
+    name: 'photo.jpg',
+    info: { format: 'jpeg', width, height, orientation: 1, fileSize: 1, animated: false, iccProfile: false },
+    webviewNative: true,
+  });
+
+  it('opens again on the crop it made, coming out at the same size', () => {
+    for (const tenths of [0, 35, -120]) {
+      const crop = { kind: 'crop', x: 103, y: 41, width: 1601, height: 997 } as const;
+      const tool = new CropTool(image(4000, 3000), { count: tenths ? 2 : 1, tenths, crop });
+      expect(tool.tenths).toBe(tenths);
+      expect(tool.reopened).toBe(tenths ? 2 : 1);
+      expect(tool.outputSize).toEqual({ width: 1601, height: 997 });
+      expect(tool.changed).toBe(true);
+    }
+  });
+
+  it('starts on the whole image when there is nothing to reopen', () => {
+    const tool = new CropTool(image(400, 300));
+    expect([tool.reopened, tool.tenths, tool.changed]).toEqual([0, 0, false]);
+    expect(tool.rect).toEqual({ x: 0, y: 0, width: 400, height: 300 });
   });
 });

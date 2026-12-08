@@ -15,6 +15,7 @@ export const en = {
   'viewer.position': '{index} of {total}',
   'error.unsupportedFormat': 'picos can’t open this kind of file yet.',
   'error.io': 'The file couldn’t be read.',
+  'error.denied': 'picos isn’t allowed to open this file.',
   'error.decode': 'This image appears to be damaged.',
   'error.internal': 'Something went wrong.',
   'error.noImages': 'This folder has no images picos can open.',
@@ -235,6 +236,8 @@ export const en = {
   'toast.exportFailed': 'Couldn’t export the image.',
   'toast.saved': '“{name}” saved',
   'toast.saveFailed': 'Couldn’t save the image.',
+  'toast.saveDenied': 'Couldn’t replace the file. Another app may have it open, or it can’t be changed.',
+  'toast.exportDenied': 'Couldn’t write there. Another app may have that file open, or the folder can’t be changed.',
   'toast.saveUnsupported': 'picos can’t save this kind of file. Export a copy instead.',
 } as const;
 

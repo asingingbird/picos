@@ -330,7 +330,9 @@ sequenceDiagram
    - Every JPEG and PNG that Rust encodes (display renditions, the full
      image, tiles, and thumbnails) embeds the source file's profile when it
      describes RGB pixels (`render::Decoded`). Gray and CMYK profiles do
-     not fit the 8-bit RGB copy and are dropped.
+     not fit the 8-bit RGB copy and are dropped. A TIFF's profile is read
+     by picos itself (`icc::tiff_profile`): the `image` crate (0.25.10)
+     reads it back wrong, so tagged TIFFs showed as sRGB until 2026-12-08.
    - On Linux a still WebP with such a profile is decoded in Rust, like
      TIFF (`ImageInfo::webview_native`), and its renditions carry the
      profile to WebKitGTK as JPEG or PNG.
@@ -410,8 +412,14 @@ sequenceDiagram
   only after a confirmation, which a "Don't ask again until picos quits"
   box turns off for the session. Every write goes to a temporary file in
   the same directory and is then renamed over the target, so a crash never
-  leaves a half-written file. After Save, picos opens the file again, out
-  of edit mode.
+  leaves a half-written file. A new file gets ordinary permissions; a
+  replaced one keeps its permissions, its creation date (Windows, macOS),
+  and its extended attributes (macOS, Linux), which hold Finder tags and
+  comments (`write_image_file`). When the OS refuses the write (on
+  Windows a file open in another app or marked read-only, on macOS a
+  locked file, anywhere a folder that can't be written), picos says so
+  instead of showing a generic failure. After Save, picos opens the file
+  again, out of edit mode.
 - **Metadata.** Copies keep EXIF and XMP by default (EXIF through the
   encoders of the `image` crate, XMP added with `img-parts`), tagged
   upright because the pixels are, and without the EXIF thumbnail, which
@@ -444,6 +452,9 @@ sequenceDiagram
   centered rectangle with the image's proportions. Enter or Apply adds the
   straightening and the crop together (`edit_crop`; a step that changes
   nothing is left out), and `Esc` or Cancel leaves the document as it was.
+  Opening the tool again right after takes those steps back and shows
+  them, so they are changed rather than stacked (which would resample
+  twice); Cancel puts them back as they were.
   The UI sends the crop as fractions of the straightened image and Rust
   rounds it to pixels, so both always agree on the size.
 

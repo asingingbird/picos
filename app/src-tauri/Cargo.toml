@@ -28,6 +28,11 @@ tempfile.workspace = true
 thiserror.workspace = true
 trash.workspace = true
 
+# Extended attributes (Finder tags and comments on macOS) of a file Save
+# replaces, copied to the new file.
+[target.'cfg(unix)'.dependencies]
+xattr.workspace = true
+
 [features]
 # Compiles the embedded WebDriver server for the end-to-end tests into test
 # builds only: `bun tauri build --debug --no-bundle --features e2e`.

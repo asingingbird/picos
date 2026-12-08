@@ -1,8 +1,10 @@
 //! Export and Save (DESIGN.md §6.2): the image as edited, written to a new
 //! file or over the one it was made from. Every write goes to a temporary
 //! file in the target's folder that is then renamed over the target, so a
-//! crash never leaves a half-written file (`profile::write_atomically`).
+//! crash never leaves a half-written file (`write_image_file`).
 
+use std::fs::{self, File, Metadata};
+use std::io::{self, Write};
 use std::path::Path;
 
 use picos_core::ImageFormat;
@@ -11,7 +13,6 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
-use crate::profile::write_atomically;
 use crate::registry::{Entry, Registry};
 
 /// Writes the image `id`, a file or an edited version of one, to `path`
@@ -27,7 +28,7 @@ pub async fn export_image<R: Runtime>(
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = encoded(&entry, options, &app.state::<Edits>())?;
-        write_atomically(Path::new(&path), &bytes)?;
+        write_image_file(Path::new(&path), &bytes)?;
         Ok(())
     })
     .await?
@@ -52,10 +53,87 @@ pub async fn save_image<R: Runtime>(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = encoded(&entry, options, &app.state::<Edits>())?;
-        write_atomically(&entry.path, &bytes)?;
+        write_image_file(&entry.path, &bytes)?;
         Ok(())
     })
     .await?
+}
+
+/// Writes `bytes` to `path` through a temporary file in the same folder
+/// that is flushed and then renamed over `path`. Unlike the app's own
+/// files (`profile::write_atomically`), the result is a file the user
+/// sees: a new one gets the permissions any new file gets (a temporary
+/// file is the owner's alone), and one that replaces a file keeps what
+/// describes that file rather than its pixels: its permissions, its
+/// creation date where the OS records one, and on macOS and Linux its
+/// extended attributes, which hold Finder tags and comments. Attributes
+/// the new file cannot take (a file system without them, privileged
+/// names) are left behind.
+fn write_image_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let replaced = fs::metadata(path).ok();
+    // Only Unix has permissions to set here.
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    if replaced.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        // Narrowed by the umask, as for any new file.
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(folder)?;
+    file.write_all(bytes)?;
+    if let Some(replaced) = &replaced {
+        keep_attributes(replaced, path, file.as_file(), file.path())?;
+    }
+    file.as_file().sync_all()?;
+    let file = file.persist(path).map_err(|error| error.error)?;
+    if let Some(replaced) = &replaced {
+        keep_creation_date(replaced, &file);
+    }
+    Ok(())
+}
+
+/// Gives the new file at `new_path` the permissions and extended
+/// attributes of the file at `path`, which `replaced` describes.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn keep_attributes(
+    replaced: &Metadata,
+    path: &Path,
+    new: &File,
+    new_path: &Path,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        // Exactly as they were: unlike a mode given at creation, this is
+        // not narrowed by the umask.
+        new.set_permissions(replaced.permissions())?;
+        if let Ok(names) = xattr::list(path) {
+            for name in names {
+                if let Ok(Some(value)) = xattr::get(path, &name) {
+                    let _ = xattr::set(new_path, &name, &value);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Gives `file` the creation date `replaced` records, where the OS keeps
+/// one; the image is saved either way.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+fn keep_creation_date(replaced: &Metadata, file: &File) {
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Ok(created) = replaced.created() {
+        #[cfg(target_os = "macos")]
+        use std::os::macos::fs::FileTimesExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileTimesExt;
+        let _ = file.set_times(fs::FileTimes::new().set_created(created));
+    }
 }
 
 /// What `entry` shows, encoded as `options` say. A JPEG that is only turned
@@ -205,5 +283,68 @@ mod tests {
             let mean = total / shown.as_raw().len() as f64;
             assert!(mean <= tolerance, "{format:?}: off by {mean:.2} on average");
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn replacing_a_file_keeps_its_creation_date() {
+        #[cfg(target_os = "macos")]
+        use std::os::macos::fs::FileTimesExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileTimesExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let created =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        let file = File::create(&path).unwrap();
+        file.set_times(fs::FileTimes::new().set_created(created))
+            .unwrap();
+        drop(file);
+
+        write_image_file(&path, b"new pixels").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new pixels");
+        assert_eq!(fs::metadata(&path).unwrap().created().unwrap(), created);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn written_files_get_ordinary_or_the_replaced_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let dir = tempfile::tempdir().unwrap();
+        // A new file is like any other new file, whatever the umask.
+        let ordinary = dir.path().join("ordinary");
+        File::create(&ordinary).unwrap();
+        let copy = dir.path().join("copy.jpg");
+        write_image_file(&copy, b"copy").unwrap();
+        assert_eq!(mode(&copy), mode(&ordinary));
+
+        // A replaced file keeps its exact permissions, group write included.
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o664)).unwrap();
+        write_image_file(&copy, b"saved").unwrap();
+        assert_eq!(
+            (fs::read(&copy).unwrap(), mode(&copy)),
+            (b"saved".to_vec(), 0o664)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_files_keep_their_extended_attributes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tagged.jpg");
+        fs::write(&path, b"old").unwrap();
+        // `user.` names work on Linux and macOS alike.
+        if xattr::set(&path, "user.picos.test", b"kept").is_err() {
+            eprintln!("skipped: this file system has no extended attributes");
+            return;
+        }
+        write_image_file(&path, b"new").unwrap();
+        assert_eq!(
+            xattr::get(&path, "user.picos.test").unwrap().as_deref(),
+            Some(&b"kept"[..])
+        );
     }
 }

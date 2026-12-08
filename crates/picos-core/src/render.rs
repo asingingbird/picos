@@ -71,17 +71,32 @@ pub fn decode_file(path: &Path) -> Result<Decoded> {
                 .map(<[u8]>::to_vec),
         });
     }
-    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
+    let (mut decoder, icc_profile) = open_decoder(reader, format)?;
     let orientation = decoder.orientation()?;
-    // A damaged profile costs only the colors, not the image.
-    let icc_profile = decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .filter(|profile| icc::describes_rgb(profile));
+    let icc_profile = icc_profile.filter(|profile| icc::describes_rgb(profile));
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(Decoded { image, icc_profile })
+}
+
+/// A decoder for the image file `reader` holds (not AVIF), and the ICC
+/// profile the file embeds: a TIFF's read directly (`icc::tiff_profile`),
+/// any other by the decoder. A damaged profile counts as none.
+pub(crate) fn open_decoder(
+    mut reader: BufReader<File>,
+    format: ImageFormat,
+) -> Result<(impl ImageDecoder, Option<Vec<u8>>)> {
+    let tiff = if format == ImageFormat::Tiff {
+        Some(icc::tiff_profile(&mut reader)?)
+    } else {
+        None
+    };
+    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
+    let profile = match tiff {
+        Some(profile) => profile,
+        None => decoder.icc_profile().ok().flatten(),
+    };
+    Ok((decoder, profile))
 }
 
 /// The largest size inside `max_width` × `max_height` with the aspect ratio

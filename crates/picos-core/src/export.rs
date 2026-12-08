@@ -721,17 +721,12 @@ mod tests {
         assert!(text.contains(r#"tiff:Orientation="16""#), "{text}");
     }
 
-    /// The EXIF, XMP, and ICC profile in encoded `bytes`.
+    /// The EXIF, XMP, and ICC profile in encoded `bytes`, read as picos
+    /// reads them when it opens the copy.
     fn read_back(dir: &Path, bytes: &[u8]) -> (Embedded, Option<Vec<u8>>) {
         let path = dir.join("copy");
         std::fs::write(&path, bytes).unwrap();
-        let mut decoder = ImageReader::open(&path)
-            .unwrap()
-            .with_guessed_format()
-            .unwrap()
-            .into_decoder()
-            .unwrap();
-        let icc = decoder.icc_profile().unwrap();
+        let icc = decode_file(&path).unwrap().icc_profile;
         (read_embedded(&path).unwrap(), icc)
     }
 
@@ -785,25 +780,8 @@ mod tests {
             options(ExportFormat::Tiff, true),
         )
         .unwrap();
-        let (copied, _) = read_back(dir.path(), &tiff);
-        assert_eq!(copied.exif, None);
-        // image 0.25.10 reads TIFF profiles back wrong (Pillow reads this
-        // one right), so the test reads the ICCProfile entry itself.
-        assert_eq!(tiff_entry(&tiff, 34_675), Some(&icc[..]));
-    }
-
-    /// The data of IFD0's entry `tag` in a little-endian TIFF file, when
-    /// it holds more than fits in the entry.
-    fn tiff_entry(tiff: &[u8], tag: u16) -> Option<&[u8]> {
-        let ifd = read_u32(tiff, 4, false)? as usize;
-        let entries = usize::from(read_u16(tiff, ifd, false)?);
-        (0..entries).find_map(|index| {
-            let entry = ifd + 2 + index * 12;
-            (read_u16(tiff, entry, false)? == tag).then_some(())?;
-            let count = read_u32(tiff, entry + 4, false)? as usize;
-            let at = read_u32(tiff, entry + 8, false)? as usize;
-            tiff.get(at..at + count)
-        })
+        let (copied, profile) = read_back(dir.path(), &tiff);
+        assert_eq!((copied.exif, profile.as_ref()), (None, Some(&icc)));
     }
 
     #[test]

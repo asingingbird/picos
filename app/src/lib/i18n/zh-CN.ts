@@ -17,6 +17,7 @@ export const zhCN: Messages = {
   'viewer.position': '第 {index} 张，共 {total} 张',
   'error.unsupportedFormat': 'picos 暂时无法打开这种文件。',
   'error.io': '无法读取该文件。',
+  'error.denied': 'picos 无权打开此文件。',
   'error.decode': '这张图片似乎已损坏。',
   'error.internal': '出现了问题。',
   'error.noImages': '此文件夹中没有 picos 能打开的图片。',
@@ -237,5 +238,7 @@ export const zhCN: Messages = {
   'toast.exportFailed': '无法导出图片。',
   'toast.saved': '已存储“{name}”',
   'toast.saveFailed': '无法存储图片。',
+  'toast.saveDenied': '无法替换该文件。可能有其他应用正在使用它，或该文件不允许更改。',
+  'toast.exportDenied': '无法写入该位置。可能有其他应用正在使用该文件，或该文件夹不允许更改。',
   'toast.saveUnsupported': 'picos 无法存储此类文件。请导出副本。',
 };

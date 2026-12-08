@@ -44,6 +44,13 @@ impl Serialize for CommandError {
             Self::Core(picos_core::Error::UnsupportedFormat) | Self::NotWritable(_) => {
                 "unsupportedFormat"
             }
+            // Read-only files and folders, and on Windows a file another
+            // app holds open, which cannot be replaced.
+            Self::Core(picos_core::Error::Io(error)) | Self::Io(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                "denied"
+            }
             Self::Core(picos_core::Error::Io(_))
             | Self::Io(_)
             | Self::Reveal(tauri_plugin_opener::Error::Io(_))
@@ -184,4 +191,31 @@ pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    use super::*;
+
+    fn kind(error: CommandError) -> String {
+        serde_json::to_value(error).unwrap()["kind"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn refused_access_is_told_apart_from_other_io_errors() {
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        assert_eq!(kind(CommandError::Io(denied())), "denied");
+        assert_eq!(kind(picos_core::Error::Io(denied()).into()), "denied");
+        assert_eq!(
+            kind(CommandError::Io(Error::from(ErrorKind::NotFound))),
+            "io"
+        );
+        let format = picos_core::ImageFormat::Gif;
+        assert_eq!(kind(CommandError::NotWritable(format)), "unsupportedFormat");
+    }
 }

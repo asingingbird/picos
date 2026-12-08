@@ -2,8 +2,8 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
+use image::ImageDecoder;
 use image::metadata::Orientation;
-use image::{ImageDecoder, ImageReader};
 use serde::Serialize;
 
 use crate::{Error, ImageFormat, Result, animation, avif, icc};
@@ -61,14 +61,8 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
         let profile = avif::icc_profile(&data).is_some_and(icc::describes_rgb);
         (header.orientation, (header.width, header.height), profile)
     } else {
-        let mut decoder =
-            ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
-        // A damaged profile counts as none, as it does when decoding.
-        let profile = decoder
-            .icc_profile()
-            .ok()
-            .flatten()
-            .is_some_and(|profile| icc::describes_rgb(&profile));
+        let (mut decoder, profile) = crate::render::open_decoder(reader, format)?;
+        let profile = profile.is_some_and(|profile| icc::describes_rgb(&profile));
         (decoder.orientation()?, decoder.dimensions(), profile)
     };
     let (width, height) = if swaps_axes(orientation) {
@@ -280,6 +274,29 @@ pub(crate) mod tests {
                 .unwrap()
                 .icc_profile
         );
+    }
+
+    #[test]
+    fn tiff_profiles_are_read_whole() {
+        use image::ImageEncoder;
+        use image::codecs::tiff::TiffEncoder;
+
+        use crate::icc::tests::rgb_profile;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p3.tiff");
+        let icc = rgb_profile("Display P3");
+        let mut encoder = TiffEncoder::new(std::fs::File::create(&path).unwrap());
+        encoder.set_icc_profile(icc.clone()).unwrap();
+        DynamicImage::ImageRgb8(RgbImage::from_pixel(6, 4, image::Rgb([9, 80, 200])))
+            .write_with_encoder(encoder)
+            .unwrap();
+
+        assert!(probe_file(&path).unwrap().icc_profile);
+        let decoded = crate::render::decode_file(&path).unwrap();
+        assert_eq!(decoded.icc_profile, Some(icc));
+        let metadata = crate::metadata::read_metadata(&path).unwrap();
+        assert_eq!(metadata.color_profile.as_deref(), Some("Display P3"));
     }
 
     #[test]

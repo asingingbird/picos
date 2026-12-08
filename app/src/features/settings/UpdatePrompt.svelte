@@ -26,15 +26,20 @@
 </section>
 
 <style>
+  /* Beside the info or edit panel (`--side-panel`, set by App.svelte) when
+     the window has room for both, over it otherwise. */
   .prompt {
+    --prompt-width: min(calc(340px * var(--ui-scale)), 100vw - 2 * var(--space-3));
     position: fixed;
     top: calc(var(--titlebar-height) + var(--space-3));
-    right: var(--space-3);
+    right: calc(
+      var(--space-3) + min(var(--side-panel, 0px), 100vw - var(--prompt-width) - 2 * var(--space-3))
+    );
     z-index: 40;
     display: grid;
     grid-template-columns: auto 1fr;
     gap: var(--space-3);
-    width: min(calc(340px * var(--ui-scale)), 100vw - 2 * var(--space-3));
+    width: var(--prompt-width);
     padding: var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-popover);

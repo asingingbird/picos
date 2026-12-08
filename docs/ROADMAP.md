@@ -230,7 +230,8 @@ a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
       The crop tool (`C`): handles, free / original / square / 16:9 /
       4:3 / 3:2 / 5:4 in either orientation, and a ±45° straighten slider
       previewed live; `Op::Straighten` keeps the largest rectangle with
-      the image's proportions.
+      the image's proportions. Reopening it edits its last steps instead
+      of stacking new ones.
 - [x] Resize by pixels, percent, or long edge with filter choice
       (`Mod+Alt+I`).
 - [x] Export dialog (format, quality, metadata) and "Save" with confirmation.
@@ -240,7 +241,9 @@ a folder of 50 JPEGs at 24 MP; end-to-end smoke tests pass in CI.
       Save (`Mod+S`) asks before replacing the file, until the user ticks
       "Don't ask again until picos quits".
 - [x] Atomic writes; lossless rotation for JPEGs through the EXIF tag.
-      Both commands write through `write_atomically`. A JPEG only turned
+      Both commands write through `write_image_file`, which keeps a
+      replaced file's permissions, creation date, and extended attributes
+      (Finder tags and comments). A JPEG only turned
       and flipped, kept as a JPEG with its metadata, is re-tagged with its
       scan untouched; EXIF without an orientation entry is encoded again
       instead of rebuilt.

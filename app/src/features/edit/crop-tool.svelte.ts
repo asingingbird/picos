@@ -3,11 +3,25 @@
  * draws and drags `rect`; the edit panel sets the preset and straightening.
  */
 import type { Area, OpenedImage } from '../../lib/ipc/api';
-import { fitAspect, presetAspect, straightenScale, type PresetId, type Rect, type Size } from './crop';
+import {
+  fitAspect,
+  NO_CROP_STEPS,
+  presetAspect,
+  straightenedSize,
+  type CropSteps,
+  type PresetId,
+  type Rect,
+  type Size,
+} from './crop';
 
 export class CropTool {
-  /** The image being cropped: the edit's current state. */
+  /** The image being cropped: the edit's state before the crop tool's last steps. */
   readonly image: OpenedImage;
+  /**
+   * How many crop tool steps were taken back to open it on what they
+   * started from; Cancel puts them back.
+   */
+  readonly reopened: number;
   /** Straightening, in tenths of a degree clockwise. */
   tenths = $state(0);
   preset = $state<PresetId>('free');
@@ -16,9 +30,19 @@ export class CropTool {
   /** The part to keep, in pixels of the image. */
   rect = $state<Rect>({ x: 0, y: 0, width: 0, height: 0 });
 
-  constructor(image: OpenedImage) {
+  /** Opens on `image`, starting from `earlier`: the crop tool's steps taken back to show it. */
+  constructor(image: OpenedImage, earlier: CropSteps = NO_CROP_STEPS) {
     this.image = image;
+    this.reopened = earlier.count;
     this.reset();
+    this.tenths = earlier.tenths;
+    const crop = earlier.crop;
+    if (crop) {
+      // The crop was in pixels of the straightened image, which has these proportions.
+      const limit = straightenedSize(this.size, earlier.tenths);
+      const [across, down] = [this.size.width / limit.width, this.size.height / limit.height];
+      this.rect = { x: crop.x * across, y: crop.y * down, width: crop.width * across, height: crop.height * down };
+    }
   }
 
   get size(): Size {
@@ -38,11 +62,7 @@ export class CropTool {
 
   /** The size the crop comes out at: `picos_core::edit::Area::crop` on the straightened size. */
   get outputSize(): Size {
-    const scale = straightenScale(this.size, this.tenths / 10);
-    const limit = {
-      width: Math.max(1, Math.floor(this.size.width * scale)),
-      height: Math.max(1, Math.floor(this.size.height * scale)),
-    };
+    const limit = straightenedSize(this.size, this.tenths);
     const area = this.area;
     const span = (start: number, length: number, limit: number) => {
       const first = clamp(Math.round(start * limit), 0, limit - 1);

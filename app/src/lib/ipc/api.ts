@@ -163,7 +163,8 @@ export interface ExportOptions {
   keepMetadata: boolean;
 }
 
-export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'decode' | 'internal';
+/** `denied`: picos may not read or write the file (read-only, or on Windows held open by another app). */
+export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'internal';
 
 export interface CommandError {
   kind: CommandErrorKind;
@@ -173,7 +174,7 @@ export interface CommandError {
 export function errorKind(error: unknown): CommandErrorKind {
   if (typeof error === 'object' && error !== null && 'kind' in error) {
     const kind = (error as CommandError).kind;
-    if (kind === 'unsupportedFormat' || kind === 'io' || kind === 'decode') return kind;
+    if (kind === 'unsupportedFormat' || kind === 'io' || kind === 'denied' || kind === 'decode') return kind;
   }
   return 'internal';
 }
