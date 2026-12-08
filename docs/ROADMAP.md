@@ -109,8 +109,17 @@ Viewer:
       opens the file at its place in the folder whether or not picos runs
       (a running picos switches its one window), and a folder, a file from
       the command line, a second launch that hands over, and an empty
-      folder all behave as designed ([p1.md](perf/p1.md)). The Windows and
-      Linux installers are not yet run.
+      folder all behave as designed ([p1.md](perf/p1.md)). The Windows NSIS
+      installer was run on the development PC (per user, silent): "Open
+      with" lists picos for all 12 extensions while the default apps and
+      each extension's class stay as they were; a file opened through the
+      registered command shows, and a second launch hands over to the
+      running picos; uninstalling, also after a reinstall over the first
+      install, leaves every extension's registry key byte-identical to
+      before. That took installer hooks (DESIGN.md §10.4): the first run
+      without them made picos the class of every extension, and
+      uninstalling left backup values and empty classes behind. The MSI
+      and the Linux installers are not yet run.
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).

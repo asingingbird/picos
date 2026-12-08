@@ -868,6 +868,20 @@ signed releases.
 - **Bundles:** macOS `.dmg`; Windows NSIS `.exe` and `.msi`; Linux
   `.AppImage`, `.deb`, and `.rpm`. Package managers (Homebrew, winget,
   Flathub) come after the first stable release.
+- **File associations on Windows:** Tauri's NSIS installer makes the app
+  the class of every extension it associates (`HKCU\Software\Classes\.jpg`
+  = `picos.jpeg`), since `rank: "Alternate"` only reaches macOS, and its
+  uninstaller writes back an empty class where there was none, hiding
+  Windows' own (`jpegfile`), and leaves `<class>_backup` values. picos only
+  asks to be offered in "Open with", so
+  `app/src-tauri/windows/installer-hooks.nsh` restores each extension's
+  class after installing, lists picos in its `OpenWithProgids` instead,
+  and removes everything picos added after uninstalling; the user's
+  default apps (`UserChoice`) are never touched. A test keeps the hooks'
+  list of extensions equal to `tauri.conf.json`'s. Verified on the
+  development PC for install, reinstall, and uninstall
+  ([ROADMAP.md](ROADMAP.md), P1). The MSI, which WiX registers per machine,
+  is **[to verify]**.
 - **Updates:** `tauri-plugin-updater` 2.14.1 reads
   `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
   The updater signing key is generated once, stored as an Actions secret, and
