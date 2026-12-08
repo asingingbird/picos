@@ -835,7 +835,7 @@ bytes.
 
 | Metric | Target | Windows (P0 unless noted) | macOS (P0) |
 |---|---|---|---|
-| Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
+| Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF; 5.73 MiB in P3, +1.30 MiB for annotation rendering ([p3.md](perf/p3.md)) | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
 | Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
 | Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms |
 | Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms |
