@@ -33,6 +33,7 @@
     "category": "Photography",
     "shortDescription": "A light, elegant image viewer with focused tools",
     "copyright": "© 2026 The picos contributors",
+    "publisher": "The picos contributors",
     "license": "MIT OR Apache-2.0",
     "icon": [
       "icons/32x32.png",
@@ -113,6 +114,9 @@
     "windows": {
       "nsis": {
         "installerHooks": "./windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "template": "./windows/main.wxs"
       }
     }
   }

@@ -120,7 +120,15 @@ Viewer:
       before. That took installer hooks (DESIGN.md §10.4): the first run
       without them made picos the class of every extension, and
       uninstalling left backup values and empty classes behind. The MSI
-      and the Linux installers are not yet run.
+      was run there too (per machine, silent): Tauri's template made picos
+      the machine-wide class of every extension, and uninstalling deleted
+      the extensions' keys under `HKLM\Software\Classes` (restored from an
+      export). With picos's own template (DESIGN.md §10.4), "Open with"
+      lists picos for all 12 extensions, the classes and defaults stay,
+      a file opened with the registered command shows, a second launch
+      hands over, and uninstalling leaves all 24 extension keys
+      byte-identical to before. The Linux installers are on the Linux
+      list.
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).

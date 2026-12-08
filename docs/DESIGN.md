@@ -914,8 +914,25 @@ signed releases.
   default apps (`UserChoice`) are never touched. A test keeps the hooks'
   list of extensions equal to `tauri.conf.json`'s. Verified on the
   development PC for install, reinstall, and uninstall
-  ([ROADMAP.md](ROADMAP.md), P1). The MSI, which WiX registers per machine,
-  is **[to verify]**.
+  ([ROADMAP.md](ROADMAP.md), P1).
+- **File associations in the MSI:** worse with Tauri's own WiX template.
+  The per-machine install made picos the machine-wide class of every
+  extension (`HKLM\Software\Classes\.jpg` read `picos.jpg` instead of
+  `jpegfile`), and uninstalling deleted each extension's whole key there,
+  taking Windows' class, `Content Type`, and other apps' `OpenWithProgids`
+  with it **[verified on the development PC, whose keys were restored from
+  an export]**. `app/src-tauri/windows/main.wxs` is Tauri 2.13's template
+  with the association block replaced: it writes picos's own ProgIDs and
+  one `OpenWithProgids` value per extension, so uninstalling removes
+  exactly those; it must follow Tauri's template when Tauri is upgraded.
+  With it, install and uninstall left all 24 extension keys (HKLM and HKCU)
+  byte-identical, and picos was in "Open with" for all 12 extensions
+  **[verified]**. Both installers name the publisher "The picos
+  contributors"; without it Tauri derived "github" from the identifier,
+  which Windows showed as the publisher and used in registry paths.
+  Tauri's NSIS uninstaller keeps `HKCU\Software\<publisher>\picos`, the
+  install folder, unless the user also deletes the app's data, and a later
+  MSI installs into that folder **[verified]**.
 - **Updates:** `tauri-plugin-updater` 2.14.1 reads
   `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
   The updater signing key is generated once, stored as an Actions secret, and
