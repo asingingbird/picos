@@ -34,7 +34,7 @@ must serve looking at, tidying up, or sharing images.
 | ID | Goal |
 |---|---|
 | G1 | **Viewer first.** Opening an image and flipping through a folder feels instant. |
-| G2 | **Light.** Small installer, modest memory, no background work unless the user enables the tray or a global hotkey. |
+| G2 | **Light.** Small installer, modest memory, no background work: no tray icon or global hotkey, and picos quits when its last window closes. |
 | G3 | **One design everywhere.** The same flat, clean, Apple-inspired look on all three operating systems. |
 | G4 | **Safe with user files.** Originals are never overwritten without an explicit confirmation, and every write is atomic. |
 | G5 | **Private.** All processing is local. The network is used only for user-initiated model downloads and update checks. |
@@ -55,7 +55,7 @@ must serve looking at, tidying up, or sharing images.
 
 | Topic | Decision | Reason |
 |---|---|---|
-| UI framework | Tauri 2 + Svelte 5 + TypeScript | Fastest route to a polished custom UI on a stable base; official plugins for tray, global shortcuts, dialogs, clipboard, and updates. Tauri 2.13.0 released 2026-11-28 **[verified]**. |
+| UI framework | Tauri 2 + Svelte 5 + TypeScript | Fastest route to a polished custom UI on a stable base; official plugins for dialogs, clipboard, single instance, and updates. Tauri 2.13.0 released 2026-11-28 **[verified]**. |
 | Image processing | Rust, in UI-independent crates | Speed, safety, and a clean exit if the UI layer ever has to change. |
 | Rendering of the image canvas | `<img>` / `<canvas>` with CSS transforms, no WebGL dependency | Tauri's Linux documentation warns that WebGL on WebKitGTK can silently fall back to a slow path and recommends a non-WebGL fallback **[verified]**. |
 | Design language | One custom flat design on every OS | The user wants Apple's flat, clean style, not a native look per platform. |
@@ -79,8 +79,8 @@ must serve looking at, tidying up, or sharing images.
 | **Viewer** | Open from file dialog, drag and drop, file association, command line, and "Open with"; next/previous in folder with prefetch; zoom (fit, fill, 1:1, wheel, trackpad pinch) and pan with inertia; rotate and flip; fullscreen and slideshow; thumbnail strip; info panel (dimensions, file size, EXIF, color profile); animated GIF and WebP; copy image or path; reveal in folder; move to trash; recent files | P1 |
 | **Basic edit** | Crop (free, presets 1:1, 4:3, 3:2, 16:9, custom, straighten); rotate and flip; resize up or down (pixels, percent, long edge; Lanczos3 and other filters); convert and export (format, quality, metadata options); undo and redo; "Save as copy" by default | P2 |
 | **Annotate** | Arrow, line, rectangle, ellipse, pen, highlighter, text, numbered badges, redaction (solid, pixelate, blur), magnifier callout; style popover (color, stroke, font size) | P3 |
-| **Screenshot** | Global hotkey and tray menu; region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
-| **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, and vCard codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
+| **Screenshot** | From inside picos: a shortcut, a title bar button, or the palette (no tray or global hotkey, G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
+| **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, vCard, email, and phone codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
 | **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
 | **Extras** | AI upscale (2×, 4×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
 
@@ -132,7 +132,7 @@ picos/
 │                             # OCR backends (Vision, Windows OCR, PP-OCR)
 ├─ app/
 │  ├─ src-tauri/              # Tauri shell: commands, picos:// protocol,
-│  │                          # windows, tray, shortcuts, settings, jobs
+│  │                          # windows, shortcuts, settings, jobs
 │  └─ src/                    # Svelte 5 + TypeScript UI
 │     ├─ entries/             # main.html, overlay.html, pin.html (Vite multi-page)
 │     ├─ lib/design/          # tokens.css, components (Button, Slider, ...)
@@ -151,9 +151,8 @@ picos/
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
 
 Launching picos while it is already running forwards the file arguments to
-the running instance (`tauri-plugin-single-instance`). When the tray or a
-global hotkey is enabled, picos keeps running after its last window closes;
-otherwise it quits.
+the running instance (`tauri-plugin-single-instance`). picos quits when its
+last window closes; it has no tray icon and registers no global hotkey.
 
 ### 5.4 The Rust↔UI boundary
 
@@ -539,7 +538,7 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
 
 ```mermaid
 sequenceDiagram
-  participant K as Global hotkey / tray
+  participant K as Shortcut / title bar button
   participant R as Rust
   participant O as Overlay windows (one per monitor)
   participant E as Annotate editor
@@ -567,31 +566,68 @@ sequenceDiagram
 - **Wayland** restricts both silent capture and absolute window placement,
   so capture on Wayland goes through the desktop portal and may show the
   portal's own picker **[to verify]** in P4.
-- **Hotkey and tray.** `tauri-plugin-global-shortcut` 2.4.1 (requires Rust
-  1.90 or newer **[verified]**) and Tauri's tray API. Both are off until the
-  user enables them, in keeping with G2.
+- **Starting a capture.** Take Screenshot (`Mod+Shift+X`, the title bar's
+  button, or the palette) works while a picos window is open and focused.
+  picos has no tray icon and registers no global hotkey (decided in P4), so
+  it does no background work (G2); the system's own screenshot shortcuts
+  stay as they are.
 - **Pin** windows show an image above all other windows. Scroll to zoom,
   adjust opacity, toggle click-through, and close with Esc.
 
 ### 6.6 QR
 
 - **Decode** with `rxing` 0.9.4 (Apache-2.0; a Rust port of ZXing that also
-  reads other barcode types). Sources: the open image, a screen region (via
-  the capture overlay), or the clipboard. Several codes per image are
-  supported; each result shows its content type (URL, Wi-Fi, text, vCard)
-  with a matching action.
-- **Encode** with `qrcode` 0.15 (MIT OR Apache-2.0). Options: error-correction
-  level, module and background colors, quiet zone, and size. Adding a center
-  logo forces error-correction level H and warns when the logo covers too
-  much of the code. Export as PNG or SVG.
+  reads other barcode types). Sources: the image as shown (its edits
+  applied), a screen area, or an image on the clipboard. A screen area is
+  chosen with the screenshot overlay (§6.5) started for scanning: the
+  overlay says so in its hint, Rust reads the codes in the rectangle and
+  sends them to the main window (`capture-scanned`), and nothing is saved.
+  Every code found in one image is returned (`picos_core::qr::decode`),
+  each with its text, its barcode format, and its corners in image pixels,
+  so the UI can mark where it is. Each text is read as one content type
+  (`qr::Content`), with a matching action in the results sheet:
+
+  | Type | Read from | Action |
+  |---|---|---|
+  | `url` | `http://` or `https://` | Open in the browser, copy |
+  | `wifi` | `WIFI:T:…;S:…;P:…;H:…;;`, with `\` escapes | Copy the password |
+  | `vcard` | `BEGIN:VCARD` … `END:VCARD` (3.0 and 4.0) | Copy |
+  | `email` | `mailto:` or `MATMSG:` | Copy the address |
+  | `phone` | `tel:` | Copy the number |
+  | `text` | anything else | Copy |
+
+- **Encode** with `qrcode` 0.15 (MIT OR Apache-2.0) from a `Content` of
+  any type (`qr::payload` writes its text: `mailto:` for an email, `tel:`
+  for a phone number), in a generator sheet with a live SVG preview. Options:
+  error-correction level (L, M, Q, H), module and background colors,
+  quiet zone in modules, and pixels per module. A center logo forces level
+  H, is drawn on a background square, and is limited to 20 % of the code's
+  area; picos warns above 15 %. Export as PNG or SVG (the logo embedded as
+  a PNG data URL). Round trips (encode, then decode, for every type and
+  level, with and without a logo) are unit tests.
 
 ### 6.7 Stitch
 
-- Layouts: horizontal, vertical, or grid with a column count.
-- Options: spacing, background color, alignment, and "match width/height"
-  (resizes inputs with the same filters as §6.3).
-- picos warns before producing an output larger than a configurable pixel
-  count.
+- **Input:** two or more images, in order, each decoded as the viewer
+  decodes it (EXIF orientation applied).
+- **Layouts:** `horizontal` (left to right), `vertical` (top to bottom), or
+  `grid` with a column count (row by row).
+- **Options:** `spacing` between images and `padding` around them, in
+  pixels; a `background` color (`#rrggbb`, or transparent); `align`
+  (`start`, `center`, `end`) for images smaller than their row, column, or
+  cell; and `match`: every image scaled, with the §6.3 filter, to the
+  smallest height (horizontal) or width (vertical and grid), so nothing is
+  enlarged. Without `match`, a row is as tall as its tallest image and a
+  column as wide as its widest.
+- **Plan, then pixels.** `picos_core::stitch::plan` gives the output size
+  and each image's place from the input sizes alone, so the UI can preview
+  the layout and the size without decoding; `stitch` makes the pixels from
+  the same plan. Golden-image tests cover each layout and option.
+- **Output:** RGB, or RGBA when the background is transparent or an input
+  has alpha, at 8 bits. When every input carries the same ICC profile the
+  output keeps it; otherwise it carries none and colors are taken as sRGB.
+  The limits of §6.2 apply, and picos warns before producing more than a
+  configurable number of pixels (100 MP to start).
 - **Later:** stitching scrolling screenshots by finding where consecutive
   frames overlap (comparing row hashes), then joining them.
 
@@ -660,7 +696,7 @@ only on the NPU of Copilot+ PCs **[verified]**.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ● ● ●   ▭   IMG_0231.jpg   6000 × 4000 · 3 of 24       ⌕   ⓘ   ⋯ │ title bar, 44 px, draggable
+│ ● ● ●   ▭ ⊡ IMG_0231.jpg   6000 × 4000 · 3 of 24       ⌕   ⓘ   ⋯ │ title bar, 44 px, draggable
 ├────────────────────────────────────────────────────┬─────────────┤
 │                                                    │  Info panel │
 │                                                    │  280 px,    │
@@ -677,11 +713,12 @@ only on the NPU of Copilot+ PCs **[verified]**.
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-The title bar holds Open (▭) at the leading edge and, at the trailing edge,
-the command palette (⌕), the edit toggle (✎, §6.2), the info panel toggle
-(ⓘ), and the ⋯ menu with the remaining actions; the HUD carries previous,
-zoom, fit or fill, rotate, and next. In full screen the title bar, the
-filmstrip, and the info panel step aside (§6.1, item 10).
+The title bar holds Open (▭) and Take Screenshot (⊡, §6.5) at the leading
+edge and, at the trailing edge, the command palette (⌕), the edit toggle
+(✎, §6.2), the info panel toggle (ⓘ), and the ⋯ menu with the remaining
+actions; the HUD carries previous, zoom, fit or fill, rotate, and next. In
+full screen the title bar, the filmstrip, and the info panel step aside
+(§6.1, item 10).
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
@@ -805,7 +842,8 @@ dialog.
 | Crop / annotate | `C` / `A` | P2, P3 |
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
-| Screenshot (global) | None by default; the user sets it when enabling the feature | P4 |
+| Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
+| Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images | None by default (the ⋯ menu's Tools group and the palette) | P4 |
 
 ### 7.6 Accessibility
 
@@ -894,7 +932,9 @@ is still to be measured.
   to them; it never accepts a path. File actions (copy, reveal, trash) take
   the same IDs. The JavaScript side may open only
   `https://github.com/asingingbird/picos/*` in the browser
-  (`opener:allow-open-url`, scoped).
+  (`opener:allow-open-url`, scoped). A scanned code's address is opened by
+  Rust (`open_scanned_url`), and only when it is `http` or `https` with a
+  host, so a code cannot start another program through a URL scheme.
 - **Untrusted input.** Every image file is untrusted. Decoders run with size
   and memory limits to stop decompression bombs. The C libraries behind some
   formats (libheif, Little CMS) are the main attack surface, so the decoders
@@ -1064,7 +1104,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Purpose | Package | Version | License |
 |---|---|---|---|
 | App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
-| Plugins | `tauri-plugin-dialog`, `-fs`, `-clipboard-manager`, `-global-shortcut`, `-updater`, `-window-state`, `-single-instance`, `-opener` | 2.4–2.14 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-fs`, `-clipboard-manager`, `-updater`, `-window-state`, `-single-instance`, `-opener` | 2.4–2.14 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |

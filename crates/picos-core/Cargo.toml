@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 avif-decode.workspace = true
 avif-parse.workspace = true
+base64.workspace = true
 bytemuck.workspace = true
 fast_image_resize.workspace = true
 image.workspace = true
@@ -19,7 +20,9 @@ img-parts.workspace = true
 jpeg-decoder.workspace = true
 kamadak-exif.workspace = true
 natord.workspace = true
+qrcode.workspace = true
 resvg.workspace = true
+rxing.workspace = true
 serde.workspace = true
 skrifa.workspace = true
 thiserror.workspace = true

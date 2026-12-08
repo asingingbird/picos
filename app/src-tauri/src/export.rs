@@ -69,7 +69,7 @@ pub async fn save_image<R: Runtime>(
 /// extended attributes, which hold Finder tags and comments. Attributes
 /// the new file cannot take (a file system without them, privileged
 /// names) are left behind.
-fn write_image_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_image_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),

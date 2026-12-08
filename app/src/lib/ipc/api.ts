@@ -191,8 +191,11 @@ export interface ExportOptions {
   keepMetadata: boolean;
 }
 
-/** `denied`: picos may not read or write the file (read-only, or on Windows held open by another app). */
-export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'internal';
+/**
+ * `denied`: picos may not read or write the file (read-only, or on Windows held open by another app).
+ * `capture`: the OS gave no screen to capture (macOS without the Screen Recording permission).
+ */
+export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'capture' | 'internal';
 
 export interface CommandError {
   kind: CommandErrorKind;
@@ -202,7 +205,9 @@ export interface CommandError {
 export function errorKind(error: unknown): CommandErrorKind {
   if (typeof error === 'object' && error !== null && 'kind' in error) {
     const kind = (error as CommandError).kind;
-    if (kind === 'unsupportedFormat' || kind === 'io' || kind === 'denied' || kind === 'decode') return kind;
+    if (kind === 'unsupportedFormat' || kind === 'io' || kind === 'denied' || kind === 'decode' || kind === 'capture') {
+      return kind;
+    }
   }
   return 'internal';
 }
@@ -253,4 +258,144 @@ export const api = {
     invoke<void>('export_image', { id, path, options }),
   /** Writes the edited version `id` over its file, in the file's format; `unsupportedFormat` when picos does not write it. */
   saveImage: (id: number) => invoke<void>('save_image', { id }),
+  /** Captures every monitor and covers each with an overlay window (DESIGN.md §6.5), to save a screenshot or scan for codes. */
+  startCapture: (purpose: CapturePurpose) => invoke<void>('start_capture', { purpose }),
+  /** What the overlay window calling it shows. */
+  captureOverlay: () => invoke<CaptureOverlay>('capture_overlay'),
+  /** Shows the overlay window calling it, once its frame is on screen. */
+  showOverlay: () => invoke<void>('show_overlay'),
+  /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED` or `CAPTURE_SCANNED` follows. */
+  finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
+  cancelCapture: () => invoke<void>('cancel_capture'),
+  /** Where each image goes and the size of the whole, from the sizes alone (DESIGN.md §6.7). */
+  stitchPlan: (paths: string[], options: StitchOptions) => invoke<StitchPlan>('stitch_plan', { paths, options }),
+  /** Joins the images at `paths` and writes the result to `path`. */
+  stitchExport: (paths: string[], options: StitchOptions, path: string, format: ExportOptions) =>
+    invoke<void>('stitch_export', { paths, options, path, format }),
+  /** Every code in the image `id` as it shows (DESIGN.md §6.6). */
+  qrScan: (id: number) => invoke<QrFound[]>('qr_scan', { id }),
+  /** Every code in the image on the clipboard; none when it holds no image. */
+  qrScanClipboard: () => invoke<QrFound[]>('qr_scan_clipboard'),
+  qrPreview: (content: QrContent, options: QrOptions, logo: QrLogo | null) =>
+    invoke<QrPreview>('qr_preview', { content, options, logo }),
+  /** Writes the code to `path`: SVG for a `.svg` path, PNG otherwise. */
+  qrExport: (content: QrContent, options: QrOptions, logo: QrLogo | null, path: string) =>
+    invoke<void>('qr_export', { content, options, logo, path }),
+  copyText: (text: string) => invoke<void>('copy_text', { text }),
+  /** Opens an `http` or `https` address in the browser; anything else is refused. */
+  openScannedUrl: (url: string) => invoke<void>('open_scanned_url', { url }),
 };
+
+/** What a code holds (`picos_core::qr::Content`). */
+export type QrContent =
+  | { kind: 'text'; text: string }
+  | { kind: 'url'; url: string }
+  | { kind: 'wifi'; ssid: string; password: string; security: 'open' | 'wep' | 'wpa'; hidden: boolean }
+  | {
+      kind: 'vcard';
+      name: string;
+      phone: string | null;
+      email: string | null;
+      organization: string | null;
+      url: string | null;
+    }
+  | { kind: 'email'; address: string; subject: string | null; body: string | null }
+  | { kind: 'phone'; number: string };
+
+/** A code found in an image (`picos_core::qr::Found`); corners clockwise from the top left, in image pixels. */
+export interface QrFound {
+  text: string;
+  content: QrContent;
+  /** The barcode format, as rxing names it (`qrcode`, `datamatrix`, …). */
+  format: string;
+  corners: Point[];
+}
+
+/** `picos_core::qr::EncodeOptions`. */
+export interface QrOptions {
+  ecc: 'L' | 'M' | 'Q' | 'H';
+  /** `#rrggbb`. */
+  dark: string;
+  /** `#rrggbb`, or `transparent`. */
+  light: string;
+  /** Modules of margin, 0 to 16. */
+  quietZone: number;
+  /** Pixels per module, 1 to 64. */
+  module: number;
+}
+
+/** The open image as a logo, covering `area` (a share, up to 0.2) of the code. */
+export interface QrLogo {
+  image: number;
+  area: number;
+}
+
+export interface QrPreview {
+  svg: string;
+  width: number;
+  modules: number;
+  logoArea: number | null;
+  /** The logo covers enough that some readers may fail. */
+  warn: boolean;
+}
+
+/** How stitched images are laid out (`picos_core::stitch::Layout`). */
+export type StitchLayout = { kind: 'horizontal' } | { kind: 'vertical' } | { kind: 'grid'; columns: number };
+
+export type StitchAlign = 'start' | 'center' | 'end';
+
+/** `picos_core::stitch::StitchOptions`. */
+export interface StitchOptions {
+  layout: StitchLayout;
+  /** Pixels between images, and around them. */
+  spacing: number;
+  padding: number;
+  /** `#rrggbb`, or `transparent`. */
+  background: string;
+  align: StitchAlign;
+  /** Scale every image to the smallest height (horizontal) or width (vertical, grid). */
+  match: boolean;
+  filter: ResizeFilter;
+}
+
+export interface StitchPlacement {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface StitchPlan {
+  width: number;
+  height: number;
+  placements: StitchPlacement[];
+}
+
+/** A window on a captured monitor, in pixels of its frame (`capture.rs`). */
+export interface CaptureWindow {
+  title: string;
+  app: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What one capture overlay shows: its monitor's frozen frame, and the windows on it, front to back. */
+export interface CaptureOverlay {
+  /** The frame's registry ID, for `picos://`. */
+  frame: number;
+  width: number;
+  height: number;
+  windows: CaptureWindow[];
+  purpose: CapturePurpose;
+}
+
+/** What a capture is for: a screenshot, or the codes in the area chosen (`capture::Purpose`). */
+export type CapturePurpose = 'screenshot' | 'scanQr';
+
+/** Event from `capture.rs`, with the saved screenshot's path. */
+export const CAPTURE_SAVED = 'capture-saved';
+
+/** Event from `capture.rs`, with the codes a screen-area scan found (`QrFound[]`). */
+export const CAPTURE_SCANNED = 'capture-scanned';

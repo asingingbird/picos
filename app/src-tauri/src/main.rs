@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bench;
+mod capture;
 mod commands;
 mod edits;
 mod export;
@@ -9,9 +10,11 @@ mod files;
 mod open;
 mod profile;
 mod protocol;
+mod qr;
 mod recent;
 mod registry;
 mod settings;
+mod stitch;
 mod thumbnails;
 mod tiles;
 mod window;
@@ -67,6 +70,19 @@ fn main() {
             files::move_to_trash,
             bench::bench_config,
             bench::bench_report,
+            capture::start_capture,
+            capture::capture_overlay,
+            capture::show_overlay,
+            capture::finish_capture,
+            capture::cancel_capture,
+            stitch::stitch_plan,
+            stitch::stitch_export,
+            qr::qr_scan,
+            qr::qr_scan_clipboard,
+            qr::qr_preview,
+            qr::qr_export,
+            qr::copy_text,
+            qr::open_scanned_url,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;
@@ -75,6 +91,7 @@ fn main() {
             app.manage(thumbnails::Thumbnails::new(
                 profile.cache.join("thumbnails"),
             ));
+            app.manage(capture::Captures::new(&profile));
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);

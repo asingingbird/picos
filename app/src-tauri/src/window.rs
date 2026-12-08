@@ -14,6 +14,15 @@ pub const MAIN: &str = "main";
 /// this delay so the app never stays invisible.
 const SHOW_FALLBACK: Duration = Duration::from_secs(3);
 
+/// Tells the UI which OS it runs on before any of it loads, so it can pick
+/// its window chrome (and keys) synchronously at startup.
+pub fn platform_script() -> String {
+    format!(
+        "window.__PICOS__ = {{ platform: {:?} }};",
+        std::env::consts::OS
+    )
+}
+
 /// Creates the hidden main window. `webview_data` replaces the webview's
 /// default data directory (`Profile::webview`).
 pub fn create_main<R: Runtime>(
@@ -27,11 +36,7 @@ pub fn create_main<R: Runtime>(
         // Windows 11's snap zones.
         .min_inner_size(500.0, 360.0)
         .visible(false)
-        // Lets the UI pick its window chrome synchronously at startup.
-        .initialization_script(format!(
-            "window.__PICOS__ = {{ platform: {:?} }};",
-            std::env::consts::OS
-        ));
+        .initialization_script(platform_script());
     if let Some(dir) = webview_data {
         builder = builder.data_directory(dir.to_owned());
     }

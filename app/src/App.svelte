@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FolderOpen, ImageDown, Info, Search, SquarePen } from '@lucide/svelte';
+  import { Camera, FolderOpen, ImageDown, Info, Search, SquarePen } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -24,8 +24,11 @@
   import CommandPalette from './features/palette/CommandPalette.svelte';
   import MoreMenu from './features/palette/MoreMenu.svelte';
   import type { PaletteItem } from './features/palette/types';
+  import QrCreateSheet from './features/qr/QrCreateSheet.svelte';
+  import QrScanSheet from './features/qr/QrScanSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
   import { startUpdateChecks } from './features/settings/updates';
+  import StitchSheet from './features/stitch/StitchSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
   import Viewer from './features/viewer/Viewer.svelte';
@@ -38,10 +41,14 @@
   import { t, type MessageKey } from './lib/i18n/index.svelte';
   import {
     api,
+    CAPTURE_SAVED,
+    CAPTURE_SCANNED,
     errorKind,
     OPEN_REQUESTED,
+    type CapturePurpose,
     type EditState,
     type OpenedImage,
+    type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
   import { platform } from './lib/platform';
@@ -70,6 +77,11 @@
   let trashTarget = $state<OpenedImage | null>(null);
   let confirmingTrash = $state(false);
   let exporting = $state(false);
+  let stitching = $state(false);
+  let creatingQr = $state(false);
+  /** The codes the last scan found, which the results sheet lists. */
+  let scanned = $state<QrFound[]>([]);
+  let showingScan = $state(false);
   let confirmingSave = $state(false);
   /** Save asks before replacing the file until the user says not to, for this run of picos. */
   let askBeforeSave = true;
@@ -156,7 +168,10 @@
       case 'annotate':
       case 'resize':
       case 'export':
+      case 'scanQr':
         return image !== null;
+      case 'stitch':
+        return edit === null && viewer.entries.length > 1;
       default:
         return true;
     }
@@ -230,6 +245,20 @@
         return;
       case 'save':
         return askToSave();
+      case 'screenshot':
+        return void startCapture('screenshot');
+      case 'scanScreenQr':
+        return void startCapture('scanQr');
+      case 'scanQr':
+        return void scanImage();
+      case 'scanClipboardQr':
+        return void scanClipboard();
+      case 'createQr':
+        creatingQr = true;
+        return;
+      case 'stitch':
+        stitching = true;
+        return;
     }
   }
 
@@ -385,6 +414,11 @@
     'edit',
     'export',
     'save',
+    'scanQr',
+    'scanScreenQr',
+    'scanClipboardQr',
+    'createQr',
+    'stitch',
     'fullscreen',
     'slideshow',
     'filmstrip',
@@ -430,6 +464,48 @@
   async function openPending(): Promise<void> {
     const path = await api.takePendingOpen();
     if (path) await openFrom(path, true);
+  }
+
+  /** Hides picos, captures every monitor, and lets the user choose an area: to keep, or to read codes from. */
+  async function startCapture(purpose: CapturePurpose): Promise<void> {
+    try {
+      await api.startCapture(purpose);
+    } catch (error) {
+      showToast(t(errorKind(error) === 'capture' ? 'toast.captureDenied' : 'toast.captureFailed'));
+    }
+  }
+
+  /** Lists the codes a scan found (DESIGN.md §6.6), or says with `none` that there were none. */
+  function showScan(found: QrFound[], none: MessageKey): void {
+    if (found.length === 0) return showToast(t(none));
+    scanned = found;
+    showingScan = true;
+  }
+
+  /** Reads the codes in the image as it shows, edits included. */
+  async function scanImage(): Promise<void> {
+    const shown = edit?.image ?? image;
+    if (!shown) return;
+    try {
+      showScan(await api.qrScan(shown.id), 'qr.noneInImage');
+    } catch {
+      showToast(t('qr.scanFailed'));
+    }
+  }
+
+  async function scanClipboard(): Promise<void> {
+    try {
+      showScan(await api.qrScanClipboard(), 'qr.noneOnClipboard');
+    } catch {
+      showToast(t('qr.scanFailed'));
+    }
+  }
+
+  /** Opens the screenshot saved at `path` in the annotate tool, leaving any edit in progress. */
+  async function annotateCapture(path: string): Promise<void> {
+    if (edit) finishEditing();
+    await openFrom(path, false);
+    if (viewer.current?.path === path && !viewer.error) await openTool('annotate');
   }
 
   async function setFullscreen(on: boolean): Promise<void> {
@@ -624,6 +700,10 @@
       return stop;
     });
 
+    // A saved screenshot opens straight into the annotate tool (DESIGN.md §6.5).
+    const unlistenCapture = listen<string>(CAPTURE_SAVED, ({ payload }) => void annotateCapture(payload));
+    const unlistenScan = listen<QrFound[]>(CAPTURE_SCANNED, ({ payload }) => showScan(payload, 'qr.noneOnScreen'));
+
     // The OS can leave full screen on its own (macOS's green button, its Esc).
     const unlistenResize = appWindow.onResized(async () => {
       const now = await appWindow.isFullscreen();
@@ -670,6 +750,8 @@
       slideshow.stop();
       void unlisten.then((stop) => stop());
       void unlistenOpen.then((stop) => stop());
+      void unlistenCapture.then((stop) => stop());
+      void unlistenScan.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
     };
   });
@@ -686,6 +768,13 @@
           {#snippet leading()}
             <IconButton label={t('viewer.openImage')} shortcut={shortcutLabel('open', overrides)} onclick={openDialog}>
               <FolderOpen size={16} strokeWidth={1.5} />
+            </IconButton>
+            <IconButton
+              label={t('action.screenshot')}
+              shortcut={shortcutLabel('screenshot', overrides)}
+              onclick={() => run('screenshot')}
+            >
+              <Camera size={16} strokeWidth={1.5} />
             </IconButton>
           {/snippet}
           {#snippet trailing()}
@@ -801,6 +890,28 @@
       }}
       onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'))}
     />
+  {/if}
+  {#if stitching}
+    <StitchSheet
+      bind:open={stitching}
+      entries={viewer.entries}
+      current={viewer.entries[viewer.index] ?? null}
+      onexported={(path) => {
+        showToast(t('toast.exported', { name: fileName(path) }));
+        void viewer.refreshFolder();
+      }}
+      onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.stitchFailed'))}
+    />
+  {/if}
+  {#if creatingQr}
+    <QrCreateSheet
+      bind:open={creatingQr}
+      imageId={(edit?.image ?? image)?.id ?? null}
+      onexported={() => void viewer.refreshFolder()}
+    />
+  {/if}
+  {#if showingScan}
+    <QrScanSheet bind:open={showingScan} found={scanned} />
   {/if}
   {#if viewer.current}
     <ConfirmDialog

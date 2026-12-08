@@ -4,8 +4,9 @@
 //!
 //! Setting `PICOS_PROFILE_DIR` moves all three under one folder, as
 //! `{config,data,cache}`, together with the webview's own data (its cache
-//! and storage) as `webview` where the platform allows it, so tests,
-//! measurements, and end-to-end runs never touch the user's real profile.
+//! and storage) as `webview` where the platform allows it, and the
+//! screenshots picos saves as `screenshots`, so tests, measurements, and
+//! end-to-end runs never touch the user's real profile or folders.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ pub struct Profile {
     /// The webview's data directory; `None` keeps the platform's default.
     /// WebView2 and WebKitGTK use it; WKWebView on macOS ignores it.
     pub webview: Option<PathBuf>,
+    /// Where screenshots are saved; `None` is the Screenshots folder in the
+    /// user's Pictures folder (`capture.rs`).
+    pub screenshots: Option<PathBuf>,
 }
 
 impl Profile {
@@ -39,6 +43,7 @@ impl Profile {
                     data: paths.app_data_dir()?,
                     cache: paths.app_cache_dir()?,
                     webview: None,
+                    screenshots: None,
                 })
             }
         }
@@ -51,6 +56,7 @@ impl Profile {
             data: root.join("data"),
             cache: root.join("cache"),
             webview: Some(root.join("webview")),
+            screenshots: Some(root.join("screenshots")),
         }
     }
 }
@@ -85,6 +91,7 @@ mod tests {
                 data: root.join("data"),
                 cache: root.join("cache"),
                 webview: Some(root.join("webview")),
+                screenshots: Some(root.join("screenshots")),
             }
         );
     }

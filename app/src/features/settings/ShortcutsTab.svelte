@@ -17,7 +17,7 @@
   import Group from './Group.svelte';
   import { assign, isCustomized, takenFrom, type Binding, type Conflict } from './shortcut-overrides';
 
-  const GROUPS: readonly ActionGroup[] = ['file', 'navigate', 'view', 'edit', 'window'];
+  const GROUPS: readonly ActionGroup[] = ['file', 'navigate', 'view', 'edit', 'tools', 'window'];
   const icon = { size: 16, strokeWidth: 1.5 };
 
   /** A binding that takes chords from other actions, waiting for the user to confirm. */

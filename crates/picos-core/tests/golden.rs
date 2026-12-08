@@ -1,19 +1,23 @@
 //! Golden-image tests (DESIGN.md §10.2): every editing operation applied to
-//! one generated source, compared with a reference PNG in `tests/golden`.
+//! one generated source, and each stitch layout and option applied to a few
+//! generated inputs, compared with a reference PNG in `tests/golden`.
 //!
-//! Turning, flipping, and cropping move pixels exactly, so they must match
-//! exactly. Resampling may round differently with each CPU's SIMD path, so
-//! resizing, straightening, and annotating (whose SVG is drawn
-//! antialiased) may differ by `RESAMPLING_TOLERANCE` per channel. After a
-//! deliberate change, rewrite the references with
+//! Turning, flipping, cropping, and stitching without scaling move pixels
+//! exactly, so they must match exactly. Resampling may round differently
+//! with each CPU's SIMD path, so resizing, straightening, annotating (whose
+//! SVG is drawn antialiased), and matched stitching may differ by
+//! `RESAMPLING_TOLERANCE` per channel. After a deliberate change, rewrite
+//! the references with
 //! `PICOS_UPDATE_GOLDEN=1 cargo test -p picos-core --test golden` and
 //! look at what changed before committing them.
 
 use std::path::PathBuf;
 
-use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
+use image::{DynamicImage, ImageBuffer, Rgb, RgbImage, Rgba, RgbaImage};
 use picos_core::annotate::{Point, Rect, RedactMode, Shape};
 use picos_core::edit::{Filter, Op, apply};
+use picos_core::render::Decoded;
+use picos_core::stitch::{Align, Background, Layout, StitchOptions, stitch};
 
 /// Most a resampled channel may differ from its reference, out of 255.
 const RESAMPLING_TOLERANCE: u8 = 2;
@@ -44,7 +48,12 @@ fn reference(name: &str) -> PathBuf {
 /// Applies `ops` to `image` and compares the result with the reference
 /// `name`, or writes it there when updating.
 fn check(name: &str, image: DynamicImage, ops: &[Op], tolerance: u8) {
-    let result = apply(image, ops).unwrap();
+    compare(name, &apply(image, ops).unwrap(), tolerance);
+}
+
+/// Compares `result` with the reference `name`, or writes it there when
+/// updating.
+fn compare(name: &str, result: &DynamicImage, tolerance: u8) {
     let path = reference(name);
     if std::env::var_os("PICOS_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -63,7 +72,7 @@ fn check(name: &str, image: DynamicImage, ops: &[Op], tolerance: u8) {
         (expected.width(), expected.height()),
         "{name}: size"
     );
-    let worst = channels(&result)
+    let worst = channels(result)
         .zip(channels(&expected))
         .map(|(a, b)| a.abs_diff(b))
         .max()
@@ -234,4 +243,105 @@ fn annotate() {
                 .into(),
     };
     check("annotate", source(), &[op], RESAMPLING_TOLERANCE);
+}
+
+/// Four inputs of different sizes and patterns, so each one's place and
+/// scale show: a 24 × 16 checkerboard, a 12 × 20 gradient, 16 × 12
+/// stripes, and a 14 × 14 disc on transparency.
+fn stitch_inputs() -> [Decoded; 4] {
+    let checkerboard = RgbImage::from_fn(24, 16, |x, y| {
+        if (x / 4 + y / 4) % 2 == 0 {
+            Rgb([230, 60, 50])
+        } else {
+            Rgb([250, 240, 220])
+        }
+    });
+    let gradient = RgbImage::from_fn(12, 20, |x, y| Rgb([(x * 20) as u8, (y * 12) as u8, 200]));
+    let stripes = RgbImage::from_fn(16, 12, |x, _| {
+        if x % 4 < 2 {
+            Rgb([40, 160, 90])
+        } else {
+            Rgb([20, 40, 30])
+        }
+    });
+    let disc = RgbaImage::from_fn(14, 14, |x, y| {
+        let (dx, dy) = (x as i32 * 2 - 13, y as i32 * 2 - 13);
+        if dx * dx + dy * dy <= 13 * 13 {
+            Rgba([250, 200, 40, 255])
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    [
+        DynamicImage::ImageRgb8(checkerboard),
+        DynamicImage::ImageRgb8(gradient),
+        DynamicImage::ImageRgb8(stripes),
+        DynamicImage::ImageRgba8(disc),
+    ]
+    .map(|image| Decoded {
+        image,
+        icc_profile: None,
+    })
+}
+
+#[test]
+fn stitch_layouts() {
+    let [checkerboard, gradient, stripes, disc] = stitch_inputs();
+    let options = |layout, align| StitchOptions {
+        layout,
+        spacing: 0,
+        padding: 0,
+        background: "#303030".parse().unwrap(),
+        align,
+        r#match: false,
+        filter: Filter::Lanczos3,
+    };
+    let opaque = || vec![checkerboard.clone(), gradient.clone(), stripes.clone()];
+    for (name, images, options, tolerance) in [
+        (
+            "stitch-horizontal-center-spacing",
+            opaque(),
+            StitchOptions {
+                spacing: 4,
+                ..options(Layout::Horizontal, Align::Center)
+            },
+            EXACT,
+        ),
+        (
+            "stitch-vertical-match",
+            opaque(),
+            StitchOptions {
+                spacing: 2,
+                padding: 2,
+                background: "#ffffff".parse().unwrap(),
+                r#match: true,
+                ..options(Layout::Vertical, Align::Start)
+            },
+            RESAMPLING_TOLERANCE,
+        ),
+        (
+            "stitch-grid-2-padding-end",
+            opaque(),
+            StitchOptions {
+                spacing: 3,
+                padding: 6,
+                background: "#2050a0".parse().unwrap(),
+                ..options(Layout::Grid { columns: 2 }, Align::End)
+            },
+            EXACT,
+        ),
+        (
+            "stitch-transparent",
+            vec![disc, checkerboard, gradient],
+            StitchOptions {
+                spacing: 2,
+                padding: 2,
+                background: Background::Transparent,
+                ..options(Layout::Horizontal, Align::Center)
+            },
+            EXACT,
+        ),
+    ] {
+        compare(name, &stitch(images, &options).unwrap().image, tolerance);
+    }
 }

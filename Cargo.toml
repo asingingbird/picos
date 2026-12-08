@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/picos-core", "app/src-tauri"]
+members = ["crates/picos-core", "crates/picos-capture", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,11 +12,14 @@ authors = ["The picos contributors"]
 
 [workspace.dependencies]
 picos-core = { path = "crates/picos-core" }
+picos-capture = { path = "crates/picos-capture" }
 
 # AVIF decoding in Rust. On x86/x86_64, rav1d's default `asm` feature needs
 # `nasm` on PATH at build time.
 avif-decode = { version = "3.0.0", default-features = false }
 avif-parse = "2.1.0"
+# Embeds a QR code's logo in its SVG as a PNG data URL: usvg's version.
+base64 = "0.23"
 blake3 = "1.8"
 bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
 fast_image_resize = { version = "6.2", features = ["image", "rayon"] }
@@ -37,6 +40,8 @@ jpeg-decoder = "0.3.2"
 kamadak-exif = "0.6.2"
 lru = "0.19"
 natord = "1.0.9"
+# Makes QR codes (DESIGN.md §6.6); picos draws their PNG and SVG itself.
+qrcode = { version = "0.15", default-features = false }
 rayon = "1.12"
 # Renders the annotate tool's SVG into exported pixels (DESIGN.md §6.4).
 # No raster images or SVGZ: annotations never embed or load either.
@@ -44,6 +49,17 @@ resvg = { version = "0.51", default-features = false, features = [
   "text",
   "system-fonts",
   "memmap-fonts",
+] }
+# 2D barcodes (DESIGN.md §6.6); no `image` (pins =0.25.8), no 1D (misreads text).
+rxing = { version = "0.9.4", default-features = false, features = [
+  "aztec",
+  "datamatrix",
+  "decoders",
+  "encoding_rs",
+  "maxicode",
+  "multi_barcode_readers",
+  "pdf417",
+  "qrcode",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -63,6 +79,17 @@ tempfile = "3"
 thiserror = "2"
 trash = "5.4"
 xattr = "1.7"
+# Local time, for the names of saved screenshots.
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+# Screen capture (DESIGN.md §6.5): monitors, windows, and their pixels on
+# macOS, Windows, X11, and Wayland.
+xcap = { version = "0.9.11", default-features = false }
+# The Screen Recording permission on macOS, through the safe wrappers of
+# the CoreGraphics bindings xcap already uses there.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGWindow",
+] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -295,10 +295,24 @@ pixels.
 
 - [ ] `picos-capture` on `xcap`; macOS permission onboarding; Wayland portal path.
 - [ ] Per-monitor overlay windows with frozen frame, window snapping, HiDPI mapping.
-- [ ] Global hotkey and tray, both off until the user enables them.
+- [x] Take Screenshot from inside picos: `Mod+Shift+X`, the title bar's
+      camera button, or the palette. No tray icon and no global hotkey
+      (decided 2026-12-08): picos does no background work and quits with
+      its last window.
 - [ ] Pin windows (zoom, opacity, click-through).
-- [ ] QR decode from image, screen region, and clipboard; QR generator.
-- [ ] Stitch layouts and options.
+- [x] QR decode from image, screen region, and clipboard; QR generator.
+      Scanning reads the image as shown, an area chosen with the
+      screenshot overlay (started for scanning, so nothing is saved), or an
+      image on the clipboard, and lists each code with its type's action;
+      the generator previews the code live and exports PNG or SVG, with
+      the open image as an optional logo. Checked on Windows end to end
+      (generate → export → scan the file, the screen, and the clipboard);
+      macOS and Linux in [macos-checks.md](macos-checks.md) and
+      [linux-checks.md](linux-checks.md).
+- [x] Stitch layouts and options. The sheet starts from the image showing,
+      adds and orders images of its folder, and previews the plan from the
+      sizes alone; on Windows a three-image Same Height export came out
+      2680 × 800 with the 20 px gap the preview showed.
 
 **Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
 and Wayland; QR encode-then-decode round trips pass for every content type;

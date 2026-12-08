@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture-overlay",
+  "description": "The screenshot overlays (DESIGN.md §6.5, §8.2): picos's own capture commands and nothing else, so an overlay cannot open dialogs, files, or URLs.",
+  "windows": ["capture-*"],
+  "permissions": ["core:default"]
+}

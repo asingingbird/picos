@@ -87,6 +87,21 @@ compares the preview with the export in CI; these need a person.
 | `T`, click, type `Hello` then 你好 with the Pinyin input method, pressing Esc once while a candidate list is open, then Esc again; Return in the panel | The first Esc closes the candidates and keeps the text box; the second ends typing. The preview shows 你好 in PingFang SC; after Apply the viewer shows the same face, and Hello stays in Inter | DESIGN.md §6.4, "One drawing, two renderers" |
 | Apply, ⇧⌘S → Export... as PNG; open the copy in Preview | Preview shows what the tool showed, and the redacted area holds none of the original | ROADMAP.md, P3, exit criteria |
 
+## P4 features (built 2026-12-08 on Windows)
+
+Same setup and throwaway profile. Screenshots are saved in the profile's
+`screenshots` folder when `PICOS_PROFILE_DIR` is set, else in
+`~/Pictures/Screenshots`.
+
+| Check | Expected | Record in |
+|---|---|---|
+| ⌘K → "Take Screenshot" the first time, before picos has Screen Recording | macOS asks for the permission; picos says it needs Screen Recording and captures nothing. After allowing it in System Settings and reopening picos, the overlay appears | ROADMAP.md, P4, first item; DESIGN.md §6.5, "Permissions" |
+| With a second display at another scale (the Retina panel and an external 1× screen): take a screenshot and drag an area on each display; then click a window | Each overlay lies exactly over its display and shows the frozen screen without picos; the saved PNG has the display's own pixels (twice the points on Retina) and opens in the annotate tool; clicking a window keeps exactly that window | ROADMAP.md, P4, overlay item; DESIGN.md §6.5, "Coordinates" |
+| A QR code shown in Preview: ⌘K → "Scan QR Code on Screen", drag around it | The overlay's hint asks for a code; picos comes back with the results sheet listing it; no new file in the screenshots folder | ROADMAP.md, P4, QR item |
+| ⇧⌃⌘4 over a code (a screenshot to the clipboard), then ⌘K → "Scan QR Code on Clipboard"; Copy; Open Link | The code is listed; Copy puts its text on the clipboard; Open Link opens the address in the default browser | ROADMAP.md, P4, QR item |
+| ⌘K → "Create QR Code…": Wi-Fi with a password, Export PNG; point the iPhone camera at the file on screen | The iPhone offers to join that network | ROADMAP.md, P4, QR item |
+| ⌘K → "Stitch Images…" in a folder of iPhone photos (Display P3): add three, Same Height, Export as PNG and as JPEG; open both in Preview | The copies look like the preview and keep the photos' colors (the same profile is kept when every input has it) | ROADMAP.md, P4, stitch item; DESIGN.md §6.7, "Output" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

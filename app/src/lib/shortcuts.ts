@@ -45,9 +45,15 @@ export type ActionId =
   | 'resize'
   | 'annotate'
   | 'export'
-  | 'save';
+  | 'save'
+  | 'screenshot'
+  | 'scanQr'
+  | 'scanScreenQr'
+  | 'scanClipboardQr'
+  | 'createQr'
+  | 'stitch';
 
-export type ActionGroup = 'file' | 'navigate' | 'view' | 'edit' | 'window';
+export type ActionGroup = 'file' | 'navigate' | 'view' | 'edit' | 'tools' | 'window';
 
 export interface ActionSpec {
   id: ActionId;
@@ -94,6 +100,12 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'annotate', label: 'action.annotate', group: 'edit', keys: ['A'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
+  { id: 'screenshot', label: 'action.screenshot', group: 'tools', keys: ['Mod+Shift+X'] },
+  { id: 'scanQr', label: 'action.scanQr', group: 'tools', keys: [] },
+  { id: 'scanScreenQr', label: 'action.scanScreenQr', group: 'tools', keys: [] },
+  { id: 'scanClipboardQr', label: 'action.scanClipboardQr', group: 'tools', keys: [] },
+  { id: 'createQr', label: 'action.createQr', group: 'tools', keys: [] },
+  { id: 'stitch', label: 'action.stitch', group: 'tools', keys: [] },
   { id: 'info', label: 'action.info', group: 'window', keys: ['I'] },
   { id: 'filmstrip', label: 'action.filmstrip', group: 'window', keys: ['T'] },
   { id: 'fullscreen', label: 'action.fullscreen', group: 'window', keys: ['F'] },

@@ -15,7 +15,9 @@ pub mod format;
 mod icc;
 pub mod metadata;
 pub mod probe;
+pub mod qr;
 pub mod render;
+pub mod stitch;
 pub mod tiles;
 
 pub use error::{Error, Result};

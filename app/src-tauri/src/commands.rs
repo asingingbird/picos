@@ -30,6 +30,14 @@ pub enum CommandError {
     /// Save was asked of a file in a format picos does not write.
     #[error("picos does not write {0:?} files")]
     NotWritable(picos_core::ImageFormat),
+    #[error(transparent)]
+    Capture(#[from] picos_capture::Error),
+    /// An overlay asked for a capture that has already ended.
+    #[error("no screenshot is being taken")]
+    NoCapture,
+    /// A scanned code's "web address" uses another scheme, which picos does not open.
+    #[error("not a web address")]
+    NotWebAddress,
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -55,6 +63,9 @@ impl Serialize for CommandError {
             | Self::Io(_)
             | Self::Reveal(tauri_plugin_opener::Error::Io(_))
             | Self::Trash(_) => "io",
+            // The OS refused the screen (macOS without the Screen Recording
+            // permission) or has no monitor to give.
+            Self::Capture(_) => "capture",
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
             // The UI builds operations from the document's size, so one that
             // does not fit is a bug, not something the user can fix.
@@ -62,6 +73,8 @@ impl Serialize for CommandError {
             | Self::UnknownImage(_)
             | Self::Clipboard(_)
             | Self::Reveal(_)
+            | Self::NoCapture
+            | Self::NotWebAddress
             | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_)) => {
                 "internal"
             }
