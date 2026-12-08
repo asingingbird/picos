@@ -1,6 +1,7 @@
 // Release builds on Windows must not open a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod bench;
 mod capture;
 mod commands;
@@ -91,11 +92,18 @@ fn main() {
             pin::release_pins,
             pin::close_pins,
             pin::pins_state,
+            ai::ocr_status,
+            ai::ocr_download,
+            ai::ocr_cancel_download,
+            ai::ocr_recognize,
+            ai::ocr_cancel,
+            ai::ocr_delete,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;
             app.manage(settings::SettingsFile::new(&profile.config));
             app.manage(recent::RecentList::new(&profile.data));
+            app.manage(ai::Ai::new(&profile));
             app.manage(thumbnails::Thumbnails::new(
                 profile.cache.join("thumbnails"),
             ));

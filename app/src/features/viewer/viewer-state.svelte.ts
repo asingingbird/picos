@@ -1,13 +1,22 @@
-import {
-  api,
-  errorKind,
-  type CommandErrorKind,
-  type FolderEntry,
-  type OpenedImage,
-} from '../../lib/ipc/api';
+import { api, errorKind, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
 
-/** Why nothing is shown: a failed command, or a folder without images. */
-export type ViewerError = CommandErrorKind | 'noImages';
+/** Why nothing is shown: opening failed, or a folder has no images. */
+export type ViewerError = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'capture' | 'internal' | 'noImages';
+
+/** Why opening failed; kinds only downloads and OCR fail with read as `internal`. */
+function openError(error: unknown): ViewerError {
+  const kind = errorKind(error);
+  switch (kind) {
+    case 'offline':
+    case 'damaged':
+    case 'diskFull':
+    case 'cancelled':
+    case 'ocr':
+      return 'internal';
+    default:
+      return kind;
+  }
+}
 
 /** The folder being browsed and the image currently selected in it. */
 export class ViewerState {
@@ -39,7 +48,7 @@ export class ViewerState {
     try {
       target = await api.resolveOpen(path);
     } catch (error) {
-      if (request === this.#request) this.#clear(errorKind(error));
+      if (request === this.#request) this.#clear(openError(error));
       return;
     }
     if (request !== this.#request) return;
@@ -150,7 +159,7 @@ export class ViewerState {
     } catch (error) {
       if (request !== this.#request) return;
       this.current = null;
-      this.error = errorKind(error);
+      this.error = openError(error);
     }
   }
 }

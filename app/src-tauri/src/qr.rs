@@ -40,8 +40,12 @@ pub async fn qr_scan_clipboard<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Foun
     Ok(tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?)
 }
 
-/// The image `id` as the viewer shows it.
-fn shown(id: u64, registry: &Registry, edits: &Edits) -> Result<DynamicImage, CommandError> {
+/// The image `id` as the viewer shows it: upright, its edits applied.
+pub(crate) fn shown(
+    id: u64,
+    registry: &Registry,
+    edits: &Edits,
+) -> Result<DynamicImage, CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
     Ok(edits.decode(&entry)?.image)
 }

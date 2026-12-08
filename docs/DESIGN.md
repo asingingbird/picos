@@ -128,8 +128,8 @@ picos/
 │  │                          # annotate renderer, stitch, QR, adjustments,
 │  │                          # metadata. No Tauri, no OS-specific code.
 │  ├─ picos-capture/          # (P4) Screen and window capture (xcap), permissions
-│  └─ picos-ai/               # (P5) ONNX Runtime (ort): model manager, AI upscale,
-│                             # OCR backends (Vision, Windows OCR, PP-OCR)
+│  └─ picos-ai/               # (P5) ONNX Runtime (ort): model manager and
+│                             # mirror downloads, OCR (PP-OCRv6), AI upscale
 ├─ app/
 │  ├─ src-tauri/              # Tauri shell: commands, picos:// protocol,
 │  │                          # windows, shortcuts, settings, jobs
@@ -647,17 +647,52 @@ sequenceDiagram
 ### 6.8 AI upscale
 
 - **Runtime:** `ort` 2.0.0-rc.15 (MIT OR Apache-2.0), which wraps ONNX
-  Runtime 1.31 **[verified]**. Its `load-dynamic` feature, recommended by the
-  `ort` documentation, lets the ONNX Runtime library download together with
-  the model instead of shipping in the installer.
+  Runtime 1.31 **[verified]**. Its `load-dynamic` feature loads the ONNX
+  Runtime library from a path at run time (`ort::init_from`), which OCR
+  (§6.9) shares. A 2026-12-08 spike ran PP-OCRv6 this way with Microsoft's
+  `onnxruntime.dll` 1.31.0 **[verified]** ([p5.md](perf/p5.md)). The library
+  is not in the installer: it downloads from the mirror below together with
+  the first model, as Microsoft builds it (Windows x64 17.3 MB, Linux x64
+  29.3 MB, Apple Silicon 44.8 MB), with its MIT license and third-party
+  notices (decided 2026-12-08). The mirror holds the three libraries at
+  `models/runtime/onnxruntime/v1/<platform>/`, uploaded on 2026-12-08 with
+  buddy's mirror tool, which now takes a file out of a release archive and
+  publishes one artifact on its own (`--only`) **[verified]**. Microsoft's
+  Apple Silicon build of 1.31 requires macOS 14 (its `LC_BUILD_VERSION`
+  minimum), and neither Microsoft nor pyke publishes one for Intel Macs
+  **[verified]**, so OCR and AI upscale need macOS 14 on Apple Silicon and
+  are hidden on older or Intel Macs (decided 2026-12-08): the model catalog
+  (`picos_ai::models`) has no runtime for them, and the UI then lists none
+  of their actions or settings.
 - **Models:** Real-ESRGAN (BSD-3-Clause) **[verified]**. `realesr-general-x4v3`
   (4.6 MB, fast) is the default; `RealESRGAN_x4plus` (63.9 MB) is offered as
-  higher quality. Both are published only as PyTorch `.pth` files, so a CI job
-  converts them to ONNX once and attaches the results, with SHA-256 hashes,
-  to a GitHub Release.
-- **Model manager:** shows the download size and asks before downloading,
-  resumes interrupted downloads, verifies the hash, stores models in the data
-  directory, and lets the user delete them in Settings.
+  higher quality. Both are published only as PyTorch `.pth` files, so a
+  script kept in the repository converts them to ONNX once, and the results
+  are added to the model mirror, with their license and a notice, when AI
+  upscale is built.
+- **Model mirror:** no model ships in the installer; each downloads on
+  first use, after the user agrees, from `bcsoft/buddy-models` on ModelScope,
+  the mirror the same owner's buddy app publishes: `modelscope.cn` (mainland
+  China) and `www.modelscope.ai` (international), byte-identical, each
+  download pinned to a commit. picos keeps the size, SHA-256, and both URLs
+  of every file; it uses a file only once both match, and a dropped
+  connection resumes, on the other site if need be. Before the first byte,
+  a 64 KiB ranged request to each site picks the faster one. A model the
+  mirror does not hold yet is added with buddy's mirror tool
+  (`tool/model_mirror.dart`), with its upstream license and a notice, before
+  picos refers to it. The PP-OCRv6 files from both sites match the SHA-256
+  buddy records and PaddlePaddle's own Hugging Face exports **[verified]**.
+  Downloads use `ureq` on rustls (no OpenSSL on any OS) and honor the
+  standard proxy variables.
+- **Model manager:** the first use asks in a sheet that shows the download
+  size, then shows its progress; closing the sheet stops the download, and
+  the next one resumes it. Models are stored in the data directory under
+  `models/<id>/<version>/`, each file renamed into place only after its hash
+  matches, and a marker records the check so launch never rehashes.
+  Settings → General lists the download with its size and a Download or
+  Delete button. ONNX Runtime cannot be unloaded, and Windows cannot delete
+  a library in use, so once it has loaded in this run, Delete removes the
+  models now and the runtime at the next launch.
 - **Execution:** the image is processed in overlapping tiles so memory stays
   bounded; tiles report progress and can be cancelled. Hardware acceleration
   (CoreML on macOS, DirectML on Windows) with CPU fallback; which execution
@@ -665,16 +700,43 @@ sequenceDiagram
 
 ### 6.9 OCR
 
-| OS | Backend | Model |
-|---|---|---|
-| macOS | Vision `VNRecognizeTextRequest` (macOS 10.15+ **[verified]**) through `objc2-vision` 0.3.2 | Built into the OS |
-| Windows | `Windows.Media.Ocr.OcrEngine` (Windows 10 build 10240+ **[verified]**) through the `windows` crate; languages come from the user's installed language packs | Built into the OS |
-| Linux | PP-OCR (PaddleOCR, Apache-2.0 **[verified]**) through `ort` | Downloaded on first use |
-
-Output is a list of text blocks with bounding boxes. The viewer draws them as
-a selectable layer over the image, with "Copy all" and per-block copy.
-Microsoft's newer Windows AI text-recognition API is not used because it runs
-only on the NPU of Copilot+ PCs **[verified]**.
+- **One engine on every OS:** PP-OCRv6 small (PaddleOCR, Apache-2.0):
+  detection (9.4 MiB) and recognition (20.2 MiB) with an 18,708-character
+  dictionary, plus the PP-OCRv5 Korean recognizer (12.8 MiB) for lines that
+  read as Korean: the package buddy ships, `models/ocr/pp-ocrv6-small/v1` on
+  the mirror (§6.8). It replaces the earlier plan of the system's own OCR on
+  macOS and Windows (decided 2026-12-08): one pipeline reads the same
+  everywhere, reads Chinese well, and can be tested on any machine.
+- **Pipeline:** `picos_ai::ocr` on `ort`, written for picos (MIT OR
+  Apache-2.0) with buddy's verified pipeline (`lib/services/ocr/`) as the
+  reference: the image decoded upright and flattened; tall images detected
+  in tiles; the detection map turned into line boxes, lines cut at column
+  gutters, and small lines detected again at full resolution; each line
+  cropped with padding (tilted lines along their axis, short vertical labels
+  down their height) and read by greedy CTC decoding, retried with the
+  Korean recognizer when it reads as Korean; then reading order.
+- **Threads and memory:** ONNX Runtime's sessions run with as many intra-op
+  threads as the hardware has, at most 8, with the CPU memory arena off and
+  threads sleeping between runs, as buddy runs them. On the reference
+  desktop's 32 hardware threads, buddy's 57-image evaluation set took 13.1–
+  13.4 s with 8 threads against 17.1 s with 4, 16.3 s with 16, and 17.7 s
+  with 24; picos's peak was 262 MB against buddy's 303 MB
+  ([p5.md](perf/p5.md)).
+- **Checked against buddy:** buddy's evaluation set (synthetic images with
+  known text, `debug_tools/ocr/eval`) is read by buddy's engine (its Dart
+  tool runs on the development PC) and by picos's: the same text in the
+  same order on all 57 images, so every group scores the same
+  **[verified]**. picos differs only where its JPEG decoder does (line
+  confidences on 10 JPEGs) and where buddy rebuilt every line as a level box
+  once one line was cut at a gutter.
+- **Output:** lines with their text, confidence, and four corners, in
+  reading order and grouped into blocks. Recognize Text (`Mod+Shift+T`, the
+  palette, and the ⋯ menu) reads the image as it shows, edits included, and
+  draws its lines as a selectable layer over it that follows zoom, pan, and
+  turns; a bar offers Copy All and Done, and a block under the pointer shows
+  its own copy button. Escape or running it again hides the layer. Copying
+  puts a line break between lines and a blank line between blocks, because
+  joining lines as running text ran a block's separate lines together.
 
 ### 6.10 Other extras
 
@@ -992,7 +1054,7 @@ is still to be measured.
 
 | OS | Minimum | Architectures | Webview | Notes |
 |---|---|---|---|---|
-| macOS | macOS 11 (decided, §3); Vision OCR needs 10.15+. Safari 16.6.1 shipped for macOS 11 **[verified, [TidBITS](https://tidbits.com/watchlist/safari-16-6-1)]**, so the UI build targets WebKit 16; a static check of the build passed in P0 ([p0.md](perf/p0.md)), but running it on a macOS 11 machine is **[to verify]** | Apple Silicon and Intel, as separate builds (as in the `tauri-action` example) | WKWebView | Screen Recording permission for screenshots |
+| macOS | macOS 11 (decided, §3); OCR and AI upscale only on macOS 14 or later on Apple Silicon, hidden elsewhere, since Microsoft's ONNX Runtime 1.31 build requires it and has no Intel version (§6.8). Safari 16.6.1 shipped for macOS 11 **[verified, [TidBITS](https://tidbits.com/watchlist/safari-16-6-1)]**, so the UI build targets WebKit 16; a static check of the build passed in P0 ([p0.md](perf/p0.md)), but running it on a macOS 11 machine is **[to verify]** | Apple Silicon and Intel, as separate builds (as in the `tauri-action` example) | WKWebView | Screen Recording permission for screenshots |
 | Windows | Windows 10 version 1803 or later (Tauri prerequisites **[verified]**) | x64 first; arm64 later | WebView2 (Chromium) | Installer bootstraps WebView2 if missing |
 | Linux | Built on Ubuntu 22.04 so the binaries run on distributions with that glibc or newer | x86_64 first; aarch64 later | WebKitGTK 4.1 (`libwebkit2gtk-4.1` **[verified]**) | X11 and Wayland. Tauri documents NVIDIA workarounds such as `WEBKIT_DISABLE_DMABUF_RENDERER=1`; picos applies them only where a problem is confirmed |
 
@@ -1133,8 +1195,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
 | Screen capture | `xcap` | 0.9.11 | Apache-2.0 |
 | ML runtime | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
-| macOS OCR | `objc2-vision` | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
-| Windows OCR | `windows` | 0.101.0 | MIT OR Apache-2.0 |
+| OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
+| ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
 | JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
 | HEIC | `libheif-rs` | 3.0.0 | MIT (libheif itself is LGPL) |
 | RAW | `rawler` | 0.8.0 | **LGPL-2.1** |

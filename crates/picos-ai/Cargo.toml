@@ -1,0 +1,34 @@
+[package]
+name = "picos-ai"
+description = "Models for picos: the model mirror, ONNX Runtime, OCR, and AI upscale"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+image.workspace = true
+ort.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+# Model downloads (DESIGN.md §6.8).
+rustls.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+
+# The macOS version, for ONNX Runtime's minimum (DESIGN.md §6.8).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+# Draws text with the system's fonts for the OCR tests that run the real
+# models (tests/ocr_models.rs).
+resvg.workspace = true
+
+[lints]
+workspace = true

@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use picos_ai::models::ModelError;
+use picos_ai::ocr::OcrError;
 use picos_core::ImageInfo;
 use serde::{Serialize, Serializer};
 use tauri::State;
@@ -41,6 +43,12 @@ pub enum CommandError {
     /// A pin window asked about itself after it closed.
     #[error("no such pin")]
     NoPin,
+    #[error(transparent)]
+    Model(#[from] picos_ai::models::ModelError),
+    #[error(transparent)]
+    Runtime(#[from] picos_ai::runtime::RuntimeError),
+    #[error(transparent)]
+    Ocr(#[from] picos_ai::ocr::OcrError),
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -70,6 +78,16 @@ impl Serialize for CommandError {
             // permission) or has no monitor to give.
             Self::Capture(_) => "capture",
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
+            // Downloading models (DESIGN.md §6.8).
+            Self::Model(ModelError::Offline { .. }) => "offline",
+            Self::Model(ModelError::Damaged { .. }) => "damaged",
+            Self::Model(ModelError::DiskFull) => "diskFull",
+            Self::Model(ModelError::NotWritable(_)) => "denied",
+            Self::Model(ModelError::Io(_)) => "io",
+            Self::Model(ModelError::Cancelled) | Self::Ocr(OcrError::Cancelled) => "cancelled",
+            // ONNX Runtime or a model would not load or run: a damaged
+            // install, or a library this system cannot load.
+            Self::Runtime(_) | Self::Ocr(_) => "ocr",
             // The UI builds operations from the document's size, so one that
             // does not fit is a bug, not something the user can fix.
             Self::Task(_)
@@ -79,9 +97,14 @@ impl Serialize for CommandError {
             | Self::NoCapture
             | Self::NotWebAddress
             | Self::NoPin
-            | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_)) => {
-                "internal"
-            }
+            | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_))
+            // The UI offers only what the catalog has for this platform.
+            | Self::Model(
+                ModelError::Unknown { .. }
+                | ModelError::NotPublished { .. }
+                | ModelError::Unsupported { .. }
+                | ModelError::NotInstalled { .. },
+            ) => "internal",
         };
         Wire {
             kind,

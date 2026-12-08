@@ -17,6 +17,7 @@ blake3.workspace = true
 chrono.workspace = true
 image.workspace = true
 lru.workspace = true
+picos-ai.workspace = true
 picos-capture.workspace = true
 picos-core.workspace = true
 serde.workspace = true

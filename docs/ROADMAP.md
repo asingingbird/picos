@@ -324,13 +324,26 @@ stitch golden-image tests pass.
 
 ## P5 — Extras (§6.8–§6.10)
 
-Built in this order, cheapest and model-free first:
+Built in this order, cheapest and model-free first, except that OCR comes
+first (decided 2026-12-08):
 
 1. [ ] Metadata scrub, compare, eyedropper and palette, light adjustments,
        watermark, image→PDF, batch convert/resize/rename.
-2. [ ] OCR: Vision (macOS), Windows OCR, PP-OCR on Linux.
-3. [ ] AI upscale: `models.yml`, model manager, tiled inference, execution
-       provider measurements (R6).
+2. [x] OCR: PP-OCRv6 small on every OS, written with buddy's pipeline as the
+       reference and scored against it on buddy's evaluation set; the model
+       manager downloading from the ModelScope mirror (§6.8). picos reads
+       all 57 evaluation images exactly as buddy does, 1.7× faster
+       ([p5.md](perf/p5.md)). ONNX Runtime 1.31.0 is on the mirror; Recognize
+       Text asks before the 69.6 MB download, then lays selectable text over
+       the image with Copy All and per-block copy, and Settings deletes the
+       download. Hidden on Intel Macs and before macOS 14. Checked on
+       Windows through WebDriver (download, recognition, zoom, copying a
+       selection the script made, Copy All, block copy, delete, removal of
+       ONNX Runtime at the next launch); selecting with a mouse drag is not
+       checked yet. macOS and Linux in [macos-checks.md](macos-checks.md)
+       and [linux-checks.md](linux-checks.md).
+3. [ ] AI upscale: models converted to ONNX and added to the mirror, model
+       manager, tiled inference, execution provider measurements (R6).
 4. [ ] Formats: JPEG XL; then HEIC and RAW if the §13 decision allows them.
 
 **Exit criteria:** every feature has tests; downloaded models are verified

@@ -5,7 +5,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
   import { Tooltip } from 'bits-ui';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
   import { AnnotateTool, trailingAnnotation } from './features/edit/annotate-tool.svelte';
@@ -21,6 +21,10 @@
   import type { EditTool } from './features/edit/tools';
   import Filmstrip from './features/filmstrip/Filmstrip.svelte';
   import Inspector from './features/inspector/Inspector.svelte';
+  import { ocrModels } from './features/ocr/ocr-models.svelte';
+  import OcrBar from './features/ocr/OcrBar.svelte';
+  import OcrDownloadSheet from './features/ocr/OcrDownloadSheet.svelte';
+  import { allText, copiedText } from './features/ocr/text-layer';
   import CommandPalette from './features/palette/CommandPalette.svelte';
   import MoreMenu from './features/palette/MoreMenu.svelte';
   import type { PaletteItem } from './features/palette/types';
@@ -48,6 +52,7 @@
     PINS_CHANGED,
     type CapturePurpose,
     type EditState,
+    type OcrDocument,
     type OpenedImage,
     type PinsState,
     type QrFound,
@@ -86,6 +91,15 @@
   let showingScan = $state(false);
   /** The pins open (DESIGN.md §6.5), for Make Pins Clickable and Close All Pins. */
   let pins = $state<PinsState>({ count: 0, clickThrough: 0 });
+  /**
+   * The text layer (DESIGN.md §6.9) while it is on: the image it reads, and
+   * what OCR read there once it has.
+   */
+  let ocr = $state.raw<{ id: number; result: OcrDocument | null } | null>(null);
+  /** Increments per recognition and close, so a result for a layer since gone is dropped. */
+  let ocrToken = 0;
+  /** The sheet asking before OCR's first download. */
+  let downloadingOcr = $state(false);
   let confirmingSave = $state(false);
   /** Save asks before replacing the file until the user says not to, for this run of picos. */
   let askBeforeSave = true;
@@ -174,6 +188,7 @@
       case 'export':
       case 'scanQr':
       case 'pin':
+      case 'recognizeText':
         return image !== null;
       case 'stitch':
         return edit === null && viewer.entries.length > 1;
@@ -262,6 +277,8 @@
         return void scanImage();
       case 'scanClipboardQr':
         return void scanClipboard();
+      case 'recognizeText':
+        return void recognizeText();
       case 'createQr':
         creatingQr = true;
         return;
@@ -392,6 +409,14 @@
     if (edit && viewer.current?.id !== editSource) finishEditing();
   });
 
+  // The text layer belongs to the image it read; another image, or an edit, ends it.
+  $effect(() => {
+    const shownId = (edit?.image ?? image)?.id ?? null;
+    untrack(() => {
+      if (ocr && ocr.id !== shownId) closeText();
+    });
+  });
+
   function openSettings(tab: SettingsTab): void {
     settingsTab = tab;
     settingsOpen = true;
@@ -433,6 +458,7 @@
     'scanScreenQr',
     'scanClipboardQr',
     'createQr',
+    'recognizeText',
     'stitch',
     'pin',
     'releasePins',
@@ -534,6 +560,55 @@
       await api.pinImage(shown.id);
     } catch {
       showToast(t('toast.pinFailed'));
+    }
+  }
+
+  /**
+   * Reads the text in the image as it shows, edits included, and lays it
+   * over the image; asks to download OCR first if it is not yet. Run again
+   * on the same image, it hides the layer.
+   */
+  async function recognizeText(): Promise<void> {
+    const shown = edit?.image ?? image;
+    if (!shown) return;
+    if (ocr?.id === shown.id) return closeText();
+    await ocrModels.refresh().catch(() => {});
+    if (!ocrModels.installed) {
+      downloadingOcr = true;
+      return;
+    }
+    const token = ++ocrToken;
+    ocr = { id: shown.id, result: null };
+    try {
+      const result = await api.ocrRecognize(shown.id);
+      if (token !== ocrToken) return;
+      if (result.lines.length === 0) {
+        ocr = null;
+        showToast(t('ocr.none'));
+        return;
+      }
+      ocr = { id: shown.id, result };
+    } catch (error) {
+      if (token !== ocrToken) return;
+      ocr = null;
+      if (errorKind(error) !== 'cancelled') showToast(t('ocr.failed'));
+    }
+  }
+
+  /** Hides the text layer, stopping a recognition still running. */
+  function closeText(): void {
+    ocrToken++;
+    if (ocr && !ocr.result) void api.ocrCancel();
+    ocr = null;
+  }
+
+  /** Copies text OCR read, grouped by block: a line per line, blocks a blank line apart. */
+  async function copyText(blocks: string[][]): Promise<void> {
+    try {
+      await api.copyText(copiedText(blocks));
+      showToast(t('toast.copiedText'));
+    } catch {
+      showToast(t('toast.copyFailed'));
     }
   }
 
@@ -682,6 +757,12 @@
     if (tool && event.key === 'Enter' && !(event.target instanceof Element && event.target.closest('button'))) {
       event.preventDefault();
       void applyTool();
+      return;
+    }
+    // Escape hides the text layer first, then leaves edit mode.
+    if (event.key === 'Escape' && ocr && !tool) {
+      event.preventDefault();
+      closeText();
       return;
     }
     if (event.key === 'Escape' && edit) {
@@ -861,9 +942,21 @@
             immersive={fullscreen}
             edited={edit?.image ?? null}
             onturn={edit ? () => run('rotateRight') : undefined}
+            text={tool ? null : (ocr?.result ?? null)}
+            oncopytext={(blocks) => void copyText(blocks)}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
           {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}
+          {#if ocr && !tool}
+            {@const result = ocr.result}
+            <OcrBar
+              reading={result === null}
+              oncopyall={() => {
+                if (result) void copyText(allText(result));
+              }}
+              ondone={closeText}
+            />
+          {/if}
         </div>
         {#if edit && !fullscreen}
           <EditPanel
@@ -952,6 +1045,9 @@
   {/if}
   {#if showingScan}
     <QrScanSheet bind:open={showingScan} found={scanned} />
+  {/if}
+  {#if downloadingOcr}
+    <OcrDownloadSheet bind:open={downloadingOcr} ondownloaded={() => void recognizeText()} />
   {/if}
   {#if viewer.current}
     <ConfirmDialog

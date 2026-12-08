@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/picos-core", "crates/picos-capture", "app/src-tauri"]
+members = ["crates/picos-core", "crates/picos-capture", "crates/picos-ai", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ authors = ["The picos contributors"]
 [workspace.dependencies]
 picos-core = { path = "crates/picos-core" }
 picos-capture = { path = "crates/picos-capture" }
+picos-ai = { path = "crates/picos-ai" }
 
 # AVIF decoding in Rust. On x86/x86_64, rav1d's default `asm` feature needs
 # `nasm` on PATH at build time.
@@ -89,6 +90,28 @@ xcap = { version = "0.9.11", default-features = false }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std",
   "CGWindow",
+] }
+# The macOS version (`NSProcessInfo`), since ONNX Runtime's Apple Silicon
+# build needs macOS 14 (DESIGN.md §6.8). Already in the tree through Tauri.
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSProcessInfo",
+] }
+# ONNX Runtime for OCR and AI upscale (DESIGN.md §6.8, §6.9). `load-dynamic`:
+# the library is downloaded with the first model and loaded from its path,
+# never linked into picos. Pinned exactly: `ort` is a release candidate.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+# Model downloads (DESIGN.md §6.8). ureq: a small blocking HTTP client that
+# reads the standard proxy variables (SOCKS too) on rustls, so Linux and
+# macOS builds link no OpenSSL; the OS trust store verifies certificates.
+# ring rather than aws-lc-rs as rustls's crypto: 1.7 MiB with ureq against
+# 2.6 MiB in a Windows release build. sha2 checks each downloaded file.
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11"
+ureq = { version = "3.6", default-features = false, features = [
+  "platform-verifier",
+  "rustls-no-provider",
+  "socks-proxy",
 ] }
 
 [workspace.lints.rust]

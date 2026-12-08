@@ -3,8 +3,9 @@
   import { untrack } from 'svelte';
 
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
-  import { api, type OpenedImage } from '../../lib/ipc/api';
+  import { api, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
+  import TextLayer from '../ocr/TextLayer.svelte';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
   import { glide, isMoving, recentSamples, releaseVelocity, type Sample } from './inertia';
@@ -65,6 +66,10 @@
     edited?: OpenedImage | null;
     /** Turns the image for the HUD's turn button instead of turning the view (edit mode). */
     onturn?: () => void;
+    /** What OCR read in the image shown (DESIGN.md §6.9), drawn as selectable text over it. */
+    text?: OcrDocument | null;
+    /** Copies text from the text layer, grouped by block. */
+    oncopytext?: (blocks: string[][]) => void;
   }
 
   let {
@@ -76,6 +81,8 @@
     immersive = false,
     edited = null,
     onturn,
+    text = null,
+    oncopytext = () => {},
   }: Props = $props();
 
   /** The image to show. */
@@ -591,6 +598,9 @@
             />
           {/each}
         </div>
+      {/if}
+      {#if text && text.width === shown.image.info.width && text.height === shown.image.info.height}
+        <TextLayer result={text} {transform} scale={view.scale} oncopy={oncopytext} />
       {/if}
     {:else if !viewer.current}
       <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>

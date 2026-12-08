@@ -3,7 +3,7 @@
  * the modules it delegates to). Commands carry small JSON only; image bytes
  * use `./protocol.ts`.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, type Channel } from '@tauri-apps/api/core';
 
 export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif';
 
@@ -194,8 +194,35 @@ export interface ExportOptions {
 /**
  * `denied`: picos may not read or write the file (read-only, or on Windows held open by another app).
  * `capture`: the OS gave no screen to capture (macOS without the Screen Recording permission).
+ * `offline`: neither model mirror site could be reached. `damaged`: a download arrived with the wrong bytes.
+ * `diskFull`: no room for the download. `cancelled`: the user stopped it.
+ * `ocr`: ONNX Runtime or an OCR model would not load or run.
  */
-export type CommandErrorKind = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'capture' | 'internal';
+export type CommandErrorKind =
+  | 'unsupportedFormat'
+  | 'io'
+  | 'denied'
+  | 'decode'
+  | 'capture'
+  | 'offline'
+  | 'damaged'
+  | 'diskFull'
+  | 'cancelled'
+  | 'ocr'
+  | 'internal';
+
+const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
+  'unsupportedFormat',
+  'io',
+  'denied',
+  'decode',
+  'capture',
+  'offline',
+  'damaged',
+  'diskFull',
+  'cancelled',
+  'ocr',
+]);
 
 export interface CommandError {
   kind: CommandErrorKind;
@@ -205,9 +232,7 @@ export interface CommandError {
 export function errorKind(error: unknown): CommandErrorKind {
   if (typeof error === 'object' && error !== null && 'kind' in error) {
     const kind = (error as CommandError).kind;
-    if (kind === 'unsupportedFormat' || kind === 'io' || kind === 'denied' || kind === 'decode' || kind === 'capture') {
-      return kind;
-    }
+    if (KINDS.has(kind)) return kind;
   }
   return 'internal';
 }
@@ -296,7 +321,55 @@ export const api = {
   releasePins: () => invoke<void>('release_pins'),
   closePins: () => invoke<void>('close_pins'),
   pinsState: () => invoke<PinsState>('pins_state'),
+  /** What is on disk of everything OCR needs (DESIGN.md §6.8). */
+  ocrStatus: () => invoke<OcrStatus>('ocr_status'),
+  /** Downloads what OCR needs from the model mirror, resuming a download left before. */
+  ocrDownload: (onProgress: Channel<DownloadProgress>) => invoke<void>('ocr_download', { onProgress }),
+  /** Stops the download; it fails with `cancelled` and resumes next time. */
+  ocrCancelDownload: () => invoke<void>('ocr_cancel_download'),
+  /** The text in the image `id` as it shows (DESIGN.md §6.9); a newer call cancels this one. */
+  ocrRecognize: (id: number) => invoke<OcrDocument>('ocr_recognize', { id }),
+  ocrCancel: () => invoke<void>('ocr_cancel'),
+  /** Deletes what OCR downloaded. */
+  ocrDelete: () => invoke<void>('ocr_delete'),
 };
+
+/** `ai::OcrStatus`: bytes on disk of everything OCR needs. */
+export interface OcrStatus {
+  installed: boolean;
+  bytes: number;
+  total: number;
+}
+
+/** `picos_ai::models::Progress`, over every file of a download; bytes already on disk count as done. */
+export interface DownloadProgress {
+  done: number;
+  total: number;
+}
+
+/** What OCR read (`picos_ai::ocr::OcrDocument`), in pixels of the image as it shows. */
+export interface OcrDocument {
+  width: number;
+  height: number;
+  /** In reading order. */
+  lines: OcrLine[];
+  /** In reading order; each lists its lines' indices, in reading order. */
+  blocks: OcrBlock[];
+}
+
+export interface OcrLine {
+  text: string;
+  /** 0 to 1. */
+  confidence: number;
+  /** Clockwise from the top left as the line reads: `[x, y]` each. */
+  corners: [[number, number], [number, number], [number, number], [number, number]];
+  /** Degrees clockwise that turn the line upright. */
+  angle: number;
+}
+
+export interface OcrBlock {
+  lines: number[];
+}
 
 /** What a code holds (`picos_core::qr::Content`). */
 export type QrContent =

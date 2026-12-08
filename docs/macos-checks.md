@@ -103,9 +103,22 @@ Same setup and throwaway profile. Screenshots are saved in the profile's
 | ⌘K → "Stitch Images…" in a folder of iPhone photos (Display P3): add three, Same Height, Export as PNG and as JPEG; open both in Preview | The copies look like the preview and keep the photos' colors (the same profile is kept when every input has it) | ROADMAP.md, P4, stitch item; DESIGN.md §6.7, "Output" |
 | ⌘K → "Pin to Screen" on a photo; drag the pin; scroll over it with the trackpad; ⌘ + scroll; right-click → Opacity → 40 %; right-click → Click Through, then click a window behind the pin; ⌘K → "Make Pins Clickable"; close picos with a pin open | The pin floats above other apps, also over a full-screen app's Space if macOS allows it (record which); it follows the drag; zooms around the fingers; fades, and with 40 % the windows behind show through (WKWebView transparency is the open question); with click-through the click reaches the window behind; Make Pins Clickable makes it draggable again; quitting closes the pin | ROADMAP.md, P4, pin item; DESIGN.md §6.5, "Pin" |
 
+## P5 features (built 2026-12-08 on Windows)
+
+Same setup and throwaway profile; the download goes to the profile's
+`data/models` folder. OCR needs macOS 14 on Apple Silicon (DESIGN.md §6.8).
+
+| Check | Expected | Record in |
+|---|---|---|
+| The Apple Silicon build: ⌘K → "Recognize Text" (or ⇧⌘T) on a screenshot with English and Chinese text | A sheet asks before downloading 69.6 MB from ModelScope; Download shows progress, then the lines appear as a light highlight over the image. ONNX Runtime 1.31.0 (`libonnxruntime.1.31.0.dylib`) loads without a Gatekeeper or library-validation prompt; record what macOS says if it refuses | ROADMAP.md, P5, OCR item; DESIGN.md §6.8, "Runtime" |
+| With the layer on: drag across two lines with the trackpad, ⌘C; paste into TextEdit. Then Copy All; hover a block and press its copy button. Zoom with a pinch and turn with `R` | The selection highlights as it is dragged and pastes as those lines, one per line; Copy All and the block's button paste every line, blocks a blank line apart; the layer stays on the text while zooming and turning; Esc hides it | ROADMAP.md, P5, OCR item; DESIGN.md §6.9, "Output" |
+| ⌘, → General → Text recognition → Delete; quit picos; open it again; `ls <profile>/data/models` | Before quitting, only `runtime/` and `.remove-runtime` are left; after reopening, the folder is empty | DESIGN.md §6.8, "Model manager" |
+| The Intel build (x86_64, it runs under Rosetta here): ⌘K, the ⋯ menu, ⌘, → General and Shortcuts | No "Recognize Text" anywhere and no Text recognition row | DESIGN.md §6.8, "Runtime" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,
-  and Apple Silicon cannot run macOS 11 in a virtual machine).
+  and Apple Silicon cannot run macOS 11 in a virtual machine). The same
+  holds for checking that OCR is hidden on macOS 11 to 13 on Apple Silicon.
 - Everything that needs Linux, the **R1 gate** first: see
   [linux-checks.md](linux-checks.md).
