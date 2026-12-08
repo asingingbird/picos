@@ -70,6 +70,7 @@ export const LAUNCHES: readonly Launch[] = [
   },
   { name: 'wheel', spec: 'specs/wheel.e2e.ts', args: (fixtures) => [fixtures.large] },
   { name: 'edit', spec: 'specs/edit.e2e.ts', args: (fixtures) => [fixtures.edit] },
+  { name: 'annotate', spec: 'specs/annotate.e2e.ts', args: (fixtures) => [fixtures.annotate] },
 ];
 
 /** The repository root. */

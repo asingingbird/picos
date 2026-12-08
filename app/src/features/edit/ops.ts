@@ -36,6 +36,8 @@ export function opLabel(op: EditOp, t: (key: MessageKey, params?: Params) => str
       return t('edit.op.straighten', { degrees: formatDegrees(op.tenths) });
     case 'resize':
       return t('edit.op.resize', { width: op.width, height: op.height });
+    case 'annotate':
+      return t('edit.op.annotate', { count: op.shapes.length });
   }
 }
 

@@ -43,6 +43,7 @@ export type ActionId =
   | 'redo'
   | 'crop'
   | 'resize'
+  | 'annotate'
   | 'export'
   | 'save';
 
@@ -90,6 +91,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'redo', label: 'action.redo', group: 'edit', keys: ['Mod+Shift+Z'] },
   { id: 'crop', label: 'action.crop', group: 'edit', keys: ['C'] },
   { id: 'resize', label: 'action.resize', group: 'edit', keys: ['Mod+Alt+I'] },
+  { id: 'annotate', label: 'action.annotate', group: 'edit', keys: ['A'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
   { id: 'info', label: 'action.info', group: 'window', keys: ['I'] },

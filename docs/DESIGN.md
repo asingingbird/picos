@@ -473,18 +473,67 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
 
 ### 6.4 Annotate
 
-- Annotations are a vector layer stored as a list of shapes (arrow, line,
-  rectangle, ellipse, freehand path, text, badge, redaction, magnifier). They
-  stay editable until export.
-- **Live editing** draws the layer as SVG over the image in the webview.
-- **Export** renders the same shape list in Rust with `tiny-skia` (paths) and
-  `cosmic-text` (text), using the bundled Inter font, so the result does not
-  depend on the webview. Chinese, Japanese, and Korean text falls back to
-  system fonts in both paths; any preview-versus-export mismatch is caught by
-  a pixel-diff test in P3.
-- **Redaction** permanently replaces pixels in the exported file. The default
-  is a solid box, because blurred or pixelated text can sometimes be
-  recovered; the UI says so when the user picks blur or pixelate.
+- **One operation per use of the tool.** `A`, or the edit inspector's
+  Annotate button, opens the annotate tool over the image as edited so far;
+  Apply adds everything drawn as one `Op::Annotate { shapes, svg }`, and
+  Cancel adds nothing. Opening the tool right after takes that operation
+  back and shows its shapes again, so annotations stay editable (as the
+  crop tool does with its steps). Inside the tool, `Mod+Z` and
+  `Mod+Shift+Z` undo and redo the drawing itself.
+- **Shapes** are stored in pixels of the image they are drawn on, as
+  numbers that may have fractions, and serialize with a `kind` tag. Colors
+  are `#rrggbb`; `stroke` is a line width in pixels.
+
+  | `kind` | Fields | Drawn as |
+  |---|---|---|
+  | `line`, `arrow` | `from`, `to`, `color`, `stroke` | A straight line; an arrow adds a filled head at `to` |
+  | `rect`, `ellipse` | `rect`, `color`, `stroke`, `fill` | An outline, or filled when `fill` |
+  | `pen`, `highlighter` | `points`, `color`, `stroke` | A freehand path with round joins; the highlighter's is five times as wide and 40 % opaque |
+  | `text` | `at` (top left), `text` (lines split at `\n`), `color`, `size` (font size) | Inter SemiBold, falling back to system fonts for other scripts |
+  | `badge` | `center`, `number`, `color`, `radius` | A filled circle with its number in white |
+  | `redact` | `rect`, `mode` (`solid`, `pixelate`, `blur`), `cell` | Replaces pixels (below) |
+  | `magnifier` | `source`, `target`, `radius`, `zoom`, `color`, `stroke` | A disc at `target` showing the area around `source` enlarged `zoom` times, with a ring around each and a line between them |
+
+  A point is `{ "x": …, "y": … }` and a rectangle `{ "x", "y", "width",
+  "height" }`.
+- **Order.** Redactions go first, then the magnifier discs, then every
+  other shape in the order drawn. So nothing drawn covers what a redaction
+  should hide only by sitting on top of it, and a magnifier shows the
+  redacted image, never what a redaction hid.
+- **One drawing, two renderers.** The UI turns the shapes into one SVG
+  document the size of the image (`svg`): every shape but the redactions
+  and the magnifier discs, whose rings and connecting lines it does draw.
+  The webview shows that SVG live over the image; export renders the same
+  text with `resvg` 0.51 (Apache-2.0 OR MIT), on `tiny-skia`, with the
+  bundled `Inter-SemiBold.ttf` (Inter 4.1, OFL) registered as "Inter" and
+  the system's fonts as fallback, so the result does not depend on the
+  webview. The webview loads the same font file under the same name. The
+  SVG may not load anything: Rust renders it with external resources
+  turned off. Colors are drawn as sRGB values over the image's pixel
+  values, so on an image with a wide-gamut profile they come out more
+  saturated than in the preview. A pixel-diff test compares the webview's
+  rendering with the export for every tool.
+- **Redaction** permanently replaces pixels in the exported file. The
+  rectangle is widened to whole pixels and split into square cells of
+  `cell` pixels from its top-left corner (cut short at its right and bottom
+  edges). `solid` makes every pixel opaque black; `pixelate` gives each
+  pixel the mean of its cell; `blur` interpolates bilinearly between the
+  cell means at the cells' centers. Pixelate and blur therefore depend
+  only on the cell means, never on single pixels, which a test checks. The
+  default is a solid box, because pixelated or blurred text can sometimes
+  be recovered from the means; the UI says so when the user picks either.
+  The EXIF thumbnail, which would show the image unredacted, is already
+  dropped from every copy (§6.2).
+- **Magnifier discs** sample the redacted image bilinearly at
+  `source + (p − target) / zoom` for each pixel `p` within `radius` of
+  `target`, with one pixel of soft edge.
+- **Pixel types.** A gray image becomes RGB of the same depth, so colors
+  stay colors; 16-bit and floating-point images stay as they were.
+- **Preview.** The tool draws the image fitted to the stage, then the
+  redactions and magnifier discs on a canvas from the displayed image (the
+  same steps at screen size), then the SVG on top. Style (color, line
+  width, text size, fill, redaction mode) is set in the edit inspector,
+  which the tool takes over as crop and resize do, instead of a popover.
 
 ### 6.5 Screenshot
 
@@ -1025,8 +1074,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | YUV to RGB (via `avif-decode`) | `yuv` | 0.8.21 | BSD-3-Clause OR Apache-2.0 |
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
 | Color management | `lcms2` | 6.3.0 | MIT (wraps Little CMS, MIT) |
-| 2D rendering | `tiny-skia` | 0.12.0 | BSD-3-Clause |
-| Text rendering | `cosmic-text` | 0.19.0 | MIT OR Apache-2.0 |
+| Annotation rendering (§6.4) | `resvg` and `usvg`, over `tiny-skia`, `fontdb`, `harfrust`, and `skrifa` | 0.51.0, 0.51.0, 0.12.0, 0.24.0, 0.16.2, 0.50.0 | Apache-2.0 OR MIT; BSD-3-Clause; MIT; MIT; MIT OR Apache-2.0 |
+| Annotation font | Inter SemiBold TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
 | Screen capture | `xcap` | 0.9.11 | Apache-2.0 |
@@ -1054,7 +1103,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | R2 | The three webviews differ in codecs, color management, and CSS details | Tauri renders through WebView2, WKWebView, and WebKitGTK, whose version varies by distribution | Rust decodes every format not supported everywhere; visual tests on all three OSes | P0–P1 |
 | R3 | Moving pixels through IPC freezes the UI | Benchmark in §5.4 | `picos://` protocol only, enforced in code review | All |
 | R4 | Screen capture differs per OS | macOS needs Screen Recording permission; Wayland restricts capture and window placement | Permission onboarding on macOS; desktop portal path on Wayland | P4 |
-| R5 | Annotation preview and export differ | Two renderers (SVG in the webview, tiny-skia in Rust) | Bundled font; pixel-diff tests | P3 |
+| R5 | Annotation preview and export differ | Two SVG renderers (the webview, and `resvg` in Rust) draw one SVG; fonts and antialiasing can differ | One SVG the UI makes (§6.4); the bundled Inter in both; the `annotate` end-to-end test compares the preview with the export per shape on every OS | P3 |
 | R6 | ONNX Runtime acceleration or size disappoints | Not yet measured | `load-dynamic`; CPU fallback; measure before committing | P5 |
 | R7 | HEIC and RAW bring LGPL code and HEVC patent exposure | `rawler` is LGPL-2.1 on crates.io; libheif is LGPL | Decide in §13 before P5; keep both behind a build feature | P5 |
 | R8 | `tauri-specta` or TypeScript 7 does not work with the current tooling | **Resolved in P0:** `tauri-specta` stable targets Tauri 1; `svelte-check` rejects TypeScript 7 | Hand-written IPC types; TypeScript pinned to 6.0 | P0 |

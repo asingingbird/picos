@@ -3,14 +3,16 @@
 //!
 //! Turning, flipping, and cropping move pixels exactly, so they must match
 //! exactly. Resampling may round differently with each CPU's SIMD path, so
-//! resizing and straightening may differ by `RESAMPLING_TOLERANCE` per
-//! channel. After a deliberate change, rewrite the references with
+//! resizing, straightening, and annotating (whose SVG is drawn
+//! antialiased) may differ by `RESAMPLING_TOLERANCE` per channel. After a
+//! deliberate change, rewrite the references with
 //! `PICOS_UPDATE_GOLDEN=1 cargo test -p picos-core --test golden` and
 //! look at what changed before committing them.
 
 use std::path::PathBuf;
 
 use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
+use picos_core::annotate::{Point, Rect, RedactMode, Shape};
 use picos_core::edit::{Filter, Op, apply};
 
 /// Most a resampled channel may differ from its reference, out of 255.
@@ -193,4 +195,43 @@ fn operations_in_sequence() {
         },
     ];
     check("sequence", source(), &ops, RESAMPLING_TOLERANCE);
+}
+
+#[test]
+fn annotate() {
+    let redact = |x, y, width, height, mode, cell| Shape::Redact {
+        rect: Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        mode,
+        cell,
+    };
+    let op = Op::Annotate {
+        shapes: vec![
+            redact(2.5, 3.0, 10.0, 7.5, RedactMode::Solid, 2),
+            redact(20.0, 3.0, 15.0, 13.0, RedactMode::Pixelate, 4),
+            redact(40.0, 3.0, 21.0, 14.0, RedactMode::Blur, 5),
+            Shape::Magnifier {
+                source: Point { x: 40.0, y: 30.0 },
+                target: Point { x: 14.0, y: 32.0 },
+                radius: 10.0,
+                zoom: 2.5,
+                color: "#ffffff".into(),
+                stroke: 1.5,
+            },
+        ],
+        svg:
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48">
+            <circle cx="40" cy="30" r="4" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+            <circle cx="14" cy="32" r="10" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+            <path d="M4 44L24 24" stroke="#ff3b30" stroke-width="3" stroke-linecap="round"/>
+            <path d="M28 20L22 22L26 26Z" fill="#ff3b30"/>
+            <text x="30" y="46" font-family="Inter" font-size="9" fill="#ffd60a">Ab</text>
+        </svg>"##
+                .into(),
+    };
+    check("annotate", source(), &[op], RESAMPLING_TOLERANCE);
 }

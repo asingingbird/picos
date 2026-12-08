@@ -8,6 +8,8 @@
   import { onMount } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
+  import { AnnotateTool, trailingAnnotation } from './features/edit/annotate-tool.svelte';
+  import AnnotateStage from './features/edit/AnnotateStage.svelte';
   import { trailingCropSteps } from './features/edit/crop';
   import { CropTool } from './features/edit/crop-tool.svelte';
   import CropStage from './features/edit/CropStage.svelte';
@@ -151,6 +153,7 @@
       case 'reveal':
       case 'edit':
       case 'crop':
+      case 'annotate':
       case 'resize':
       case 'export':
         return image !== null;
@@ -219,6 +222,7 @@
       case 'redo':
         return void changeEdit(api.editRedo);
       case 'crop':
+      case 'annotate':
       case 'resize':
         return void openTool(id);
       case 'export':
@@ -270,7 +274,8 @@
 
   /**
    * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop
-   * tool opens on what its own last steps started from, so they are edited, not stacked.
+   * and annotate tools open on what their own last steps started from, so those steps are
+   * edited, not stacked.
    */
   async function openTool(kind: EditTool['kind']): Promise<void> {
     if (!edit) await startEditing();
@@ -280,25 +285,28 @@
       tool = { kind, resize: new ResizeTool({ width, height }) };
       return;
     }
-    const earlier = trailingCropSteps(edit.ops);
+    const crop = kind === 'crop' ? trailingCropSteps(edit.ops) : null;
+    const annotation = kind === 'annotate' ? trailingAnnotation(edit.ops) : null;
+    const steps = crop?.count ?? (annotation ? 1 : 0);
     let state = edit;
     try {
-      for (let step = 0; step < earlier.count; step++) state = await api.editUndo(state.image.id);
+      for (let step = 0; step < steps; step++) state = await api.editUndo(state.image.id);
     } catch {
       showToast(t('toast.editFailed'));
       return;
     }
     if (!edit) return;
     edit = state;
-    tool = { kind, crop: new CropTool(state.image, earlier) };
+    tool = crop
+      ? { kind: 'crop', crop: new CropTool(state.image, crop) }
+      : { kind: 'annotate', annotate: new AnnotateTool(state.image, annotation) };
   }
 
-  /** Puts back the steps the crop tool `open` took back to open, when it closes without Apply. */
+  /** Puts back the steps the tool `open` took back to open, when it closes without Apply. */
   async function putBack(open: EditTool | null, id: number): Promise<EditState | null> {
+    const steps = open?.kind === 'crop' ? open.crop.reopened : open?.kind === 'annotate' ? open.annotate.reopened : 0;
     let state: EditState | null = null;
-    if (open?.kind === 'crop') {
-      for (let step = 0; step < open.crop.reopened; step++) state = await api.editRedo(id);
-    }
+    for (let step = 0; step < steps; step++) state = await api.editRedo(id);
     return state;
   }
 
@@ -323,6 +331,10 @@
     if (open.kind === 'crop') {
       const { crop } = open;
       if (crop.changed && !(await changeEdit((id) => api.editCrop(id, crop.tenths, crop.area, crop.aspect)))) return;
+    } else if (open.kind === 'annotate') {
+      // Applied with nothing drawn, a reopened annotation is left out.
+      const op = open.annotate.op;
+      if (open.annotate.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
     } else {
       const op = open.resize.op;
       if (open.resize.target === null) return;
@@ -536,6 +548,19 @@
       void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
       return;
     }
+    // The annotate tool's own keys: its kinds, Delete, Escape to deselect, and undo and redo of the drawing.
+    if (tool?.kind === 'annotate') {
+      const chord = chordFromEvent(event);
+      const action = chord ? actionFor(chord, overrides) : null;
+      let handled = true;
+      if (action === 'undo') tool.annotate.undo();
+      else if (action === 'redo') tool.annotate.redo();
+      else handled = tool.annotate.key(chord);
+      if (handled) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (tool && event.key === 'Escape') {
       event.preventDefault();
       void cancelTool();
@@ -709,6 +734,7 @@
             onturn={edit ? () => run('rotateRight') : undefined}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
+          {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}
         </div>
         {#if edit && !fullscreen}
           <EditPanel

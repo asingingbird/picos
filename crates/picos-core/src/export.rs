@@ -415,8 +415,8 @@ impl Turn {
 
     /// The operations taken together, when each only turns or flips.
     fn of_ops(ops: &[Op]) -> Option<Self> {
-        ops.iter().try_fold(Self::NONE, |turn, &op| {
-            let step = match op {
+        ops.iter().try_fold(Self::NONE, |turn, op| {
+            let step = match *op {
                 Op::Rotate90 {
                     turns: turns @ 1..=3,
                 } => (1..turns).fold(Self::QUARTER, |quarter, _| quarter.then(Self::QUARTER)),

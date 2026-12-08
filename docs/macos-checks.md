@@ -76,6 +76,17 @@ the file it is given.
 | A copy with Finder tags and a comment: Get Info and note the creation date; crop, ⌘S, Replace; Get Info again | The tags, the comment, and the creation date are the same as before; only the modification date and the size change | DESIGN.md §6.2, "Save semantics" |
 | A copy with Locked ticked in Get Info: crop, ⌘S, Replace (a file that is only `chmod a-w` is replaced, since the rename needs only the folder to be writable) | A message that the file couldn't be replaced, not the generic "Couldn't save"; the file is unchanged | DESIGN.md §6.2, "Save semantics" |
 
+## P3 features (built 2026-12-08 on Windows)
+
+Same setup and throwaway profile. The `annotate` end-to-end launch already
+compares the preview with the export in CI; these need a person.
+
+| Check | Expected | Record in |
+|---|---|---|
+| A screenshot: `E`, `A`; with the trackpad, draw an arrow, a rectangle (⇧ for a square), a pen line, and a redaction; `V`, drag the arrow, then a corner of the rectangle; ⌘Z, ⇧⌘Z | Each shape follows the pointer; handles move ends and corners; undo and redo step through the drawing, not the document | ROADMAP.md, P3, first two items |
+| `T`, click, type `Hello` then 你好 with the Pinyin input method, pressing Esc once while a candidate list is open, then Esc again; Return in the panel | The first Esc closes the candidates and keeps the text box; the second ends typing. The preview shows 你好 in PingFang SC; after Apply the viewer shows the same face, and Hello stays in Inter | DESIGN.md §6.4, "One drawing, two renderers" |
+| Apply, ⇧⌘S → Export... as PNG; open the copy in Preview | Preview shows what the tool showed, and the redacted area holds none of the original | ROADMAP.md, P3, exit criteria |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

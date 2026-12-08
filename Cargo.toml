@@ -38,8 +38,18 @@ kamadak-exif = "0.6.2"
 lru = "0.19"
 natord = "1.0.9"
 rayon = "1.12"
+# Renders the annotate tool's SVG into exported pixels (DESIGN.md §6.4).
+# No raster images or SVGZ: annotations never embed or load either.
+resvg = { version = "0.51", default-features = false, features = [
+  "text",
+  "system-fonts",
+  "memmap-fonts",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reads character maps and table directories of the fonts resvg uses: the
+# version resvg itself depends on.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 tauri = "2.13"
 tauri-build = "2.8"
 tauri-plugin-clipboard-manager = "2.5"

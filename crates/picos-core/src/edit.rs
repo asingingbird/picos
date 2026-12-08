@@ -7,6 +7,7 @@ use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageBuffer, Pixel};
 use serde::{Deserialize, Serialize};
 
+use crate::annotate::{self, Shape};
 use crate::{Error, Result};
 
 /// Longest side an operation may produce: JPEG's limit, and far past any
@@ -33,7 +34,7 @@ pub enum Filter {
 
 /// One editing step, applied to the pixels the steps before it produce.
 /// Serializes with a `kind` tag, e.g. `{"kind":"rotate90","turns":1}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Op {
     /// Quarter turns clockwise: 1, 2, or 3.
@@ -58,13 +59,18 @@ pub enum Op {
         height: u32,
         filter: Filter,
     },
+    /// Draws what the annotate tool drew (DESIGN.md §6.4): redactions and
+    /// magnifier discs from `shapes`, then everything else from `svg`, the
+    /// SVG document the UI made of them, in pixels of this image. Keeps
+    /// the size; a gray image becomes RGB so colors stay colors.
+    Annotate { shapes: Vec<Shape>, svg: String },
 }
 
 impl Op {
     /// The size this operation turns a `width` × `height` image into, or
     /// why it cannot apply to one.
-    pub fn output_size(self, (width, height): (u32, u32)) -> Result<(u32, u32)> {
-        match self {
+    pub fn output_size(&self, (width, height): (u32, u32)) -> Result<(u32, u32)> {
+        match *self {
             Op::Rotate90 { turns: 1 | 3 } => Ok((height, width)),
             Op::Rotate90 { turns: 2 } => Ok((width, height)),
             Op::Rotate90 { .. } => Err(Error::InvalidEdit("a rotation turns 1 to 3 times")),
@@ -108,6 +114,10 @@ impl Op {
                     Err(Error::InvalidEdit("the new size is empty or too large"))
                 }
             }
+            Op::Annotate {
+                ref shapes,
+                ref svg,
+            } => annotate::validate(shapes, svg).map(|()| (width, height)),
         }
     }
 }
@@ -182,7 +192,7 @@ impl Area {
 }
 
 /// A source image's operations, with an undo cursor through them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     source: (u32, u32),
     ops: Vec<Op>,
@@ -263,12 +273,17 @@ impl Document {
 }
 
 /// Applies `ops` to `image` in order. Pixels keep their color type, so a
-/// 16-bit image stays 16-bit. Fails when an operation does not fit the
-/// image it receives.
+/// 16-bit image stays 16-bit, except that an annotation turns gray into
+/// RGB. Fails when an operation does not fit the image it receives.
 pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
-    for &op in ops {
-        let size = op.output_size((image.width(), image.height()))?;
-        image = match op {
+    for op in ops {
+        let size = match op {
+            // Drawing checks all that `output_size` would, so the SVG is
+            // parsed once rather than twice.
+            Op::Annotate { .. } => (image.width(), image.height()),
+            _ => op.output_size((image.width(), image.height()))?,
+        };
+        image = match *op {
             Op::Rotate90 { turns: 1 } => image.rotate90(),
             Op::Rotate90 { turns: 2 } => image.rotate180(),
             Op::Rotate90 { .. } => image.rotate270(),
@@ -286,6 +301,10 @@ pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
                 filter,
             } => resize(&image, width, height, filter)?,
             Op::Straighten { tenths } => straighten(&image, tenths, size),
+            Op::Annotate {
+                ref shapes,
+                ref svg,
+            } => annotate::render(image, shapes, svg)?,
         };
     }
     Ok(image)
@@ -328,7 +347,7 @@ fn straighten(image: &DynamicImage, tenths: i16, size: (u32, u32)) -> DynamicIma
 }
 
 /// A channel value that bilinear sampling can average.
-trait Channel: image::Primitive {
+pub(crate) trait Channel: image::Primitive {
     fn to_f32(self) -> f32;
     fn from_f32(value: f32) -> Self;
 }
@@ -372,42 +391,62 @@ where
     P::Subpixel: Channel,
 {
     let (sin, cos) = angle.sin_cos();
-    let (source_width, source_height) = source.dimensions();
-    let (columns, rows) = (source_width as usize, source_height as usize);
-    let channels = usize::from(P::CHANNEL_COUNT);
-    let samples = source.as_raw();
     let (source_x, source_y) = (
-        f64::from(source_width) / 2.0,
-        f64::from(source_height) / 2.0,
+        f64::from(source.width()) / 2.0,
+        f64::from(source.height()) / 2.0,
     );
     let (center_x, center_y) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
 
     let mut output = ImageBuffer::<P, Vec<P::Subpixel>>::new(width, height);
     for (x, y, pixel) in output.enumerate_pixels_mut() {
         let u = f64::from(x) + 0.5 - center_x;
         let v = f64::from(y) + 0.5 - center_y;
-        let at_x = (source_x + u * cos + v * sin - 0.5).clamp(0.0, f64::from(source_width - 1));
-        let at_y = (source_y - u * sin + v * cos - 0.5).clamp(0.0, f64::from(source_height - 1));
-        let (left, top) = (at_x.floor(), at_y.floor());
-        let (across, down) = ((at_x - left) as f32, (at_y - top) as f32);
-        let (left, top) = (left as usize, top as usize);
-        let (right, bottom) = ((left + 1).min(columns - 1), (top + 1).min(rows - 1));
-        let index = |column: usize, row: usize| (row * columns + column) * channels;
-        let corners = [
-            index(left, top),
-            index(right, top),
-            index(left, bottom),
-            index(right, bottom),
-        ];
-        for (channel, value) in pixel.channels_mut().iter_mut().enumerate() {
-            let sample = |corner: usize| samples[corners[corner] + channel].to_f32();
-            let upper = lerp(sample(0), sample(1), across);
-            let lower = lerp(sample(2), sample(3), across);
-            *value = P::Subpixel::from_f32(lerp(upper, lower, down));
-        }
+        sample(
+            source,
+            source_x + u * cos + v * sin - 0.5,
+            source_y - u * sin + v * cos - 0.5,
+            pixel,
+        );
     }
     output
+}
+
+/// Sets `pixel` to `source` sampled bilinearly at `at_x`, `at_y`, counted
+/// in pixels from the first pixel's center and clamped to the image.
+pub(crate) fn sample<P>(
+    source: &ImageBuffer<P, Vec<P::Subpixel>>,
+    at_x: f64,
+    at_y: f64,
+    pixel: &mut P,
+) where
+    P: Pixel,
+    P::Subpixel: Channel,
+{
+    let (width, height) = source.dimensions();
+    let (columns, rows) = (width as usize, height as usize);
+    let channels = usize::from(P::CHANNEL_COUNT);
+    let samples = source.as_raw();
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+
+    let at_x = at_x.clamp(0.0, f64::from(width - 1));
+    let at_y = at_y.clamp(0.0, f64::from(height - 1));
+    let (left, top) = (at_x.floor(), at_y.floor());
+    let (across, down) = ((at_x - left) as f32, (at_y - top) as f32);
+    let (left, top) = (left as usize, top as usize);
+    let (right, bottom) = ((left + 1).min(columns - 1), (top + 1).min(rows - 1));
+    let index = |column: usize, row: usize| (row * columns + column) * channels;
+    let corners = [
+        index(left, top),
+        index(right, top),
+        index(left, bottom),
+        index(right, bottom),
+    ];
+    for (channel, value) in pixel.channels_mut().iter_mut().enumerate() {
+        let sample = |corner: usize| samples[corners[corner] + channel].to_f32();
+        let upper = lerp(sample(0), sample(1), across);
+        let lower = lerp(sample(2), sample(3), across);
+        *value = P::Subpixel::from_f32(lerp(upper, lower, down));
+    }
 }
 
 #[cfg(test)]
@@ -495,7 +534,7 @@ mod tests {
                 filter: Filter::Lanczos3,
             },
         ] {
-            let error = document.push(op).unwrap_err();
+            let error = document.push(op.clone()).unwrap_err();
             assert!(matches!(error, Error::InvalidEdit(_)), "{op:?}: {error:?}");
         }
         assert_eq!((document.ops(), document.size()), (&[][..], (100, 60)));
@@ -600,7 +639,7 @@ mod tests {
             height: 5,
             filter: Filter::CatmullRom,
         };
-        let text = json(resize);
+        let text = json(resize.clone());
         assert_eq!(
             text,
             r#"{"kind":"resize","width":3,"height":5,"filter":"catmullRom"}"#

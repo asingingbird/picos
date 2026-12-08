@@ -262,10 +262,30 @@ confirmation.
 
 ## P3 — Annotate (§6.4)
 
-- [ ] Vector layer model and all tools; style popover.
-- [ ] Live SVG editing in the webview.
-- [ ] Export renderer in Rust (`tiny-skia`, `cosmic-text`, bundled Inter).
-- [ ] Redaction that replaces pixels; solid box as the default.
+- [x] Vector layer model and all tools; style in the edit inspector.
+      The annotate tool (`A`): select, arrow, line, rectangle, ellipse,
+      pen, highlighter, text, numbered badge, redact, and magnifier, each
+      on its own key inside the tool; color, line width, text size, fill,
+      and redaction mode in the inspector, which the tool takes over as
+      crop and resize do, instead of a popover. One use of the tool is one
+      `Op::Annotate`; opening it again right after edits that step.
+- [x] Live SVG editing in the webview: drawing, selecting, moving, the
+      handles of lines, boxes, and magnifiers, typing text, and undo and
+      redo of the drawing.
+- [x] Export renderer in Rust: `resvg` renders the SVG the UI makes, with
+      the bundled Inter SemiBold (DESIGN.md §6.4), instead of drawing the
+      shapes again with `tiny-skia` and `cosmic-text`; redactions and
+      magnifier discs are drawn into the pixels by `picos_core::annotate`.
+- [x] Redaction that replaces pixels; solid box as the default, and a note
+      that pixelated or blurred text can sometimes be read again.
+
+The exit criteria have tests. The `annotate` end-to-end launch exports
+one shape of every kind and compares the tool's preview with it, cell by
+cell: on Windows the mean difference is 0.9–2.4 per channel and at most
+0.4 % of pixels differ by more than 64, against limits of 6 and 2 %. In
+`picos_core::annotate`, pixelate and blur give the same pixels when the
+pixels inside a cell change but its mean does not, a solid redaction is
+black throughout, and a magnifier over a redaction shows the redaction.
 
 **Exit criteria:** pixel-diff between preview and export stays under the
 threshold for every tool; a test proves redacted areas contain no original

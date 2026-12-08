@@ -19,7 +19,9 @@ img-parts.workspace = true
 jpeg-decoder.workspace = true
 kamadak-exif.workspace = true
 natord.workspace = true
+resvg.workspace = true
 serde.workspace = true
+skrifa.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

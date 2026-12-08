@@ -123,6 +123,32 @@ export interface RecentFile {
 /** How a resize resamples (`picos_core::edit::Filter`). */
 export type ResizeFilter = 'lanczos3' | 'catmullRom' | 'bilinear' | 'nearest';
 
+/** A point in pixels of the image an annotation is drawn on (`picos_core::annotate::Point`). */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** A rectangle in pixels (`picos_core::annotate::Rect`). */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type RedactMode = 'solid' | 'pixelate' | 'blur';
+
+/** One annotation (`picos_core::annotate::Shape`, DESIGN.md §6.4); colors are `#rrggbb`, widths pixels. */
+export type Shape =
+  | { kind: 'line' | 'arrow'; from: Point; to: Point; color: string; stroke: number }
+  | { kind: 'rect' | 'ellipse'; rect: Rect; color: string; stroke: number; fill: boolean }
+  | { kind: 'pen' | 'highlighter'; points: Point[]; color: string; stroke: number }
+  | { kind: 'text'; at: Point; text: string; color: string; size: number }
+  | { kind: 'badge'; center: Point; number: number; color: string; radius: number }
+  | { kind: 'redact'; rect: Rect; mode: RedactMode; cell: number }
+  | { kind: 'magnifier'; source: Point; target: Point; radius: number; zoom: number; color: string; stroke: number };
+
 /** One editing step (`picos_core::edit::Op`), applied to what the steps before it produce. */
 export type EditOp =
   /** Quarter turns clockwise, 1 to 3. */
@@ -132,7 +158,9 @@ export type EditOp =
   | { kind: 'crop'; x: number; y: number; width: number; height: number }
   /** Tenths of a degree clockwise, −450 to 450; keeps the largest part with the same proportions. */
   | { kind: 'straighten'; tenths: number }
-  | { kind: 'resize'; width: number; height: number; filter: ResizeFilter };
+  | { kind: 'resize'; width: number; height: number; filter: ResizeFilter }
+  /** Shapes drawn over the image, and the SVG of all but the redactions and magnifier discs. */
+  | { kind: 'annotate'; shapes: Shape[]; svg: string };
 
 /** A rectangle as fractions of an image's width and height (`picos_core::edit::Area`). */
 export interface Area {

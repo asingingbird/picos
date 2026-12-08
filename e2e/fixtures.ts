@@ -28,6 +28,8 @@ export interface Fixtures {
   large: string;
   /** A JPEG with EXIF, alone in its folder; the edit spec saves over it. */
   edit: string;
+  /** A patterned PNG of `ANNOTATE_SIZE`, alone in its folder, for the annotate spec. */
+  annotate: string;
 }
 
 export type Rgb = readonly [number, number, number];
@@ -47,6 +49,9 @@ export const CAMERA = {
 
 /** Side of the fixtures larger than a 500 × 360 window at any common display scale. */
 export const LARGE_SIDE = 1200;
+
+/** The annotate fixture's size: small enough to show at one CSS pixel per pixel beside the edit panel. */
+export const ANNOTATE_SIZE = { width: 600, height: 400 } as const;
 
 /** A 6 × 4 baseline JPEG of one blue (ImageMagick, quality 80, 4:2:0, stripped). */
 const JPEG = Buffer.from(
@@ -70,22 +75,38 @@ function chunk(type: string, data: Buffer): Buffer {
 
 /** An 8-bit RGB PNG of one color, with `profile` embedded (iCCP) when given. */
 export function solidPng(width: number, height: number, color: Rgb, profile?: Buffer): Buffer {
+  return rgbPng(width, height, () => color, profile);
+}
+
+/** An 8-bit RGB PNG whose pixel at `x`, `y` is `color(x, y)`, with `profile` embedded (iCCP) when given. */
+function rgbPng(width: number, height: number, color: (x: number, y: number) => Rgb, profile?: Buffer): Buffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header.set([8, 2, 0, 0, 0], 8); // bit depth, RGB, deflate, no filter, no interlace
   // Each scanline starts with its filter type, 0 (none).
-  const row = Buffer.alloc(1 + width * 3);
-  for (let x = 0; x < width; x++) row.set(color, 1 + x * 3);
-  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  const rows = Array.from({ length: height }, (_, y) => {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set(color(x, y), 1 + x * 3);
+    return row;
+  });
   // The profile's name, its terminator, then the compression method (deflate).
   const iccp = profile && Buffer.concat([Buffer.from('picos\0\0', 'latin1'), deflateSync(profile)]);
   return Buffer.concat([
     PNG_SIGNATURE,
     chunk('IHDR', header),
     ...(iccp ? [chunk('iCCP', iccp)] : []),
-    chunk('IDAT', deflateSync(pixels)),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))),
     chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** A gradient under a checkerboard of 16-pixel squares, so covering, pixelating, and enlarging all show. */
+export function patternPng(width: number, height: number): Buffer {
+  return rgbPng(width, height, (x, y) => [
+    Math.round(40 + (180 * x) / width),
+    Math.round(40 + (180 * y) / height),
+    ((x >> 4) + (y >> 4)) % 2 ? 210 : 60,
   ]);
 }
 
@@ -465,6 +486,9 @@ export function writeFixtures(root: string): Fixtures {
   ]);
   const [large] = writeFolder(join(root, 'large'), [['large.png', solidPng(LARGE_SIDE, LARGE_SIDE, [120, 120, 120])]]);
   const [edit] = writeFolder(join(root, 'edit'), [['photo.jpg', exifJpeg()]]);
+  const [annotate] = writeFolder(join(root, 'annotate'), [
+    ['shot.png', patternPng(ANNOTATE_SIZE.width, ANNOTATE_SIZE.height)],
+  ]);
 
   const avifDir = join(root, 'avif');
   mkdirSync(avifDir, { recursive: true });
@@ -481,5 +505,6 @@ export function writeFixtures(root: string): Fixtures {
     colorProfile,
     large: large!,
     edit: edit!,
+    annotate: annotate!,
   };
 }

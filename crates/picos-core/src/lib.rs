@@ -5,6 +5,7 @@
 //! tested on its own and reused by any front end.
 
 mod animation;
+pub mod annotate;
 mod avif;
 pub mod edit;
 mod error;
