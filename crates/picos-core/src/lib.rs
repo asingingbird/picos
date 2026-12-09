@@ -15,6 +15,7 @@ mod error;
 pub mod export;
 pub mod folder;
 pub mod format;
+mod heif;
 mod icc;
 mod jxl;
 pub mod metadata;
@@ -30,4 +31,6 @@ pub mod watermark;
 
 pub use error::{Error, Result};
 pub use format::{ImageFormat, RawFormat};
+/// What the user can install to open HEIC files (DESIGN.md §6.1).
+pub use picos_oscodec::Hint as CodecHint;
 pub use probe::{ImageInfo, probe_file};

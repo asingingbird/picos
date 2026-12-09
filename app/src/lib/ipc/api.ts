@@ -8,7 +8,7 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 /** Camera RAW formats, which picos shows through the preview the camera embeds. */
 export type RawFormat = 'dng' | 'cr2' | 'cr3' | 'nef' | 'arw' | 'orf' | 'rw2' | 'pef' | 'srw' | 'raf';
 
-export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif' | 'jxl' | RawFormat;
+export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif' | 'jxl' | 'heif' | RawFormat;
 
 export interface ImageInfo {
   format: ImageFormat;
@@ -247,6 +247,7 @@ export interface ExportOptions {
  * `diskFull`: no room for the download. `cancelled`: the user stopped it.
  * `ocr`: ONNX Runtime or an OCR model would not load or run. `upscale`: the same for an AI upscale model.
  * `noPreview`: a RAW file without a preview picos can show (picos does not decode sensor data).
+ * `codecMissing`: an HEIC file this system has no decoder for; `hint` says what to install.
  */
 export type CommandErrorKind =
   | 'unsupportedFormat'
@@ -261,6 +262,7 @@ export type CommandErrorKind =
   | 'ocr'
   | 'upscale'
   | 'noPreview'
+  | 'codecMissing'
   | 'internal';
 
 const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
@@ -276,11 +278,28 @@ const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
   'ocr',
   'upscale',
   'noPreview',
+  'codecMissing',
+]);
+
+/**
+ * What the user can install so that the system decodes an HEIC file: on Windows Microsoft's
+ * HEIF Image or HEVC Video Extensions, on Linux libheif or its HEVC decoder.
+ */
+export type CodecHint = 'heifImageExtensions' | 'hevcVideoExtensions' | 'libheif' | 'libheifHevc' | 'noDecoder';
+
+const HINTS: ReadonlySet<string> = new Set<CodecHint>([
+  'heifImageExtensions',
+  'hevcVideoExtensions',
+  'libheif',
+  'libheifHevc',
+  'noDecoder',
 ]);
 
 export interface CommandError {
   kind: CommandErrorKind;
   message: string;
+  /** With `codecMissing` only. */
+  hint?: CodecHint;
 }
 
 export function errorKind(error: unknown): CommandErrorKind {
@@ -289,6 +308,15 @@ export function errorKind(error: unknown): CommandErrorKind {
     if (KINDS.has(kind)) return kind;
   }
   return 'internal';
+}
+
+/** What a `codecMissing` error says to install; `noDecoder` when it names nothing picos knows. */
+export function codecHint(error: unknown): CodecHint {
+  if (typeof error === 'object' && error !== null && 'hint' in error) {
+    const hint = (error as CommandError).hint;
+    if (hint !== undefined && HINTS.has(hint)) return hint;
+  }
+  return 'noDecoder';
 }
 
 /** Event from `open.rs`: an open request is waiting for `takePendingOpen`. */

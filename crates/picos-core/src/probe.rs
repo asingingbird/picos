@@ -6,7 +6,7 @@ use image::ImageDecoder;
 use image::metadata::Orientation;
 use serde::Serialize;
 
-use crate::{Error, ImageFormat, Result, animation, avif, icc, jxl, raw};
+use crate::{Error, ImageFormat, Result, animation, avif, heif, icc, jxl, raw};
 
 /// What picos knows about an image before decoding its pixels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -75,6 +75,14 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
                 upright
             };
             (header.orientation, stored, header.icc_profile)
+        }
+        ImageFormat::Heif => {
+            let head = heif::read_head(&mut reader)?;
+            let header = heif::read_header(&head)?;
+            // A system without a decoder says so when the file opens.
+            heif::check_decoder(&header)?;
+            let profile = heif::icc_profile(&head).is_some_and(icc::describes_rgb);
+            (header.orientation, (header.width, header.height), profile)
         }
         ImageFormat::Raw(raw) => {
             let preview = raw::find_preview(&mut reader, raw)?;

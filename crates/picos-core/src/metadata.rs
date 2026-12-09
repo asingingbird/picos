@@ -13,7 +13,7 @@ use image::{ExtendedColorType, ImageDecoder};
 use serde::Serialize;
 
 use crate::format::RawFormat;
-use crate::{Error, ImageFormat, Result, animation, avif, icc, jxl, raw};
+use crate::{Error, ImageFormat, Result, animation, avif, heif, icc, jxl, raw};
 
 /// Everything picos reports about an image file besides its pixels.
 /// Serializes to `ImageMetadata` in `app/src/lib/ipc/api.ts`.
@@ -121,6 +121,7 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let (color_type, bit_depth, color_profile) = match format {
         ImageFormat::Avif => avif_layout(&avif::read_all(reader)?)?,
         ImageFormat::Jxl => jxl_layout(jxl::read_header(reader)?),
+        ImageFormat::Heif => heif_layout(&heif::read_head(&mut reader)?)?,
         ImageFormat::Raw(raw) => preview_layout(reader, raw)?,
         _ => decoder_layout(format, reader)?,
     };
@@ -177,6 +178,20 @@ fn avif_layout(data: &[u8]) -> Result<(ColorType, u8, Option<String>)> {
     Ok((color_type, header.bit_depth, color_profile))
 }
 
+/// Color type, bits per channel, and profile description of the HEIF file
+/// whose container `head` holds ([`heif::read_head`]).
+fn heif_layout(head: &[u8]) -> Result<(ColorType, u8, Option<String>)> {
+    let header = heif::read_header(head)?;
+    let color_type = match (header.monochrome, header.alpha) {
+        (true, false) => ColorType::Gray,
+        (true, true) => ColorType::GrayAlpha,
+        (false, false) => ColorType::Rgb,
+        (false, true) => ColorType::Rgba,
+    };
+    let color_profile = heif::icc_profile(head).and_then(icc::profile_description);
+    Ok((color_type, header.bit_depth, color_profile))
+}
+
 /// Color type, bits per channel, and color space description of the JPEG
 /// XL file `header` describes.
 fn jxl_layout(header: jxl::Header) -> (ColorType, u8, Option<String>) {
@@ -224,6 +239,7 @@ fn carries_exif(format: ImageFormat) -> bool {
             | ImageFormat::Tiff
             | ImageFormat::Webp
             | ImageFormat::Avif
+            | ImageFormat::Heif
     )
 }
 
@@ -254,7 +270,7 @@ fn exif_of(format: ImageFormat, reader: &mut BufReader<File>) -> Result<Option<E
 /// The EXIF data of the file `reader` starts with. Fields that parse
 /// before damaged ones are kept; a file without EXIF, or with EXIF too
 /// damaged to read, has none. Only I/O errors are errors.
-fn read_exif<R: BufRead + Seek>(reader: &mut R) -> Result<Option<Exif>> {
+pub(crate) fn read_exif<R: BufRead + Seek>(reader: &mut R) -> Result<Option<Exif>> {
     match exif::Reader::new()
         .continue_on_error(true)
         .read_from_container(reader)

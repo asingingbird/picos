@@ -26,6 +26,9 @@ kamadak-exif.workspace = true
 lopdf.workspace = true
 moxcms.workspace = true
 natord.workspace = true
+# HEIC and HEIF pixels through the operating system's decoders (DESIGN.md
+# §6.1).
+picos-oscodec.workspace = true
 printpdf.workspace = true
 qrcode.workspace = true
 rayon.workspace = true

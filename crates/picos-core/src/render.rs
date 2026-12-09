@@ -15,7 +15,7 @@ use image::{
 use jpeg_decoder::PixelFormat;
 
 use crate::format::RawFormat;
-use crate::{Error, ImageFormat, Result, avif, icc, jxl, raw};
+use crate::{Error, ImageFormat, Result, avif, heif, icc, jxl, raw};
 
 /// How a rendition is encoded for the webview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,7 +62,8 @@ pub const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 /// color profile. The format is detected from the content, not the name,
 /// except for RAW files that start like any TIFF
 /// ([`ImageFormat::detect_named`]). A RAW file decodes to its largest
-/// embedded JPEG preview.
+/// embedded JPEG preview; an HEIF file through the system's decoder
+/// (`heif.rs`).
 pub fn decode_file(path: &Path) -> Result<Decoded> {
     let mut reader = BufReader::new(File::open(path)?);
     let format =
@@ -79,6 +80,10 @@ pub fn decode_file(path: &Path) -> Result<Decoded> {
         }
         ImageFormat::Jxl => {
             let (image, icc_profile) = jxl::decode(reader)?;
+            return Ok(Decoded { image, icc_profile });
+        }
+        ImageFormat::Heif => {
+            let (image, icc_profile) = heif::decode(path, reader)?;
             return Ok(Decoded { image, icc_profile });
         }
         ImageFormat::Raw(raw) => return decode_preview(&mut reader, raw),

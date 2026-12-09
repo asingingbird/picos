@@ -254,6 +254,7 @@ fn carries_exif(format: ImageFormat) -> bool {
             | ImageFormat::Tiff
             | ImageFormat::Webp
             | ImageFormat::Avif
+            | ImageFormat::Heif
     )
 }
 

@@ -18,6 +18,9 @@ pub enum ImageFormat {
     Avif,
     /// JPEG XL.
     Jxl,
+    /// HEIF, HEIC among them: read by picos, decoded by the operating
+    /// system (DESIGN.md §6.1).
+    Heif,
     /// A camera RAW file, shown through the JPEG preview it embeds.
     /// Serializes as the RAW format alone, e.g. `"cr3"`.
     #[serde(untagged)]
@@ -109,7 +112,7 @@ impl RawFormat {
 }
 
 impl ImageFormat {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Jpeg,
         Self::Png,
         Self::Gif,
@@ -119,6 +122,7 @@ impl ImageFormat {
         Self::Tiff,
         Self::Avif,
         Self::Jxl,
+        Self::Heif,
         Self::Raw(RawFormat::Dng),
         Self::Raw(RawFormat::Cr2),
         Self::Raw(RawFormat::Cr3),
@@ -143,6 +147,7 @@ impl ImageFormat {
             Self::Tiff => &["tif", "tiff"],
             Self::Avif => &["avif"],
             Self::Jxl => &["jxl"],
+            Self::Heif => &["heic", "heif"],
             Self::Raw(RawFormat::Dng) => &["dng"],
             Self::Raw(RawFormat::Cr2) => &["cr2"],
             Self::Raw(RawFormat::Cr3) => &["cr3"],
@@ -209,6 +214,7 @@ impl ImageFormat {
             Self::Tiff => "image/tiff",
             Self::Avif => "image/avif",
             Self::Jxl => "image/jxl",
+            Self::Heif => "image/heif",
             Self::Raw(raw) => raw.mime_type(),
         }
     }
@@ -224,7 +230,7 @@ impl ImageFormat {
     }
 
     /// The `image` crate's name for this format; `None` for the formats
-    /// it does not decode (JPEG XL and RAW).
+    /// it does not decode (JPEG XL, HEIF, and RAW).
     pub(crate) fn to_image_format(self) -> Option<image::ImageFormat> {
         match self {
             Self::Jpeg => Some(image::ImageFormat::Jpeg),
@@ -235,7 +241,7 @@ impl ImageFormat {
             Self::Ico => Some(image::ImageFormat::Ico),
             Self::Tiff => Some(image::ImageFormat::Tiff),
             Self::Avif => Some(image::ImageFormat::Avif),
-            Self::Jxl | Self::Raw(_) => None,
+            Self::Jxl | Self::Heif | Self::Raw(_) => None,
         }
     }
 
@@ -266,6 +272,9 @@ fn detect_own(header: &[u8]) -> Option<ImageFormat> {
     {
         return Some(ImageFormat::Raw(RawFormat::Cr3));
     }
+    if is_heif(header) {
+        return Some(ImageFormat::Heif);
+    }
     if header.starts_with(b"FUJIFILMCCD-RAW ") {
         return Some(ImageFormat::Raw(RawFormat::Raf));
     }
@@ -282,6 +291,43 @@ fn detect_own(header: &[u8]) -> Option<ImageFormat> {
         return Some(ImageFormat::Raw(RawFormat::Cr2));
     }
     raw::is_dng(header).then_some(ImageFormat::Raw(RawFormat::Dng))
+}
+
+/// HEVC's brands (ISO/IEC 23008-12 Annex B): still pictures (`heic`,
+/// `heix`, and their multi-layer `heim`, `heis`) and sequences (`hevc`,
+/// `hevx`, `hevm`, `hevs`).
+const HEVC_BRANDS: [&[u8; 4]; 8] = [
+    b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs",
+];
+
+/// Whether `header` starts with the `ftyp` box of a file picos opens as
+/// HEIF: its major brand is one of HEVC's, or HEIF's generic `mif1` or
+/// `msf1` with one of HEVC's or AVIF's `avif` among its compatible brands.
+/// A file whose major brand is AVIF's own is AVIF; other ISO base media
+/// files (MP4, QuickTime, a generic HEIF of another codec) are not.
+fn is_heif(header: &[u8]) -> bool {
+    if header.get(4..8) != Some(b"ftyp".as_slice()) {
+        return false;
+    }
+    let Some(major) = header.get(8..12) else {
+        return false;
+    };
+    if HEVC_BRANDS.iter().any(|brand| brand.as_slice() == major) {
+        return true;
+    }
+    if major != b"mif1" && major != b"msf1" {
+        return false;
+    }
+    // The box's size bounds its brands; they follow the minor version.
+    let size = header
+        .first_chunk::<4>()
+        .map_or(0, |size| u32::from_be_bytes(*size) as usize);
+    let brands = header.get(16..size.min(header.len())).unwrap_or_default();
+    brands
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|brand| HEVC_BRANDS.contains(&brand) || brand == b"avif")
 }
 
 /// Every file extension picos can open, lowercase.
@@ -351,9 +397,7 @@ mod tests {
             detect(b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a\0\0\0\x14ftypjxl "),
             Some(ImageFormat::Jxl)
         );
-        // ISO base media that picos does not open: HEIC, and a QuickTime
-        // movie.
-        assert_eq!(detect(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"), None);
+        // ISO base media that picos does not open: a QuickTime movie.
         assert_eq!(detect(b"\0\0\0\x14ftypqt  \0\0\0\0qt  "), None);
         assert_eq!(
             detect(b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom"),
@@ -380,6 +424,32 @@ mod tests {
             Some(ImageFormat::Raw(RawFormat::Cr2))
         );
         assert_eq!(detect(b"II*\0\x08\0\0\0\0\0"), Some(ImageFormat::Tiff));
+    }
+
+    #[test]
+    fn heif_is_told_from_avif_and_other_iso_media_by_its_brands() {
+        let detect = ImageFormat::detect;
+        let heif = Some(ImageFormat::Heif);
+        // An iPhone's HEIC, and HEVC brands as the major one.
+        assert_eq!(detect(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"), heif);
+        assert_eq!(detect(b"\0\0\0\x18ftypheix\0\0\0\0mif1heix"), heif);
+        assert_eq!(detect(b"\0\0\0\x18ftyphevc\0\0\0\0msf1hevc"), heif);
+        // HEIF's generic brands with HEVC or AV1 pictures.
+        assert_eq!(detect(b"\0\0\0\x18ftypmif1\0\0\0\0mif1heic"), heif);
+        assert_eq!(detect(b"\0\0\0\x20ftypmif1\0\0\0\0avifmif1miafMA1B"), heif);
+        // AVIF's own major brand stays AVIF.
+        assert_eq!(
+            detect(b"\0\0\0\x20ftypavif\0\0\0\0avifmif1miafMA1B"),
+            Some(ImageFormat::Avif)
+        );
+        // A generic HEIF of another codec, brands past the `ftyp` box, an
+        // MP4 video, and a truncated box.
+        assert_eq!(detect(b"\0\0\0\x18ftypmif1\0\0\0\0mif1miaf"), None);
+        assert_eq!(detect(b"\0\0\0\x14ftypmif1\0\0\0\0mif1heic"), None);
+        assert_eq!(detect(b"\0\0\0\x18ftypisom\0\0\0\0isomheic"), None);
+        assert_eq!(detect(b"\0\0\0\x18ftypmif1"), None);
+        assert_eq!(ImageFormat::from_extension("HEIC"), heif);
+        assert_eq!(ImageFormat::from_extension("heif"), heif);
     }
 
     #[test]
@@ -410,11 +480,15 @@ mod tests {
 
     #[test]
     fn formats_serialize_as_their_names() {
-        let names: Vec<_> = [ImageFormat::Jxl, ImageFormat::Raw(RawFormat::Cr3)]
-            .iter()
-            .map(|format| serde_json::to_string(format).unwrap())
-            .collect();
-        assert_eq!(names, [r#""jxl""#, r#""cr3""#]);
+        let names: Vec<_> = [
+            ImageFormat::Jxl,
+            ImageFormat::Heif,
+            ImageFormat::Raw(RawFormat::Cr3),
+        ]
+        .iter()
+        .map(|format| serde_json::to_string(format).unwrap())
+        .collect();
+        assert_eq!(names, [r#""jxl""#, r#""heif""#, r#""cr3""#]);
     }
 
     #[test]

@@ -54,13 +54,16 @@ pub enum CommandError {
     Upscale(#[from] UpscaleError),
 }
 
-/// Sent to the UI as `{ kind, message }` so it can show a localized message.
+/// Sent to the UI as `{ kind, message }` so it can show a localized message;
+/// `codecMissing` adds `hint`, what the user can install.
 impl Serialize for CommandError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {
             kind: &'a str,
             message: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            hint: Option<&'a str>,
         }
         let kind = match self {
             Self::Core(
@@ -84,6 +87,9 @@ impl Serialize for CommandError {
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
             // A RAW file with no preview picos can show (DESIGN.md §6.1).
             Self::Core(picos_core::Error::NoPreview) => "noPreview",
+            // An HEIC file without a decoder on this system (DESIGN.md
+            // §6.1).
+            Self::Core(picos_core::Error::CodecMissing(_)) => "codecMissing",
             // Downloading models (DESIGN.md §6.8).
             Self::Model(ModelError::Offline { .. }) => "offline",
             Self::Model(ModelError::Damaged { .. }) => "damaged",
@@ -124,9 +130,20 @@ impl Serialize for CommandError {
                 | ModelError::NotInstalled { .. },
             ) => "internal",
         };
+        let hint = match self {
+            Self::Core(picos_core::Error::CodecMissing(hint)) => Some(match hint {
+                picos_core::CodecHint::HeifImageExtensions => "heifImageExtensions",
+                picos_core::CodecHint::HevcVideoExtensions => "hevcVideoExtensions",
+                picos_core::CodecHint::Libheif => "libheif",
+                picos_core::CodecHint::LibheifHevc => "libheifHevc",
+                picos_core::CodecHint::NoDecoder => "noDecoder",
+            }),
+            _ => None,
+        };
         Wire {
             kind,
             message: self.to_string(),
+            hint,
         }
         .serialize(serializer)
     }
@@ -275,5 +292,16 @@ mod tests {
         );
         let format = picos_core::ImageFormat::Gif;
         assert_eq!(kind(CommandError::NotWritable(format)), "unsupportedFormat");
+    }
+
+    #[test]
+    fn a_missing_codec_says_what_to_install() {
+        let error = picos_core::Error::CodecMissing(picos_core::CodecHint::HevcVideoExtensions);
+        let wire = serde_json::to_value(CommandError::from(error)).unwrap();
+        assert_eq!(wire["kind"], "codecMissing");
+        assert_eq!(wire["hint"], "hevcVideoExtensions");
+        // Other errors carry no hint.
+        let wire = serde_json::to_value(CommandError::NoCapture).unwrap();
+        assert!(wire.get("hint").is_none());
     }
 }

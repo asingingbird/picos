@@ -1,4 +1,4 @@
-import { api, errorKind, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
+import { api, codecHint, errorKind, type CodecHint, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
 
 /** Why nothing is shown: opening failed, or a folder has no images. */
 export type ViewerError =
@@ -8,6 +8,7 @@ export type ViewerError =
   | 'decode'
   | 'capture'
   | 'noPreview'
+  | 'codecMissing'
   | 'internal'
   | 'noImages';
 
@@ -33,6 +34,8 @@ export class ViewerState {
   index = $state(-1);
   current = $state<OpenedImage | null>(null);
   error = $state<ViewerError | null>(null);
+  /** What the user can install, when `error` is `codecMissing`. */
+  codecHint = $state<CodecHint>('noDecoder');
 
   /** Increments on every navigation so late results of older ones are dropped. */
   #request = 0;
@@ -169,6 +172,7 @@ export class ViewerState {
       if (request !== this.#request) return;
       this.current = null;
       this.error = openError(error);
+      this.codecHint = codecHint(error);
     }
   }
 }

@@ -180,6 +180,7 @@ fn take_apart(data: Vec<u8>, options: ScrubOptions) -> Result<TakenApart> {
         | ImageFormat::Tiff
         | ImageFormat::Avif
         | ImageFormat::Jxl
+        | ImageFormat::Heif
         | ImageFormat::Raw(_) => Err(Error::ScrubUnsupported(format)),
     }
 }

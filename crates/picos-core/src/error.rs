@@ -31,6 +31,12 @@ pub enum Error {
     #[error("this RAW file has no preview picos can show")]
     NoPreview,
 
+    /// An HEIC or HEIF file this system has no decoder for: picos decodes
+    /// them with the operating system's own (DESIGN.md §6.1). The hint
+    /// says what the user can install.
+    #[error("{0}")]
+    CodecMissing(picos_oscodec::Hint),
+
     /// Remove Metadata was asked of a format whose container picos does
     /// not rewrite; it would have to encode the pixels again.
     #[error("picos cannot remove metadata from {0:?} files")]
@@ -40,6 +46,31 @@ pub enum Error {
 impl From<fast_image_resize::ResizeError> for Error {
     fn from(error: fast_image_resize::ResizeError) -> Self {
         Self::Resize(error.to_string())
+    }
+}
+
+/// The system's HEIF decoder's errors: a missing decoder as such, I/O as
+/// I/O, the rest as the decode errors other formats report.
+impl From<picos_oscodec::Error> for Error {
+    fn from(error: picos_oscodec::Error) -> Self {
+        use image::error::{
+            DecodingError, ImageFormatHint, UnsupportedError, UnsupportedErrorKind,
+        };
+
+        let format = || ImageFormatHint::Name("HEIF".to_owned());
+        match error {
+            picos_oscodec::Error::CodecMissing { hint } => Self::CodecMissing(hint),
+            picos_oscodec::Error::Io(error) => Self::Io(error),
+            picos_oscodec::Error::Unsupported(feature) => Self::Decode(
+                image::ImageError::Unsupported(UnsupportedError::from_format_and_kind(
+                    format(),
+                    UnsupportedErrorKind::GenericFeature(feature),
+                )),
+            ),
+            picos_oscodec::Error::Damaged(message) => Self::Decode(image::ImageError::Decoding(
+                DecodingError::new(format(), message),
+            )),
+        }
     }
 }
 

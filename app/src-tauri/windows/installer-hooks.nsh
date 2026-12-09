@@ -27,6 +27,8 @@
   !insertmacro ${MACRO} "tiff" "picos.tiff"
   !insertmacro ${MACRO} "avif" "picos.avif"
   !insertmacro ${MACRO} "jxl" "picos.jxl"
+  !insertmacro ${MACRO} "heic" "picos.heif"
+  !insertmacro ${MACRO} "heif" "picos.heif"
   !insertmacro ${MACRO} "dng" "picos.dng"
   !insertmacro ${MACRO} "cr2" "picos.cr2"
   !insertmacro ${MACRO} "cr3" "picos.cr3"

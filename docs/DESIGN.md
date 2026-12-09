@@ -259,7 +259,7 @@ sequenceDiagram
    `image_metadata` command, read only when the panel is open.
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
-   else (TIFF, AVIF, JPEG XL, RAW, and later HEIC) is decoded in Rust and
+   else (TIFF, AVIF, JPEG XL, RAW, and HEIC) is decoded in Rust and
    served as a fast-compression PNG. AVIF is decoded in Rust on every OS
    (`avif-decode` over `rav1d`): WKWebView (macOS 27.2) and WebView2 (158)
    decode it, but Ubuntu 22.04's WebKitGTK is built without it **[verified,
@@ -389,7 +389,7 @@ sequenceDiagram
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
 | JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes | P5 |
-| HEIC / HEIF | The OS's own decoder: ImageIO on macOS, WIC with Microsoft's HEIF and HEVC extensions on Windows, libheif where Linux has it installed; none ships in picos (decided 2026-12-09). **Not built yet:** picos does not list or open HEIC/HEIF files | P5 |
+| HEIC / HEIF | The OS's own decoder through `picos-oscodec`, the one picos crate that allows `unsafe` (its FFI); none ships in picos (decided 2026-12-09). Files are told apart by their `ftyp` brands: an HEVC major brand (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `hevm`, `hevs`), or `mif1`/`msf1` with an HEVC brand or `avif` among the compatible ones; a major brand of `avif` stays AVIF, and other ISO base media files are refused. picos reads the container itself (`heif.rs`, sharing AVIF's item properties): the primary picture's size after its `clap` crop, `irot`/`imir` as the orientation (the EXIF orientation is ignored, as HEIF requires), the `colr` ICC profile, `pixi` depth, alpha from `auxC`, and the codec from the item types (a grid's from its tiles); EXIF from the `Exif` item through `kamadak-exif`, also into exported copies; no XMP. Only `ftyp` and `meta` are read to probe, never the pictures. **Windows:** WIC's HEIF decoder (Microsoft's HEIF Image Extensions), which decodes HEVC with the HEVC Video Extensions, applies `clap`, `irot`, and `imir` itself, and leaves pixels in the file's color space without reporting its profile (picos applies the container's); 8-bit pictures come as RGB/RGBA8, deeper integer ones as 16 bits **[to verify on 10-bit HEIC]**. Whether the HEVC decoder is installed is learned by decoding a 64 × 48 HEIC embedded in picos, as WIC opens and sizes an HEIC without it and fails only for its pixels (`0xC00D5212`). **macOS:** ImageIO, drawn into a bitmap context in the picture's own color space, whose ICC profile goes with the pixels; the orientation ImageIO reports is applied by picos **[to verify on a Mac]**. **Linux:** `libheif.so.1` loaded with `libloading` when installed (`heif_init` when present, decode to interleaved RGB/RGBA, 8 or 16 bits, transformations applied by libheif, the raw ICC profile). Without a decoder, opening the file shows what to install (`codecMissing`: the HEIF Image or HEVC Video Extensions from the Microsoft Store; `libheif1`, or `libheif-plugin-libde265` when libheif lacks HEVC) instead of a decode error. **AV1 pictures** in HEIF are decoded by `avif-decode`, as AVIF files are, on every OS: WIC's HEIF decoder turns AV1 YCbCr into RGB with the BT.709 matrix whatever the file signals (pure red coded with BT.601, as libavif writes by default, comes out (255, 26, 0); blue (0, 15, 255); lime (0, 215, 0)) and offers no YCbCr planes (`IWICPlanarBitmapSourceTransform`) to convert correctly. HEIF exports but is never saved over, Remove Metadata refuses it, and Batch and PDF read it through the same decoder | P5 |
 | RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over | P5 |
 
 ### 6.2 Editing model
@@ -1617,7 +1617,12 @@ is still to be measured.
 - **Untrusted input.** Every image file is untrusted. Decoders run with size
   and memory limits to stop decompression bombs. The C libraries behind some
   formats (libheif, Little CMS) are the main attack surface, so the decoders
-  in `picos-core` are fuzzed on a schedule (§10.2).
+  in `picos-core` are fuzzed on a schedule (§10.2). The workspace forbids
+  `unsafe` except in `picos-oscodec`, which calls the OS's HEIF decoders
+  (WIC, ImageIO, libheif) through FFI; every `unsafe` block there says why
+  it is sound (`clippy::undocumented_unsafe_blocks` denies one that does
+  not), and picos parses the HEIF container itself before handing a file
+  to them.
 - **Failures stay contained.** A panic inside a job becomes an error message;
   it never takes the window down.
 - **Signed updates.** Tauri's updater refuses unsigned updates, and losing
@@ -1803,7 +1808,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | AI upscale models | Real-ESRGAN `realesr-general-x4v3` and `RealESRGAN_x4plus`, converted to ONNX by `tool/upscale/convert.py`, downloaded from the mirror (§6.8) | `upscale/*/v1` | BSD-3-Clause (the conversion script's RRDBNet definition: Apache-2.0) |
 | ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
 | JPEG XL | `jxl-oxide` (features `rayon`, `moxcms`) | 0.12.6 | MIT OR Apache-2.0 |
-| HEIC | The OS's decoder (§6.1); not built yet | — | — |
+| HEIC | The OS's decoder (§6.1) through `picos-oscodec`: `windows` (WIC; features `Win32_Foundation`, `Win32_Graphics_Imaging`, `Win32_System_Com`), `objc2-image-io` with `objc2-core-graphics` and `objc2-core-foundation` (ImageIO), `libloading` (libheif, loaded at run time, never linked) | 0.62.2, 0.3.2, 0.3.2, 0.3.2, 0.9.1 | MIT OR Apache-2.0; Zlib OR Apache-2.0 OR MIT (the three objc2 crates); ISC |
 | RAW | The embedded preview, read by picos (§6.1) | — | — |
 | PDF (§6.10) | `printpdf` (no default features), `lopdf`, `flate2` | 0.13.1, 0.47.0, 1.1.11 | MIT AND BSD-3-Clause; MIT; MIT OR Apache-2.0 |
 | Trash | `trash` | 5.4.0 | MIT |

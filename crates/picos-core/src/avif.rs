@@ -126,28 +126,49 @@ fn decode_error(error: avif_decode::Error) -> Error {
     }
 }
 
-/// The primary item properties `avif-parse` does not report. Properties
-/// that are missing or malformed keep their defaults.
+/// The primary item properties `avif-parse` does not report, which HEIF
+/// files (`heif.rs`) share. Properties that are missing or malformed keep
+/// their defaults.
 #[derive(Debug, PartialEq, Eq)]
-struct Properties<'a> {
+pub(crate) struct Properties<'a> {
     /// `ispe`: the image's width and height.
-    size: Option<(u32, u32)>,
+    pub size: Option<(u32, u32)>,
+    /// `clap`: the width and height the clean aperture crops the image to,
+    /// as stored (before `orientation`). `avif-decode` does not crop, so
+    /// AVIF ignores it.
+    pub cropped: Option<(u32, u32)>,
     /// `irot` and `imir`, combined in the order the file lists them.
-    orientation: Orientation,
+    pub orientation: Orientation,
     /// `colr` of type `prof` or `rICC`.
-    icc_profile: Option<&'a [u8]>,
+    pub icc_profile: Option<&'a [u8]>,
+    /// `pixi`: channels and the bits of the first one.
+    pub channels: Option<(u8, u8)>,
 }
 
 impl<'a> Properties<'a> {
-    fn of_primary_item(file: &'a [u8]) -> Self {
+    pub(crate) fn of_primary_item(file: &'a [u8]) -> Self {
         let mut size = None;
+        let mut cropped = None;
         let mut transform = Transform::default();
         let mut icc_profile = None;
+        let mut channels = None;
         for property in primary_item_properties(file).unwrap_or_default() {
             let body = property.body;
             match &property.kind {
                 // A full box: version and flags, then width and height.
                 b"ispe" => size = be_u32(body, 4).zip(be_u32(body, 8)),
+                // Width and height as fractions, then the offset of the
+                // aperture's center (ISO/IEC 14496-12 § 12.1.4). After a
+                // quarter turn they measure the turned image.
+                b"clap" => {
+                    if let Some((width, height)) = fraction(body, 0).zip(fraction(body, 8)) {
+                        cropped = Some(if transform.clockwise % 2 == 1 {
+                            (height, width)
+                        } else {
+                            (width, height)
+                        });
+                    }
+                }
                 // Quarter turns anticlockwise.
                 b"irot" => {
                     if let Some(angle) = body.first() {
@@ -167,15 +188,28 @@ impl<'a> Properties<'a> {
                         icc_profile = Some(profile);
                     }
                 }
+                // A full box, then the channel count and each one's bits.
+                b"pixi" => channels = body.get(4).zip(body.get(5)).map(|(&n, &bits)| (n, bits)),
                 _ => {}
             }
         }
         Self {
             size,
+            cropped,
             orientation: transform.orientation(),
             icc_profile,
+            channels,
         }
     }
+}
+
+/// The fraction of two big-endian `u32`s at `at` in `body`, rounded, if
+/// it is a size: at least 1 and not past `u32::MAX`.
+fn fraction(body: &[u8], at: usize) -> Option<u32> {
+    let numerator = u64::from(be_u32(body, at)?);
+    let denominator = u64::from(be_u32(body, at + 4)?);
+    let value = (numerator + denominator / 2).checked_div(denominator)?;
+    u32::try_from(value).ok().filter(|&value| value > 0)
 }
 
 /// Quarter turns clockwise followed by an optional left-right flip; every
@@ -222,14 +256,14 @@ impl Transform {
 
 /// One ISOBMFF box: its four-character type and its payload.
 #[derive(Debug, Clone, Copy)]
-struct Atom<'a> {
-    kind: [u8; 4],
-    body: &'a [u8],
+pub(crate) struct Atom<'a> {
+    pub kind: [u8; 4],
+    pub body: &'a [u8],
 }
 
 /// The boxes that follow one another in `data`, up to the first one that
 /// does not fit.
-fn boxes(data: &[u8]) -> impl Iterator<Item = Atom<'_>> {
+pub(crate) fn boxes(data: &[u8]) -> impl Iterator<Item = Atom<'_>> {
     let mut rest = data;
     std::iter::from_fn(move || {
         let kind = rest.get(4..8)?.try_into().ok()?;
@@ -244,7 +278,7 @@ fn boxes(data: &[u8]) -> impl Iterator<Item = Atom<'_>> {
     })
 }
 
-fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes(data)
         .find(|atom| &atom.kind == kind)
         .map(|atom| atom.body)
@@ -299,11 +333,11 @@ fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
     None
 }
 
-fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
 }
 
-fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
@@ -467,11 +501,36 @@ pub(crate) mod tests {
             Properties::of_primary_item(&file),
             Properties {
                 size: None,
+                cropped: None,
                 orientation: Orientation::NoTransforms,
                 icc_profile: None,
+                channels: None,
             }
         );
         assert_eq!(Properties::of_primary_item(b"").size, None);
+    }
+
+    #[test]
+    fn reads_the_crop_as_stored() {
+        let ispe = atom(b"ispe", &[0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 64]);
+        let irot = atom(b"irot", &[1]);
+        let pixi = atom(b"pixi", &[0, 0, 0, 0, 3, 10, 10, 10]);
+        // 64 × 48 (as 128/2 × 48/1), centered on the image's top.
+        let mut clap = Vec::new();
+        for value in [128u32, 2, 48, 1, 0, 1, (-8i32).cast_unsigned(), 1] {
+            clap.extend(value.to_be_bytes());
+        }
+        let clap = atom(b"clap", &clap);
+        let file = with_properties(
+            &[ispe.clone(), clap.clone(), irot.clone(), pixi],
+            &[1, 2, 3, 4],
+        );
+        let properties = Properties::of_primary_item(&file);
+        assert_eq!(properties.cropped, Some((64, 48)));
+        assert_eq!(properties.channels, Some((3, 10)));
+        // Turned first, the crop measures the turned image.
+        let file = with_properties(&[ispe, irot, clap], &[1, 2, 3]);
+        assert_eq!(Properties::of_primary_item(&file).cropped, Some((48, 64)));
     }
 
     #[test]

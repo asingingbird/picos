@@ -61,6 +61,7 @@ impl ExportFormat {
             | ImageFormat::Ico
             | ImageFormat::Avif
             | ImageFormat::Jxl
+            | ImageFormat::Heif
             | ImageFormat::Raw(_) => None,
         }
     }
@@ -95,7 +96,7 @@ pub struct Embedded {
 }
 
 /// The EXIF and XMP of the file at `path`. Formats picos cannot read them
-/// from (AVIF, XMP in RAW, and EXIF in TIFF, BMP, ICO) have none.
+/// from (AVIF, XMP in HEIF and RAW, and EXIF in TIFF, BMP, ICO) have none.
 /// A RAW file's EXIF is written out again as `raw::exif` says, without
 /// what only describes the RAW file itself.
 pub fn read_embedded(path: &Path) -> Result<Embedded> {
@@ -110,6 +111,14 @@ pub fn read_embedded(path: &Path) -> Result<Embedded> {
                 Err(error @ Error::Io(_)) => Err(error),
                 embedded => Ok(embedded.unwrap_or_default()),
             };
+        }
+        // The `Exif` item, as the info panel reads it.
+        ImageFormat::Heif => {
+            let exif = crate::metadata::read_exif(&mut reader)?;
+            return Ok(Embedded {
+                exif: exif.map(|exif| exif.buf().to_vec()),
+                xmp: None,
+            });
         }
         ImageFormat::Raw(raw) => {
             let exif = raw::exif(&mut reader, raw)?;

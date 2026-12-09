@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/picos-core", "crates/picos-capture", "crates/picos-ai", "app/src-tauri"]
+members = ["crates/picos-core", "crates/picos-capture", "crates/picos-ai", "crates/picos-oscodec", "app/src-tauri"]
 # A dependency copied in, not one of ours: it keeps its own style and lints.
 exclude = ["vendor/xcap"]
 
@@ -16,6 +16,7 @@ authors = ["The picos contributors"]
 picos-core = { path = "crates/picos-core" }
 picos-capture = { path = "crates/picos-capture" }
 picos-ai = { path = "crates/picos-ai" }
+picos-oscodec = { path = "crates/picos-oscodec" }
 
 # AVIF decoding in Rust. On x86/x86_64, rav1d's default `asm` feature needs
 # `nasm` on PATH at build time.
@@ -116,6 +117,33 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSProcessInfo",
 ] }
+# HEIC and HEIF through the operating system's own decoders (DESIGN.md
+# §6.1), in picos-oscodec alone: Windows Imaging Component on Windows,
+# ImageIO on macOS (with the CoreGraphics bindings above), and libheif
+# loaded at run time on Linux. `windows`, `objc2-core-foundation`, and
+# `libloading` are the versions already in the tree through Tauri and
+# xcap; `objc2-image-io` is the release that matches them.
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CFCGTypes",
+  "CFData",
+  "CFDictionary",
+  "CFNumber",
+  "CFString",
+  "CFURL",
+] }
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGImageProperties",
+  "CGImageSource",
+  "objc2-core-graphics",
+] }
+libloading = "0.9.1"
 # ONNX Runtime for OCR and AI upscale (DESIGN.md §6.8, §6.9). `load-dynamic`:
 # the library is downloaded with the first model and loaded from its path,
 # never linked into picos. Pinned exactly: `ort` is a release candidate.

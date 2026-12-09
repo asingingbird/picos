@@ -50,6 +50,7 @@ const FORMAT_NAMES: Record<ImageFormat, string> = {
   tiff: 'TIFF',
   avif: 'AVIF',
   jxl: 'JPEG XL',
+  heif: 'HEIF',
   dng: 'DNG',
   cr2: 'Canon CR2',
   cr3: 'Canon CR3',

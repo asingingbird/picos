@@ -45,6 +45,8 @@ describe('formatKind', () => {
   it('names RAW files as the preview picos shows', () => {
     expect(formatKind('jpeg', enT)).toBe('JPEG image');
     expect(formatKind('jxl', enT)).toBe('JPEG XL image');
+    expect(formatKind('heif', enT)).toBe('HEIF image');
+    expect(formatKind('heif', zhT)).toBe('HEIF 图像');
     expect(formatKind('cr3', enT)).toBe('Canon CR3 (preview)');
     expect(formatKind('cr3', zhT)).toBe('Canon CR3（预览）');
     expect(formatKind('raf', enT)).toBe('Fujifilm RAF (preview)');

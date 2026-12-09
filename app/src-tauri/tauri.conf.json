@@ -116,6 +116,14 @@
         "rank": "Alternate"
       },
       {
+        "ext": ["heic", "heif"],
+        "name": "picos.heif",
+        "description": "HEIF image",
+        "mimeType": "image/heif",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
         "ext": ["dng"],
         "name": "picos.dng",
         "description": "DNG raw image",
