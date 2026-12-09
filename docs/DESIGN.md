@@ -766,9 +766,9 @@ sequenceDiagram
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
 | Batch | *Batch Convert…* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
 | Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
-| Image→PDF | One image per page with page size, orientation, and margins, via `printpdf` (MIT AND BSD-3-Clause). |
-| Metadata scrub | Remove EXIF (including GPS), XMP, and IPTC; optionally keep the color profile and orientation. Shows what will be removed first. |
-| Light adjustments | Exposure, contrast, saturation, temperature, and tint. Preview is computed in Rust on the screen-sized proxy, so it matches the export exactly. |
+| Image→PDF | *Make PDF…* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
+| Metadata scrub | *Remove Metadata…* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
+| Light adjustments | Exposure, contrast, saturation, temperature, and tint, previewed in Rust on a screen-sized proxy with the code export uses (below). |
 
 #### Compare
 
@@ -904,6 +904,201 @@ applied, which the sheet says. The plan is `picos_core::batch`; the job is
   (with the reason, and the error in English as its tooltip), and files
   not converted, and Show in Finder (File Explorer, Folder) selects the
   first result.
+
+#### Image→PDF
+
+*Make PDF…* (the palette and the ⋯ menu's Tools group; no default key) is
+available when an image is open and no edit tool is. Its sheet starts with
+the image showing; Add Images from This Folder adds others, one at a time
+or all at once, and each row moves up or down with its buttons or by
+dragging its grip, or goes with Remove. Clicking a row shows its page in
+the preview: the paper, the margins as a dashed line, and the image's
+thumbnail where it goes, with the page's number and size (millimetres;
+inches for US paper), and the footer counts the pages. Export… offers
+`<first image's name>.pdf` beside the first image. A toast then names the
+file and offers Show in Finder (Explorer, Folder): `pdf_reveal` shows the
+PDF made last, so the UI never passes a path to reveal (§8.2). The PDF
+uses the files as saved, and the sheet says so: edits not yet saved are
+not in it (decided 2026-12-09: the folder's other images have no edits to
+take, and taking them for the image showing alone would make the rule
+harder to tell).
+
+- **Pages** (`picos_core::pdf::plan`), from the files' headers alone, so
+  the preview decodes nothing. Paper is A4 (210 × 297 mm), US Letter
+  (8.5 × 11 in), US Legal (8.5 × 14 in), A3, or A5, in Portrait,
+  Landscape, or Automatic, where each page is landscape when its image is
+  wider than tall. Margins are None, Small (5 mm), Medium (10 mm), or
+  Large (20 mm) on every side: Small keeps clear of the edge most printers
+  cannot print, Large is near a typed page's inch. Each image is scaled,
+  keeping its proportions, to the largest size that fits inside the
+  margins, and centered. Small images are enlarged too, as Preview's
+  Scale to Fit and img2pdf's default do, so the pages look alike and the
+  preview shows what prints (decided 2026-12-09). Fit to Image makes each
+  page the image at its own size with the margins around it, so the
+  orientation does not apply: its pixels at the resolution its file
+  records (a JPEG's JFIF density, else EXIF `XResolution` in its unit; a
+  PNG's `pHYs`, else EXIF; EXIF for TIFF, WebP, and AVIF), so a 300 dpi
+  scan of an A4 sheet makes an A4 page, or at 72 dpi, a pixel to a point,
+  when the file records none. Pixels are taken as square. Page sides stay
+  between 3 and 14,400 points, what PDF readers take (ISO 32000-1,
+  Annex C): a larger image is scaled down to fit.
+- **Images in the file** (`picos_core::pdf::make`). An 8-bit gray or
+  YCbCr JPEG goes in as its own bytes, unchanged (`DCTDecode`), and the
+  page's transform applies its EXIF orientation, so no JPEG is encoded
+  again. Its metadata goes in with it, a location too: a PDF of photos
+  carries what the photos did. Every other image (PNG, WebP, GIF, BMP,
+  ICO, TIFF, AVIF, and the JPEGs a PDF reader would show otherwise: CMYK,
+  12-bit, and RGB-coded without the Adobe marker) is decoded upright as
+  the viewer decodes it and goes in as lossless 8-bit samples, gray when
+  it has no color and no profile and RGB otherwise, Flate-compressed after
+  the PNG Paeth predictor. The predictor brings a photograph to about 40 %
+  of plain Flate's size (the 6000 × 4000 bench photos, measured with
+  zlib); a screenshot compresses as well either way. Transparency goes in
+  as a soft mask (`/SMask`) when a pixel has any. An RGB ICC profile goes
+  in with the pixels it describes (`ICCBased`), for a JPEG too, since PDF
+  readers ignore the copy inside it; without one, colors are sRGB
+  (`DeviceRGB`). The header says PDF 1.4, for soft masks; the document's
+  title is the file's name, and picos its creator.
+- **Memory and writing.** Images are read one at a time, and each one's
+  decoded pixels are dropped once its stream is made, so memory holds one
+  decoded image and the streams made so far; writing copies the streams
+  once more, so the peak is about twice the PDF's size on top of one image
+  (from the code; not measured). The file is written as every picos write
+  is (`write_image_file`, §6.2): to a temporary file renamed over the
+  target only once whole, so an image that fails to decode leaves no file
+  and replaces none. `printpdf` builds the document (without its default
+  HTML, text layout, and image codec features: picos makes its own image
+  streams), and `lopdf`, the version printpdf uses, writes it, so the
+  header can say 1.4 (printpdf writes 1.3) and the document information
+  leaves out the empty entries printpdf adds, among them a PDF/X version
+  that would claim a standard the file does not follow.
+
+#### Remove Metadata
+
+*Remove Metadata…* (the palette and the ⋯ menu's File group; no default
+key) is available when an image is open and edit mode is off. Its sheet
+reads the file (`scrub_report`) and lists what it holds, each marked
+Removed or Kept: the location first, highlighted, in decimal degrees
+(`31.2304° N, 121.4737° E`); the camera, date taken, artist, copyright, and
+software from EXIF; EXIF as a whole; XMP; IPTC; each comment; data after
+the image; other blocks picos does not name; the color profile by its
+description; and the orientation in words. Two switches, Keep Color
+Profile and Keep Orientation, both on, decide the last two (each is
+dimmed when the file has no such thing). Save Copy… offers
+`name-clean.ext` beside the original (`name-已清理.ext` in Chinese), writes
+it, and opens it. Remove from Original asks first, replaces the file, and
+opens it again, so the info panel describes the new version. A file with
+nothing to remove, as the switches are set, says so and offers only Done.
+GIF, BMP, ICO, TIFF, and AVIF files get "picos can't remove metadata from
+… files": picos does not rewrite those containers, and it does not encode
+the pixels again to strip them.
+
+- **What stays.** `picos_core::scrub` copies the compressed image data as
+  it is (`img-parts`), so the copy shows exactly the pixels the file did.
+  A copy keeps what showing the image needs and drops everything else:
+  - JPEG: the frame, tables, scans, and the segments between them, the
+    JFIF APP0 segment as it is, and the Adobe APP14 segment, which says
+    how to read the colors. Every other APPn segment goes (EXIF and XMP,
+    standard and extended, in APP1; MPF and FlashPix in APP2; the
+    Photoshop resources with IPTC in APP13; Ducky in APP12; maker data),
+    and so does every COM segment, before the image data or between scans.
+  - PNG: IHDR, PLTE, IDAT, IEND, tRNS, gAMA, cHRM, sRGB, sBIT, cICP, mDCV,
+    cLLI, pHYs, bKGD, and the APNG chunks acTL, fcTL, and fdAT. eXIf, every
+    tEXt, zTXt, and iTXt (XMP, ImageMagick's raw EXIF, IPTC, and XMP
+    profiles, comments), tIME, and every other chunk go.
+  - WebP: VP8X, VP8, VP8L, ALPH, ANIM, and ANMF, with the VP8X flags for
+    ICC, EXIF, and XMP set to what is left. EXIF, XMP, and every other
+    chunk go.
+  - The ICC profile (JPEG's APP2 segments, PNG's iCCP, WebP's ICCP) stays
+    as it is while Keep Color Profile is on.
+  - Keep Orientation keeps an EXIF orientation of 2 to 8 as EXIF holding
+    nothing else, the block Save writes for turned-only JPEGs (§6.2); EXIF
+    that already holds only the orientation stays byte for byte. An
+    upright file (no orientation, or 1) keeps no EXIF.
+- **After the image.** A copy ends where the image does: at a JPEG's end
+  of image, PNG's IEND, or the size in WebP's RIFF header. What follows
+  goes, in particular the further images a JPEG's MPF segment lists
+  (camera previews, depth maps, Ultra HDR gain maps), which carry EXIF of
+  their own, often with the location. So an Ultra HDR photo becomes a
+  standard one and a portrait photo loses its depth map: keeping those
+  images scrubbed would mean rewriting every MPF offset, which picos does
+  not do.
+- **Writes** go through `write_image_file`, as Save does (§6.2), with its
+  messages when the OS refuses. A replaced file keeps its permissions,
+  creation date, and extended attributes: Finder tags and comments, and
+  also macOS's "Where from", which belong to the file system, not to the
+  image.
+- **The report** cuts comments at 200 characters and names compressed PNG
+  text (zTXt, compressed iTXt) by its keyword only.
+
+#### Light adjustments
+
+*Adjust Light and Color* (`Mod+Alt+C`, Preview's key for Adjust Color, as
+resize takes its Adjust Size key; the edit inspector, the ⋯ menu, and the
+palette) opens the adjust tool on the image as edited so far, entering
+edit mode first if needed.
+
+- **Settings.** `Op::Adjust` holds five whole numbers, so a document
+  serializes exactly: exposure in hundredths of a stop (−200 to 200, so
+  ±2 EV), and contrast, saturation, temperature, and tint, each −100 to
+  100. 0 changes nothing, and an adjustment with every setting at 0 is
+  refused. The panel has a slider per setting with its value (exposure in
+  stops, "+0.50"); double-clicking a slider, or the reset button beside a
+  changed value, puts it back at 0, and Reset All puts back all five.
+  Enter or Apply adds one `Op::Adjust`; `Esc` or Cancel adds nothing.
+  Opening the tool right after an adjustment takes it back and shows its
+  settings, so it is changed rather than stacked; Apply with every setting
+  at 0 then leaves it out, and Cancel puts it back. The history names the
+  settings changed ("Adjust Exposure, Saturation").
+- **Math** (`picos_core::adjust`), on sRGB samples from 0 to 1, in order:
+  1. White balance and exposure, in linear light: each channel is
+     linearized and multiplied by a gain. Temperature `t` (−1 to 1) gives
+     red `1 + 0.3t` and blue `1 − 0.3t`; tint `m` gives green `1 − 0.2m`
+     (positive toward magenta). The three are divided by their Rec. 709
+     luminance, so a neutral gray keeps its brightness, then multiplied by
+     2^(stops). Light past white clips.
+  2. Contrast, in sRGB values: `0.5·(2v)^k` below mid-gray (0.5) and its
+     mirror image above, `k = 2^(contrast / 100)`. Black, mid-gray, and
+     white stay; +100 doubles the slope through the midtones, −100 halves
+     it.
+  3. Saturation, in sRGB values: each channel moves away from the pixel's
+     luma (Rec. 709 weights) by `1 + saturation / 100`, so −100 is gray;
+     what passes 0 or 1 clips.
+
+  Steps 1 and 2 act on each channel alone, so 8- and 16-bit images look
+  them up in a table of every value, built per image (holding the final
+  samples when saturation is 0); floating-point images, taken as 0 to 1,
+  compute each sample. Bands of pixels run in parallel on `rayon`. The
+  color type stays, so 16-bit stays 16-bit and alpha is untouched; gray
+  becomes RGB only when temperature or tint is set.
+- **Preview.** While the tool is open, the viewer shows what
+  `edit_preview` returns: the operation applied to a proxy, the state
+  fitted inside the screen's longer side in device pixels by the code
+  `Op::Resize` uses (Lanczos3). The proxy is made once per state and kept
+  until a preview of another state replaces it, so moving a slider only
+  applies the operation again. Each preview is an image ID of its own,
+  whose operations are the proxy's and one more, so `picos://` serves it
+  from the proxy without decoding the file; its renditions are not cached.
+  The UI sends one request at a time, and changes made meanwhile replace
+  each other, so only the newest is sent next (`LatestLoader`): a dragged
+  slider shows each preview that finishes and never queues stale ones. As
+  with every edit, a new preview fits the window. The UI hands the viewer
+  each preview only once its display rendition is decoded
+  (`Viewer.preload`), because the viewer drops a rendition still loading
+  when another image comes, which left a dragged slider showing nothing
+  until it stopped. On the Windows development PC (32 threads), a release
+  build adjusts a 2560 × 1707 proxy of a 24 MP photo in 5 ms and the whole
+  photo in 25 ms, makes the proxy in 22 ms once the photo is decoded, and
+  takes about 50 ms more for each preview's display rendition.
+- **Why the preview matches the export.** Both run the same function
+  (`picos_core::edit::apply`) with the same parameters on the same pixels;
+  the preview only scales them down first, so the one difference is
+  adjusting before or after resampling. Tests bound it to less than one
+  level in 8 bits on average, comparing an adjusted export scaled down with
+  the preview (`adjusting_a_scaled_copy_looks_like_the_adjusted_image_scaled`
+  in `edit.rs`, `previews_show_on_a_screen_sized_copy_what_export_writes`
+  in `edits.rs`). `edit_preview` takes any operation whose parameters do
+  not depend on the image's size in pixels.
 
 ## 7. UI design system
 
