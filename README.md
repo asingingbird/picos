@@ -23,6 +23,19 @@ Requirements:
 - The platform prerequisites for Tauri 2:
   <https://v2.tauri.app/start/prerequisites/>. On Linux this includes
   `libwebkit2gtk-4.1-dev`.
+- [NASM](https://www.nasm.us/) on `PATH` for x86_64 builds (AVIF decoding
+  assembles with it); Apple Silicon builds do not need it.
+
+With GNU Make:
+
+```sh
+make run                  # run the app; code changes reload it
+make run FILE=photo.jpg   # ...with an image open
+make build                # release build and installers for the current OS
+make help                 # every target
+```
+
+Or with Bun directly:
 
 ```sh
 bun install
