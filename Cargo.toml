@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/picos-core", "crates/picos-capture", "crates/picos-ai", "app/src-tauri"]
+# A dependency copied in, not one of ours: it keeps its own style and lints.
+exclude = ["vendor/xcap"]
 
 [workspace.package]
 version = "0.1.0"
@@ -83,7 +85,8 @@ xattr = "1.7"
 # Local time, for the names of saved screenshots.
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Screen capture (DESIGN.md §6.5): monitors, windows, and their pixels on
-# macOS, Windows, X11, and Wayland.
+# macOS, Windows, X11, and Wayland. Replaced below by a copy without the
+# Wayland video recorder, which links PipeWire (vendor/xcap/PICOS.md).
 xcap = { version = "0.9.11", default-features = false }
 # The Screen Recording permission on macOS, through the safe wrappers of
 # the CoreGraphics bindings xcap already uses there.
@@ -119,6 +122,10 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# xcap without PipeWire, so Linux builds on Ubuntu 22.04 (vendor/xcap/PICOS.md).
+[patch.crates-io]
+xcap = { path = "vendor/xcap" }
 
 # Image decoding is unusably slow without optimizations, so dependencies are
 # optimized even in debug builds. Our own crates stay fast to compile.

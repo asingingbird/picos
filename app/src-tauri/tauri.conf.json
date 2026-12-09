@@ -110,10 +110,10 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["libpipewire-0.3-0 | libpipewire-0.3-0t64", "libgbm1"]
+        "depends": ["libgbm1"]
       },
       "rpm": {
-        "depends": ["pipewire-libs", "mesa-libgbm"]
+        "depends": ["mesa-libgbm"]
       }
     },
     "macOS": {

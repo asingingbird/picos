@@ -13,7 +13,7 @@ On Ubuntu 22.04 or newer (the release is built on 22.04), from `main`:
 ```sh
 sudo apt-get install -y build-essential curl libwebkit2gtk-4.1-dev \
   libappindicator3-dev librsvg2-dev patchelf xdg-utils nasm \
-  libclang-dev libpipewire-0.3-dev libspa-0.2-dev libgbm-dev libdrm-dev libwayland-dev
+  libgbm-dev libdrm-dev libwayland-dev
 curl -sSf https://sh.rustup.rs | sh        # rust-toolchain.toml pins the version
 curl -fsSL https://bun.sh/install | bash
 git clone https://github.com/asingingbird/picos && cd picos
@@ -45,7 +45,7 @@ screen).
 |---|---|---|
 | Install the `.deb` (Ubuntu) and the `.rpm` (Fedora); open a JPEG from Files with "Open With"; uninstall | picos is in the app menu and in Files' "Open With" for each of the eight formats, without becoming the default (`xdg-mime query default image/jpeg` is unchanged); the file opens at its place in the folder; uninstalling removes the menu entry and the associations | ROADMAP.md, P1, "File associations" item; DESIGN.md §10.4 |
 | Run the AppImage on a distribution neither package serves, such as Arch | It starts and opens images (it runs the WebKitGTK it bundles) | DESIGN.md §8.1 (AppImage decision) |
-| On a fresh Ubuntu 22.04 and 24.04 and a fresh Fedora: install the `.deb` / `.rpm`; `ldd /usr/bin/picos \| grep -E "pipewire\|gbm\|wayland"`; start picos | The package installs its declared dependencies (`libpipewire-0.3-0` or `libpipewire-0.3-0t64` and `libgbm1`; `pipewire-libs` and `mesa-libgbm`), `ldd` finds every library screen capture links, and picos starts | `tauri.conf.json` `bundle.linux`; DESIGN.md §10.4 |
+| On a fresh Ubuntu 22.04 and 24.04 and a fresh Fedora: install the `.deb` / `.rpm`; `ldd /usr/bin/picos \| grep -E "pipewire\|gbm\|wayland"`; start picos | The package installs its declared dependency (`libgbm1`; `mesa-libgbm`), `ldd` finds every library screen capture links and lists no PipeWire (vendor/xcap/PICOS.md), and picos starts | `tauri.conf.json` `bundle.linux`; DESIGN.md §10.4 |
 | A second `picos <file>` while one runs | The running window switches to the file; the second process exits | ROADMAP.md, P1, "File associations" item |
 | `Delete` on a throwaway copy, Return in the confirmation | Nothing happens before Return; the file is in the Trash, and Files' Restore puts it back | ROADMAP.md, P1, "Copy image" item |
 | `Ctrl+C`, paste into GIMP or LibreOffice; `Ctrl+Shift+C`, paste into a text editor | The same image; the file's path | ROADMAP.md, P1, "Copy image" item |

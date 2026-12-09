@@ -555,7 +555,11 @@ sequenceDiagram
 - **Capture** uses `xcap` 0.9.11 (Apache-2.0), which supports macOS, Windows,
   and Linux X11 and Wayland **[verified]**. Capturing before the overlay
   appears means picos never captures its own overlay and the screen cannot
-  change under the selection.
+  change under the selection. picos builds a copy of xcap without its
+  Wayland video recorder (`vendor/xcap`, its changes in `PICOS.md`): the
+  recorder alone links PipeWire, whose Rust bindings need PipeWire 1.0
+  headers that Ubuntu 22.04 (0.3.48), the Linux build base (§9), lacks
+  **[verified]** (decided 2026-12-09).
 - **Coordinates.** Each monitor has its own scale factor. The overlay works
   in logical pixels and converts the selection to physical pixels per
   monitor before cropping.
@@ -1193,7 +1197,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Annotation font | Inter SemiBold TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
-| Screen capture | `xcap` | 0.9.11 | Apache-2.0 |
+| Screen capture | `xcap` (a copy without the Wayland video recorder, `vendor/xcap`) | 0.9.11 | Apache-2.0 |
 | ML runtime | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
 | ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
