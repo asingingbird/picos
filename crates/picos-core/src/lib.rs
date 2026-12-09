@@ -15,6 +15,7 @@ pub mod folder;
 pub mod format;
 mod icc;
 pub mod metadata;
+pub mod pdf;
 pub mod probe;
 pub mod qr;
 pub mod render;

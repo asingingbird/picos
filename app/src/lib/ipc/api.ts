@@ -297,6 +297,13 @@ export const api = {
   /** Joins the images at `paths` and writes the result to `path`. */
   stitchExport: (paths: string[], options: StitchOptions, path: string, format: ExportOptions) =>
     invoke<void>('stitch_export', { paths, options, path, format }),
+  /** Each image's page, from the files' headers alone (DESIGN.md §6.10). */
+  pdfPlan: (paths: string[], options: PdfOptions) => invoke<PdfPage[]>('pdf_plan', { paths, options }),
+  /** Makes a PDF of the images at `paths`, one per page, and writes it to `path`. */
+  pdfExport: (paths: string[], options: PdfOptions, path: string) =>
+    invoke<void>('pdf_export', { paths, options, path }),
+  /** Shows the PDF made last in the file manager. */
+  pdfReveal: () => invoke<void>('pdf_reveal'),
   /** Each file's result name and size, from the headers alone (DESIGN.md §6.10); `folder` null puts them in `picos-batch` beside the files. */
   batchPlan: (paths: string[], options: BatchOptions, folder: string | null) =>
     invoke<BatchPlan>('batch_plan', { paths, options, folder }),
@@ -470,6 +477,28 @@ export interface StitchPlan {
   width: number;
   height: number;
   placements: StitchPlacement[];
+}
+
+/** `picos_core::pdf::PageSize`: paper, or `image` for the image's own size. */
+export type PdfPageSize = 'a4' | 'letter' | 'legal' | 'a3' | 'a5' | 'image';
+
+export type PdfOrientation = 'portrait' | 'landscape' | 'auto';
+
+export type PdfMargin = 'none' | 'small' | 'medium' | 'large';
+
+/** `picos_core::pdf::PdfOptions`. */
+export interface PdfOptions {
+  pageSize: PdfPageSize;
+  orientation: PdfOrientation;
+  margin: PdfMargin;
+}
+
+/** One page (`picos_core::pdf::Page`), in points from its top left corner. */
+export interface PdfPage {
+  width: number;
+  height: number;
+  margin: number;
+  image: { x: number; y: number; width: number; height: number };
 }
 
 /** How batch results are resized (`picos_core::batch::Resize`). */

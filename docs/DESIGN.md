@@ -1361,7 +1361,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
 | HEIC | The OS's decoder (§6.1) | — | — |
 | RAW | The embedded preview, read by picos (§6.1) | — | — |
-| PDF | `printpdf` | 0.13.1 | MIT AND BSD-3-Clause |
+| PDF (§6.10) | `printpdf` (no default features), `lopdf`, `flate2` | 0.13.1, 0.47.0, 1.1.11 | MIT AND BSD-3-Clause; MIT; MIT OR Apache-2.0 |
 | Trash | `trash` | 5.4.0 | MIT |
 | Local dates (screenshot names, batch `{date}`) | `chrono` (`clock` and `std` only) | 0.4.45 | MIT OR Apache-2.0 |
 | Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 |

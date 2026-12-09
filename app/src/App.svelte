@@ -31,6 +31,7 @@
   import CommandPalette from './features/palette/CommandPalette.svelte';
   import MoreMenu from './features/palette/MoreMenu.svelte';
   import type { PaletteItem } from './features/palette/types';
+  import PdfSheet from './features/pdf/PdfSheet.svelte';
   import QrCreateSheet from './features/qr/QrCreateSheet.svelte';
   import QrScanSheet from './features/qr/QrScanSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
@@ -65,6 +66,7 @@
   import { settings } from './lib/settings.svelte';
   import {
     ACTIONS,
+    actionSpec,
     actionFor,
     chordFromEvent,
     chordLabel,
@@ -88,6 +90,8 @@
   let confirmingTrash = $state(false);
   let exporting = $state(false);
   let stitching = $state(false);
+  /** The Make PDF sheet (DESIGN.md §6.10). */
+  let makingPdf = $state(false);
   /** The Batch Convert sheet (DESIGN.md §6.10). */
   let batching = $state(false);
   let creatingQr = $state(false);
@@ -214,6 +218,7 @@
       case 'scanQr':
       case 'pin':
       case 'recognizeText':
+      case 'makePdf':
         return image !== null;
       case 'compare':
         return (
@@ -315,6 +320,9 @@
         return;
       case 'stitch':
         stitching = true;
+        return;
+      case 'makePdf':
+        makingPdf = true;
         return;
       case 'batch':
         batching = true;
@@ -517,6 +525,7 @@
     'createQr',
     'recognizeText',
     'stitch',
+    'makePdf',
     'batch',
     'pin',
     'releasePins',
@@ -1111,6 +1120,21 @@
         void viewer.refreshFolder();
       }}
       onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.stitchFailed'))}
+    />
+  {/if}
+  {#if makingPdf}
+    <PdfSheet
+      bind:open={makingPdf}
+      entries={viewer.entries}
+      current={viewer.entries[viewer.index] ?? null}
+      onexported={(path) =>
+        showToast(t('toast.exported', { name: fileName(path) }), {
+          action: {
+            label: t(actionSpec('reveal').label),
+            run: () => void api.pdfReveal().catch(() => showToast(t('toast.revealFailed'))),
+          },
+        })}
+      onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'pdf.failed'))}
     />
   {/if}
   {#if batching}

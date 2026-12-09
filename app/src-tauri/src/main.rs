@@ -10,6 +10,7 @@ mod edits;
 mod export;
 mod files;
 mod open;
+mod pdf;
 mod pin;
 mod profile;
 mod protocol;
@@ -46,6 +47,7 @@ fn main() {
         .manage(open::PendingOpen::default())
         .manage(edits::Edits::default())
         .manage(batch::Batch::default())
+        .manage(pdf::MadePdf::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -85,6 +87,9 @@ fn main() {
             batch::batch_run,
             batch::batch_cancel,
             batch::batch_reveal,
+            pdf::pdf_plan,
+            pdf::pdf_export,
+            pdf::pdf_reveal,
             qr::qr_scan,
             qr::qr_scan_clipboard,
             qr::qr_preview,

@@ -1,0 +1,525 @@
+<script lang="ts">
+  import { ArrowDown, ArrowUp, GripVertical, Plus, X } from '@lucide/svelte';
+  import { save } from '@tauri-apps/plugin-dialog';
+  import { untrack } from 'svelte';
+
+  import Button from '../../lib/design/Button.svelte';
+  import IconButton from '../../lib/design/IconButton.svelte';
+  import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Select from '../../lib/design/Select.svelte';
+  import Sheet from '../../lib/design/Sheet.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
+  import {
+    api,
+    type FolderEntry,
+    type PdfMargin,
+    type PdfOptions,
+    type PdfOrientation,
+    type PdfPage,
+    type PdfPageSize,
+  } from '../../lib/ipc/api';
+  import { thumbUrl } from '../../lib/ipc/protocol';
+  import { move } from '../stitch/stitch';
+  import { drawPage, dropIndex, MARGINS, ORIENTATIONS, PAGE_SIZES, pageDimensions, pdfPathFor } from './pdf';
+
+  interface Props {
+    open: boolean;
+    /** The open folder's images, which can go into the PDF. */
+    entries: readonly FolderEntry[];
+    /** The image showing when the sheet opened, which it starts with. */
+    current: FolderEntry | null;
+    onexported: (path: string) => void;
+    onfailed: (error: unknown) => void;
+  }
+
+  let { open = $bindable(), entries, current, onexported, onfailed }: Props = $props();
+
+  const uid = $props.id();
+  // The sheet is made each time it opens, so it starts from the image showing then.
+  let chosen = $state<string[]>(untrack(() => (current ? [current.path] : [])));
+  /** The image whose page the preview shows. */
+  let selected = $state<string | null>(null);
+  let pageSize = $state<PdfPageSize>('a4');
+  let orientation = $state<PdfOrientation>('auto');
+  let margin = $state<PdfMargin>('small');
+  /** Each chosen image's page, by path, from the last plan. */
+  let pages = $state.raw<ReadonlyMap<string, PdfPage>>(new Map());
+  let busy = $state(false);
+
+  const byPath = $derived(new Map(entries.map((entry) => [entry.path, entry])));
+  const others = $derived(entries.filter((entry) => !chosen.includes(entry.path)));
+  const options = $derived<PdfOptions>({ pageSize, orientation, margin });
+  const shown = $derived(selected !== null && chosen.includes(selected) ? selected : (chosen[0] ?? null));
+  const shownEntry = $derived(shown === null ? undefined : byPath.get(shown));
+  const shownPage = $derived(shown === null ? undefined : pages.get(shown));
+
+  // Each page from the files' sizes alone; a newer request makes an older answer moot.
+  let asked = 0;
+  $effect(() => {
+    const request = ++asked;
+    const paths = [...chosen];
+    const wanted = $state.snapshot(options) as PdfOptions;
+    if (paths.length === 0) {
+      pages = new Map();
+      return;
+    }
+    api.pdfPlan(paths, wanted).then(
+      (planned) => {
+        if (request === asked) pages = new Map(paths.map((path, index) => [path, planned[index]!]));
+      },
+      () => {
+        if (request === asked) pages = new Map();
+      },
+    );
+  });
+
+  /** The box the page preview fits in. */
+  const PREVIEW = { width: 200, height: 220 };
+  const drawn = $derived(shownPage ? drawPage(shownPage, PREVIEW.width, PREVIEW.height) : null);
+  const dimensions = $derived(shownPage ? pageDimensions(shownPage, pageSize) : null);
+
+  const pageSizes = $derived(PAGE_SIZES.map((value) => ({ value, label: t(`pdf.size.${value}`) })));
+  const orientations = $derived(ORIENTATIONS.map((value) => ({ value, label: t(`pdf.orientation.${value}`) })));
+  const margins = $derived(MARGINS.map((value) => ({ value, label: t(`pdf.margin.${value}`) })));
+
+  // Reordering by dragging a row's grip. The rows stay put while a line
+  // shows where the dragged one will land.
+  let list = $state<HTMLOListElement>();
+  let drag = $state<{ from: number; to: number; pointer: number } | null>(null);
+
+  function ongripdown(event: PointerEvent, index: number): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    drag = { from: index, to: index, pointer: event.pointerId };
+  }
+
+  function ongripmove(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointer || !list) return;
+    const middles = [...list.children].map((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top + box.height / 2;
+    });
+    drag.to = dropIndex(middles, drag.from, event.clientY);
+  }
+
+  function ongripup(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    chosen = move(chosen, drag.from, drag.to - drag.from);
+    drag = null;
+  }
+
+  async function choosePath(): Promise<void> {
+    const first = chosen[0];
+    if (!first || busy) return;
+    const path = await save({
+      defaultPath: pdfPathFor(first),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (!path) return;
+    busy = true;
+    try {
+      await api.pdfExport([...chosen], $state.snapshot(options) as PdfOptions, path);
+      open = false;
+      onexported(path);
+    } catch (error) {
+      onfailed(error);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<!-- Make PDF (DESIGN.md §6.10): images of the open folder, one per page. -->
+<Sheet bind:open title={t('pdf.title')} closeLabel={t('pdf.cancel')} width="calc(640px * var(--ui-scale))">
+  <div class="body">
+    <p class="subtitle">{t('pdf.subtitle')}</p>
+
+    <section aria-labelledby="{uid}-chosen">
+      <h3 id="{uid}-chosen">{t('pdf.images')}</h3>
+      <ol class="chosen" bind:this={list}>
+        {#each chosen as path, index (path)}
+          {@const entry = byPath.get(path)}
+          <li
+            class:dragging={drag?.from === index}
+            class:drop-before={drag !== null && drag.to < drag.from && drag.to === index}
+            class:drop-after={drag !== null && drag.to > drag.from && drag.to === index}
+          >
+            <span
+              class="grip"
+              aria-hidden="true"
+              onpointerdown={(event) => ongripdown(event, index)}
+              onpointermove={ongripmove}
+              onpointerup={ongripup}
+              onpointercancel={() => (drag = null)}
+            >
+              <GripVertical size={14} />
+            </span>
+            <span class="order tabular">{index + 1}</span>
+            <button type="button" class="pick" aria-pressed={path === shown} onclick={() => (selected = path)}>
+              {#if entry}<img src={thumbUrl(entry.thumb)} alt="" draggable="false" />{/if}
+              <span class="name">{entry?.name ?? path}</span>
+            </button>
+            <IconButton label={t('pdf.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
+              <ArrowUp size={14} />
+            </IconButton>
+            <IconButton
+              label={t('pdf.later')}
+              disabled={index === chosen.length - 1}
+              onclick={() => (chosen = move(chosen, index, 1))}
+            >
+              <ArrowDown size={14} />
+            </IconButton>
+            <IconButton label={t('pdf.remove')} onclick={() => (chosen = chosen.filter((other) => other !== path))}>
+              <X size={14} />
+            </IconButton>
+          </li>
+        {/each}
+      </ol>
+      {#if others.length > 0}
+        <details class="add">
+          <summary>{t('pdf.add')}</summary>
+          <button type="button" class="all" onclick={() => (chosen = [...chosen, ...others.map((entry) => entry.path)])}>
+            {t('pdf.addAll')}
+          </button>
+          <ul>
+            {#each others as entry (entry.path)}
+              <li>
+                <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
+                  <Plus size={14} />
+                  <img src={thumbUrl(entry.thumb)} alt="" draggable="false" />
+                  <span class="name">{entry.name}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </details>
+      {/if}
+    </section>
+
+    <section class="page" aria-labelledby="{uid}-page">
+      <div class="options">
+        <h3 id="{uid}-page">{t('pdf.page')}</h3>
+        <div class="row">
+          <span id="{uid}-size">{t('pdf.pageSize')}</span>
+          <Select
+            value={pageSize}
+            options={pageSizes}
+            onValueChange={(value) => (pageSize = value as PdfPageSize)}
+            labelledby="{uid}-size"
+          />
+        </div>
+        <div class="row">
+          <span id="{uid}-orientation">{t('pdf.orientation')}</span>
+          {#if pageSize === 'image'}
+            <span class="note">{t('pdf.orientation.followsImage')}</span>
+          {:else}
+            <SegmentedControl
+              value={orientation}
+              options={orientations}
+              onValueChange={(value) => (orientation = value as PdfOrientation)}
+              labelledby="{uid}-orientation"
+            />
+          {/if}
+        </div>
+        <div class="row">
+          <span id="{uid}-margin">{t('pdf.margin')}</span>
+          <SegmentedControl
+            value={margin}
+            options={margins}
+            onValueChange={(value) => (margin = value as PdfMargin)}
+            labelledby="{uid}-margin"
+          />
+        </div>
+      </div>
+
+      <figure class="preview" aria-label={t('pdf.preview')}>
+        <div class="stage" style:width="{PREVIEW.width}px" style:height="{PREVIEW.height}px">
+          {#if drawn && shownEntry}
+            <div class="paper" style:width="{drawn.width}px" style:height="{drawn.height}px">
+              {#if drawn.room.x > 0}
+                <div
+                  class="room"
+                  style:left="{drawn.room.x}px"
+                  style:top="{drawn.room.y}px"
+                  style:width="{drawn.room.width}px"
+                  style:height="{drawn.room.height}px"
+                ></div>
+              {/if}
+              <img
+                src={thumbUrl(shownEntry.thumb)}
+                alt=""
+                draggable="false"
+                style:left="{drawn.image.x}px"
+                style:top="{drawn.image.y}px"
+                style:width="{drawn.image.width}px"
+                style:height="{drawn.image.height}px"
+              />
+            </div>
+          {:else if chosen.length === 0}
+            <p class="note">{t('pdf.choose')}</p>
+          {/if}
+        </div>
+        {#if dimensions && shown !== null}
+          <figcaption class="note tabular">
+            {t('pdf.pageOf', { index: chosen.indexOf(shown) + 1, total: chosen.length })}
+            <br />
+            {t(dimensions.unit === 'in' ? 'pdf.sizeIn' : 'pdf.sizeMm', {
+              width: dimensions.width,
+              height: dimensions.height,
+            })}
+          </figcaption>
+        {/if}
+      </figure>
+    </section>
+  </div>
+
+  <footer>
+    <span class="count tabular">
+      {t(chosen.length === 1 ? 'pdf.onePage' : 'pdf.pages', { count: chosen.length })}
+    </span>
+    <span class="spacer"></span>
+    <Button onclick={() => (open = false)}>{t('pdf.cancel')}</Button>
+    <Button variant="primary" disabled={chosen.length === 0 || busy} onclick={() => void choosePath()}>
+      {t(busy ? 'pdf.making' : 'pdf.export')}
+    </Button>
+  </footer>
+</Sheet>
+
+<style>
+  .body {
+    min-height: 0;
+    padding: 0 var(--space-5) var(--space-4);
+    overflow-y: auto;
+  }
+
+  .subtitle {
+    margin: 0 0 var(--space-3);
+    color: var(--text-secondary);
+    font: var(--text-footnote);
+  }
+
+  section + section {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+  }
+
+  h3 {
+    margin: 0 0 var(--space-2);
+    color: var(--text);
+    font: var(--text-headline);
+  }
+
+  .chosen,
+  .add ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .chosen {
+    max-height: calc(200px * var(--ui-scale));
+    overflow-y: auto;
+  }
+
+  .chosen li,
+  .add li button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font: var(--text-footnote);
+  }
+
+  .chosen li {
+    /* Room for the line that shows where a dragged row lands. */
+    border-block: 2px solid transparent;
+  }
+
+  .chosen li.dragging {
+    opacity: 0.5;
+  }
+
+  .chosen li.drop-before {
+    border-top-color: var(--accent);
+  }
+
+  .chosen li.drop-after {
+    border-bottom-color: var(--accent);
+  }
+
+  .grip {
+    display: flex;
+    color: var(--text-tertiary);
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .pick {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: 2px var(--space-1);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+
+  .pick:hover {
+    background: var(--fill-hover);
+  }
+
+  .pick[aria-pressed='true'] {
+    background: var(--fill-pressed);
+  }
+
+  .chosen img,
+  .add img {
+    width: 32px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: 3px;
+  }
+
+  .name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .order {
+    width: 1.5em;
+    color: var(--text-secondary);
+    text-align: right;
+  }
+
+  .add {
+    margin-top: var(--space-2);
+  }
+
+  .add summary {
+    color: var(--accent);
+    font: var(--text-footnote);
+    cursor: default;
+  }
+
+  .add .all {
+    margin-top: var(--space-2);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: var(--text-footnote);
+  }
+
+  .add ul {
+    max-height: 160px;
+    margin-top: var(--space-2);
+    overflow-y: auto;
+  }
+
+  .add li button {
+    width: 100%;
+    padding: 2px var(--space-1);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    text-align: left;
+  }
+
+  .add li button:hover {
+    background: var(--fill-hover);
+  }
+
+  .page {
+    display: flex;
+    gap: var(--space-5);
+  }
+
+  .options {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--control-height);
+    margin-top: var(--space-2);
+    color: var(--text);
+    font: var(--text-footnote);
+  }
+
+  .row > span:first-child {
+    white-space: nowrap;
+  }
+
+  .preview {
+    margin: 0;
+  }
+
+  .stage {
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-control);
+    background: var(--canvas);
+  }
+
+  .paper {
+    position: relative;
+    background: var(--surface-raised);
+    box-shadow:
+      0 0 0 1px var(--border),
+      var(--shadow-floating);
+  }
+
+  .room {
+    position: absolute;
+    border: 1px dashed var(--text-tertiary);
+  }
+
+  .paper img {
+    position: absolute;
+    object-fit: fill;
+  }
+
+  .note {
+    margin: 0;
+    color: var(--text-secondary);
+    font: var(--text-footnote);
+  }
+
+  figcaption {
+    margin-top: var(--space-2);
+    text-align: center;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-5);
+    border-top: 1px solid var(--border);
+  }
+
+  .count {
+    color: var(--text-secondary);
+    font: var(--text-footnote);
+  }
+
+  .spacer {
+    flex: 1;
+  }
+</style>

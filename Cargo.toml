@@ -26,6 +26,9 @@ base64 = "0.23"
 blake3 = "1.8"
 bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
 fast_image_resize = { version = "6.2", features = ["image", "rayon"] }
+# Flate-compresses the pixels of images that go into a PDF losslessly
+# (DESIGN.md §6.10). Already in the tree through printpdf and png.
+flate2 = "1.1"
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
   "gif",
@@ -41,8 +44,14 @@ image = { version = "0.25.10", default-features = false, features = [
 img-parts = "0.4.2"
 jpeg-decoder = "0.3.2"
 kamadak-exif = "0.6.2"
+# The PDF objects printpdf builds, written with the header version and
+# I/O errors picos needs (DESIGN.md §6.10): printpdf's own version.
+lopdf = { version = "0.47", default-features = false }
 lru = "0.19"
 natord = "1.0.9"
+# Image→PDF pages (DESIGN.md §6.10). No HTML, text layout, or image
+# codecs: picos embeds its own image streams.
+printpdf = { version = "0.13.1", default-features = false }
 # Makes QR codes (DESIGN.md §6.6); picos draws their PNG and SVG itself.
 qrcode = { version = "0.15", default-features = false }
 rayon = "1.12"
