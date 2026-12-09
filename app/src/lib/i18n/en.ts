@@ -411,6 +411,9 @@ export const en = {
   'ocr.title': 'Text',
   'ocr.copyAll': 'Copy All',
   'ocr.copyBlock': 'Copy This Text',
+  'ocr.showText': 'Show Text',
+  'ocr.hideText': 'Hide Text',
+  'ocr.text': 'Recognized text',
   'ocr.done': 'Done',
 } as const;
 

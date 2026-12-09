@@ -951,7 +951,7 @@
           {#if ocr && !tool}
             {@const result = ocr.result}
             <OcrBar
-              reading={result === null}
+              {result}
               oncopyall={() => {
                 if (result) void copyText(allText(result));
               }}

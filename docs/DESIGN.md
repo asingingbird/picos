@@ -745,8 +745,12 @@ sequenceDiagram
   the text without crossing a neighbor's outline; nothing fills the lines.
   Each line's text lies invisible over it, turned and stretched to its box,
   so a drag selects tilted lines as easily as level ones; the layer follows
-  zoom, pan, and turns. A bar offers Copy All and
-  Done, and a block under the pointer shows its own copy button. Escape or
+  zoom, pan, and turns. A floating bar offers Show Text, Copy All, and
+  Done; it starts centered at the top, and a drag on it off its buttons
+  moves it off the text it covers, kept inside the canvas, where it stays
+  for the session. Show Text opens what OCR read below the bar, in blocks
+  a blank line apart, to read or to select part of. A block under the
+  pointer shows its own copy button. Escape or
   running it again hides the layer. With reduced motion, nothing sweeps and
   the outlines appear at once. Copying puts a line break between lines and
   a blank line between blocks, because joining lines as running text ran a
@@ -808,6 +812,12 @@ edge and, at the trailing edge, the command palette (⌕), the edit toggle
 actions; the HUD carries previous, zoom, fit or fill, rotate, and next. In
 full screen the title bar, the filmstrip, and the info panel step aside
 (§6.1, item 10).
+
+Right-click does nothing in picos for now (owner, 2026-12-09), leaving it
+free for a use of its own later. The webview's page menu (Back, Reload,
+Save As, Print, Inspect) never shows, in any window, read-only text such as
+OCR's text panel included; editable text fields keep the system's Cut,
+Copy, and Paste, and a pin keeps its own menu (§6.5).
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the

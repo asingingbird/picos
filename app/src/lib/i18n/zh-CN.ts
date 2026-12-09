@@ -413,5 +413,8 @@ export const zhCN: Messages = {
   'ocr.title': '文字',
   'ocr.copyAll': '全部拷贝',
   'ocr.copyBlock': '拷贝这段文字',
+  'ocr.showText': '显示文字',
+  'ocr.hideText': '隐藏文字',
+  'ocr.text': '识别出的文字',
   'ocr.done': '完成',
 };
