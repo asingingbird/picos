@@ -70,6 +70,8 @@
     edited?: OpenedImage | null;
     /** Turns the image for the HUD's turn button instead of turning the view (edit mode). */
     onturn?: () => void;
+    /** The HUD's turn button works; off while an edit tool holds the image. */
+    turnable?: boolean;
     /** What OCR read in the image shown (DESIGN.md §6.9), drawn as selectable text over it. */
     text?: OcrDocument | null;
     /** OCR is reading the image shown: a light sweeps down it. */
@@ -91,6 +93,7 @@
     immersive = false,
     edited = null,
     onturn,
+    turnable = true,
     text = null,
     reading = false,
     oncopytext = () => {},
@@ -705,6 +708,7 @@
       ontogglefit={toggleFit}
       ontogglezoom={toggleZoom}
       onturn={onturn ?? (() => turn(1))}
+      canTurn={turnable}
       onhoverchange={(hovering) => (hudHovered = hovering)}
     />
   {/if}

@@ -1173,6 +1173,7 @@
               edit?.image ??
               null}
             onturn={edit ? () => run('rotateRight') : undefined}
+            turnable={!tool}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
             oncopytext={(blocks) => void copyText(blocks)}

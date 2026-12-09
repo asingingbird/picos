@@ -25,6 +25,8 @@
     ontogglezoom: () => void;
     /** Turns the view a quarter clockwise. */
     onturn: () => void;
+    /** Off while an edit tool holds the image. */
+    canTurn: boolean;
     onhoverchange: (hovering: boolean) => void;
   }
 
@@ -41,6 +43,7 @@
     ontogglefit,
     ontogglezoom,
     onturn,
+    canTurn,
     onhoverchange,
   }: Props = $props();
 
@@ -77,7 +80,13 @@
   <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
     {#if fitted}<Expand {...icon} />{:else}<Scan {...icon} />{/if}
   </IconButton>
-  <IconButton label={t('action.rotateRight')} shortcut={key('rotateRight')} tooltipSide="top" onclick={onturn}>
+  <IconButton
+    label={t('action.rotateRight')}
+    shortcut={key('rotateRight')}
+    tooltipSide="top"
+    disabled={!canTurn}
+    onclick={onturn}
+  >
     <RotateCw {...icon} />
   </IconButton>
   <span class="separator"></span>
