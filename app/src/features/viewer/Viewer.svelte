@@ -5,6 +5,7 @@
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
   import { api, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
+  import ScanSweep from '../ocr/ScanSweep.svelte';
   import TextLayer from '../ocr/TextLayer.svelte';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
@@ -68,6 +69,8 @@
     onturn?: () => void;
     /** What OCR read in the image shown (DESIGN.md §6.9), drawn as selectable text over it. */
     text?: OcrDocument | null;
+    /** OCR is reading the image shown: a light sweeps down it. */
+    reading?: boolean;
     /** Copies text from the text layer, grouped by block. */
     oncopytext?: (blocks: string[][]) => void;
   }
@@ -82,6 +85,7 @@
     edited = null,
     onturn,
     text = null,
+    reading = false,
     oncopytext = () => {},
   }: Props = $props();
 
@@ -143,11 +147,19 @@
   );
   /** The size on screen, after turning; all zoom and pan math uses this. */
   const size = $derived<Size | null>(imageSize && orientedSize(imageSize, orientation));
+  const matrix = $derived(imageSize && orientationMatrix(orientation, imageSize));
   const transform = $derived(
-    imageSize
-      ? `translate(${view.x}px, ${view.y}px) scale(${view.scale}) ${cssMatrix(orientationMatrix(orientation, imageSize))}`
-      : 'none',
+    matrix ? `translate(${view.x}px, ${view.y}px) scale(${view.scale}) ${cssMatrix(matrix)}` : 'none',
   );
+  /** The part of the image on screen, for the scan sweep. */
+  const onScreen = $derived.by(() => {
+    if (!size) return null;
+    const left = Math.max(view.x, 0);
+    const top = Math.max(view.y, 0);
+    const right = Math.min(view.x + size.width * view.scale, viewport.width);
+    const bottom = Math.min(view.y + size.height * view.scale, viewport.height);
+    return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+  });
   const zoom = $derived(view.scale * dpr);
   /** Zoomed past the pixels the `<img>` element holds. */
   const zoomedPast = $derived(
@@ -599,8 +611,10 @@
           {/each}
         </div>
       {/if}
-      {#if text && text.width === shown.image.info.width && text.height === shown.image.info.height}
-        <TextLayer result={text} {transform} scale={view.scale} oncopy={oncopytext} />
+      {#if matrix && text && text.width === shown.image.info.width && text.height === shown.image.info.height}
+        <TextLayer result={text} {transform} {matrix} {view} oncopy={oncopytext} />
+      {:else if reading && onScreen}
+        <ScanSweep rect={onScreen} />
       {/if}
     {:else if !viewer.current}
       <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>

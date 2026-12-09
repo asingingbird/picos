@@ -318,6 +318,30 @@ fn clamp_unit_rect(r: &[f64; 4]) -> [f64; 4] {
     [left, top, (right - left).max(0.0), (bottom - top).max(0.0)]
 }
 
+/// A line's rectangle along its axis, corners as it reads, padded as
+/// [`line_rect`] pads a level line's box: 15 % of its height at each end,
+/// 8 % above and 12 % below. The detector's rectangle hugs the text, so
+/// unpadded its outline would cut through the ink of a tilted line.
+fn pad_along(c: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+    let along = [c[1][0] - c[0][0], c[1][1] - c[0][1]];
+    let across = [c[3][0] - c[0][0], c[3][1] - c[0][1]];
+    let length = along[0].hypot(along[1]);
+    let thickness = across[0].hypot(across[1]);
+    if length < 1e-9 || thickness < 1e-9 {
+        return c;
+    }
+    let u = [along[0] / length, along[1] / length];
+    let v = [across[0] / thickness, across[1] / thickness];
+    let (end, above, below) = (0.15 * thickness, 0.08 * thickness, 0.12 * thickness);
+    let at = |p: [f64; 2], a: f64, b: f64| [p[0] + u[0] * a + v[0] * b, p[1] + u[1] * a + v[1] * b];
+    [
+        at(c[0], -end, -above),
+        at(c[1], end, -above),
+        at(c[2], end, below),
+        at(c[3], -end, below),
+    ]
+}
+
 fn union_rects<'a>(rects: impl IntoIterator<Item = &'a [f64; 4]>) -> [f64; 4] {
     let mut rects = rects.into_iter();
     let Some(first) = rects.next() else {
@@ -406,7 +430,7 @@ impl Run<'_> {
                 [4, 6, 0, 2]
             };
             let corners = match read.column.or(b.quad) {
-                Some(q) => order.map(|k| [q[k] * sx, q[k + 1] * sy]),
+                Some(q) => pad_along(order.map(|k| [q[k] * sx, q[k + 1] * sy])),
                 None => {
                     let (x0, y0, x1, y1) = (
                         f64::from(x),
@@ -1226,6 +1250,28 @@ fn recognize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tilted_line_is_padded_along_its_own_axis() {
+        // 100 long and 20 high, turned 30° clockwise.
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let corners = [
+            [0.0, 0.0],
+            [100.0 * c, 100.0 * s],
+            [100.0 * c - 20.0 * s, 100.0 * s + 20.0 * c],
+            [-20.0 * s, 20.0 * c],
+        ];
+        let p = pad_along(corners);
+        let side = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+        // 3 (15 %) more at each end, 1.6 (8 %) above and 2.4 (12 %) below.
+        assert!((side(p[0], p[1]) - 106.0).abs() < 1e-9);
+        assert!((side(p[0], p[3]) - 24.0).abs() < 1e-9);
+        // Still along the line's slant.
+        assert!(((p[1][1] - p[0][1]).atan2(p[1][0] - p[0][0]) - 30f64.to_radians()).abs() < 1e-9);
+        // Its first corner: 3 back along the line, 1.6 up across it.
+        assert!((p[0][0] - (-3.0 * c + 1.6 * s)).abs() < 1e-9);
+        assert!((p[0][1] - (-3.0 * s - 1.6 * c)).abs() < 1e-9);
+    }
 
     #[test]
     fn wide_strips_cover_each_column_once_between_their_overlaps() {

@@ -106,10 +106,10 @@ pub struct OcrLine {
     /// The mean probability of the line's characters, 0 to 1.
     pub confidence: f32,
     /// Its corners in picture pixels, clockwise from the top-left as the line
-    /// reads (for a line read upside down, the picture's bottom-right). A
-    /// level line's are its box padded a little around the text (15 % of its
-    /// height at the sides, 8 % above and 12 % below); a tilted or vertical
-    /// line's are its rectangle along its axis.
+    /// reads (for a line read upside down, the picture's bottom-right): its
+    /// box, level or along a tilted or vertical line's axis, padded a little
+    /// around the text (15 % of its height at the ends, 8 % above and 12 %
+    /// below), so an outline drawn on it stays off the ink.
     pub corners: [[f32; 2]; 4],
     /// The turn, in degrees clockwise, that reads the line upright: its long
     /// axis, plus 180 when it reads upside down. 0 for a level line, 90 for a

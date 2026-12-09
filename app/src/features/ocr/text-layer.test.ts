@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import type { OcrDocument, OcrLine } from '../../lib/ipc/api';
-import { allText, blockBounds, copiedText, drawOrder, groupPieces, lineBox } from './text-layer';
+import {
+  allText,
+  copiedText,
+  drawOrder,
+  freeSpace,
+  groupPieces,
+  lineBox,
+  outlineCorners,
+  revealDelay,
+  roundedPath,
+} from './text-layer';
 
 function line(text: string, corners: OcrLine['corners']): OcrLine {
   return { text, confidence: 1, corners, angle: 0 };
@@ -105,23 +115,118 @@ describe('copiedText', () => {
   });
 });
 
-describe('blockBounds', () => {
-  it('covers every corner of the block’s lines, tilted ones included', () => {
-    const doc: OcrDocument = {
-      width: 400,
-      height: 400,
-      lines: [
-        level('a', 10, 10),
-        line('tilted', [
-          [5, 60],
-          [100, 40],
-          [104, 60],
-          [9, 80],
-        ]),
-      ],
-      blocks: [{ lines: [0, 1] }, { lines: [] }],
-    };
-    expect(blockBounds(doc, 0)).toEqual({ x: 5, y: 10, width: 105, height: 70 });
-    expect(blockBounds(doc, 1)).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+describe('outlineCorners', () => {
+  it('stands off a level line on every side', () => {
+    const corners = [
+      { x: 10, y: 20 },
+      { x: 110, y: 20 },
+      { x: 110, y: 40 },
+      { x: 10, y: 40 },
+    ];
+    expect(outlineCorners(corners, 3)).toEqual([
+      { x: 7, y: 17 },
+      { x: 113, y: 17 },
+      { x: 113, y: 43 },
+      { x: 7, y: 43 },
+    ]);
+  });
+
+  it('stands off a tilted line along its slant, not as an upright box', () => {
+    // A line 100 long and 20 high turned 30° clockwise, from (0, 0).
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const corners = [
+      { x: 0, y: 0 },
+      { x: 100 * c, y: 100 * s },
+      { x: 100 * c - 20 * s, y: 100 * s + 20 * c },
+      { x: -20 * s, y: 20 * c },
+    ];
+    const out = outlineCorners(corners, 3)!;
+    // Still a rectangle along the slant: sides 106 and 26, at 30°.
+    const side = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(b.x - a.x, b.y - a.y);
+    expect(side(out[0]!, out[1]!)).toBeCloseTo(106);
+    expect(side(out[1]!, out[2]!)).toBeCloseTo(26);
+    expect(Math.atan2(out[1]!.y - out[0]!.y, out[1]!.x - out[0]!.x)).toBeCloseTo(Math.PI / 6);
+    // Its first corner sits 3 back along the line and 3 up across it.
+    expect(out[0]!.x).toBeCloseTo(-3 * c + 3 * s);
+    expect(out[0]!.y).toBeCloseTo(-3 * s - 3 * c);
+  });
+
+  it('draws no outline for a box with no height', () => {
+    const flat = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 0 },
+      { x: 0, y: 0 },
+    ];
+    expect(outlineCorners(flat, 3)).toBeNull();
+  });
+});
+
+describe('freeSpace', () => {
+  it('measures the room to the lines stacked above and below, not to those beside', () => {
+    const lines = [
+      level('first', 0, 0), // 0 to 20 high
+      level('second', 0, 30), // 10 below the first
+      level('beside the second', 300, 30), // to its right: not stacked
+      level('third', 50, 70), // 20 below the second, overlapping it along
+    ];
+    expect(freeSpace(lines)).toEqual([
+      { above: Infinity, below: 10 },
+      { above: 10, below: 20 },
+      { above: Infinity, below: Infinity },
+      { above: 20, below: Infinity },
+    ]);
+  });
+
+  it('measures tilted lines across their own slant', () => {
+    // Two lines 100 long and 20 high at 30°, the second 30 further across.
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const tilted = (offset: number): OcrLine =>
+      line('tilted', [
+        [-offset * s, offset * c],
+        [100 * c - offset * s, 100 * s + offset * c],
+        [100 * c - (offset + 20) * s, 100 * s + (offset + 20) * c],
+        [-(offset + 20) * s, (offset + 20) * c],
+      ]);
+    const [first, second] = freeSpace([tilted(0), tilted(30)]);
+    expect(first!.below).toBeCloseTo(10);
+    expect(second!.above).toBeCloseTo(10);
+  });
+});
+
+describe('roundedPath', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 20 },
+    { x: 0, y: 20 },
+  ];
+
+  it('rounds each corner the way the outline turns, mirrored views included', () => {
+    expect(roundedPath(square, 4)).toBe(
+      'M0.00 4.00A4.00 4.00 0 0 1 4.00 0.00L96.00 0.00A4.00 4.00 0 0 1 100.00 4.00' +
+        'L100.00 16.00A4.00 4.00 0 0 1 96.00 20.00L4.00 20.00A4.00 4.00 0 0 1 0.00 16.00Z',
+    );
+    const mirrored = [...square].reverse();
+    expect(roundedPath(mirrored, 4)).toContain(' 0 0 0 ');
+    expect(roundedPath(mirrored, 4)).not.toContain(' 0 0 1 ');
+  });
+
+  it('keeps the radius within half the shortest side', () => {
+    const thin = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 4 },
+      { x: 0, y: 4 },
+    ];
+    expect(roundedPath(thin, 4)).toContain('A2.00 2.00');
+  });
+});
+
+describe('revealDelay', () => {
+  it('brings lines in from the top over 600 ms', () => {
+    expect(revealDelay(level('top', 0, 0), 400)).toBe(0);
+    expect(revealDelay(level('middle', 0, 200), 400)).toBe(300);
+    expect(revealDelay(level('past the end', 0, 900), 400)).toBe(600);
   });
 });

@@ -733,14 +733,24 @@ sequenceDiagram
   **[verified]**. picos differs only where its JPEG decoder does (line
   confidences on 10 JPEGs) and where buddy rebuilt every line as a level box
   once one line was cut at a gutter.
-- **Output:** lines with their text, confidence, and four corners, in
-  reading order and grouped into blocks. Recognize Text (`Mod+Shift+T`, the
-  palette, and the ⋯ menu) reads the image as it shows, edits included, and
-  draws its lines as a selectable layer over it that follows zoom, pan, and
-  turns; a bar offers Copy All and Done, and a block under the pointer shows
-  its own copy button. Escape or running it again hides the layer. Copying
-  puts a line break between lines and a blank line between blocks, because
-  joining lines as running text ran a block's separate lines together.
+- **Output:** lines with their text, confidence, and four corners (the
+  line's box, level or along its slant, padded a little around the text),
+  in reading order and grouped into blocks. Recognize Text (`Mod+Shift+T`,
+  the palette, and the ⋯ menu) reads the image as it shows, edits included,
+  drawn as buddy draws its reading (owner, 2026-12-09): while OCR reads, a
+  soft light sweeps down the image; then each line is outlined in the accent
+  color, a thin rounded box along its slant, coming in top to bottom. An
+  outline stands a little off its text, loosened by a share of the line's
+  height as far as the lines above and below leave room, so it keeps off
+  the text without crossing a neighbor's outline; nothing fills the lines.
+  Each line's text lies invisible over it, turned and stretched to its box,
+  so a drag selects tilted lines as easily as level ones; the layer follows
+  zoom, pan, and turns. A bar offers Copy All and
+  Done, and a block under the pointer shows its own copy button. Escape or
+  running it again hides the layer. With reduced motion, nothing sweeps and
+  the outlines appear at once. Copying puts a line break between lines and
+  a blank line between blocks, because joining lines as running text ran a
+  block's separate lines together.
 
 ### 6.10 Other extras
 

@@ -943,6 +943,7 @@
             edited={edit?.image ?? null}
             onturn={edit ? () => run('rotateRight') : undefined}
             text={tool ? null : (ocr?.result ?? null)}
+            reading={!tool && ocr !== null && ocr.result === null}
             oncopytext={(blocks) => void copyText(blocks)}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
