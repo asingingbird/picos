@@ -14,7 +14,7 @@
     width?: string;
     /** CSS height; sized to the content when unset. */
     height?: string;
-    /** Called as the sheet opens; `preventDefault` keeps focus off the first control. */
+    /** Called as the sheet opens, in place of focusing its first field. */
     onOpenAutoFocus?: (event: Event) => void;
     children: Snippet;
   }
@@ -30,13 +30,32 @@
   }: Props = $props();
 
   const size = $derived(`--sheet-width: ${width};${height ? ` --sheet-height: ${height};` : ''}`);
+  let content = $state<HTMLElement | null>(null);
+
+  /** Form fields, not buttons: an icon button's tooltip would open with the sheet over its content. */
+  const FIELDS =
+    'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [role="combobox"]:not(:disabled)';
+
+  /**
+   * Where focus starts as the sheet opens: the sheet's own choice, else its
+   * first field, else the sheet. bits-ui would pick the first button, the
+   * close button, whose tooltip then covers the sheet's first row.
+   */
+  function autofocus(event: Event): void {
+    if (onOpenAutoFocus) {
+      onOpenAutoFocus(event);
+      return;
+    }
+    event.preventDefault();
+    (content?.querySelector<HTMLElement>(FIELDS) ?? content)?.focus();
+  }
 </script>
 
 <!-- A modal sheet below the title bar (DESIGN.md §7.4). -->
 <Dialog.Root bind:open>
   <Dialog.Portal>
     <Dialog.Overlay class="picos-sheet-overlay" />
-    <Dialog.Content class="picos-sheet" style={size} {onOpenAutoFocus}>
+    <Dialog.Content class="picos-sheet" style={size} bind:ref={content} onOpenAutoFocus={autofocus}>
       <header class="header">
         <Dialog.Title level={2} class="picos-sheet-title">{title}</Dialog.Title>
         <span class="close">
