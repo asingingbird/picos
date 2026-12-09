@@ -327,8 +327,12 @@ stitch golden-image tests pass.
 Built in this order, cheapest and model-free first, except that OCR comes
 first (decided 2026-12-08):
 
-1. [ ] Metadata scrub, compare, eyedropper and palette, light adjustments,
-       watermark, image→PDF, batch convert/resize/rename.
+1. [x] Metadata scrub, compare, eyedropper and palette, light adjustments,
+       watermark, image→PDF, batch convert/resize/rename (built 2026-12-09,
+       each checked on Windows through WebDriver and its own tests; native
+       dialogs, screen pick, and the other OSes are in
+       [macos-checks.md](macos-checks.md) and
+       [linux-checks.md](linux-checks.md)).
 2. [x] OCR: PP-OCRv6 small on every OS, written with buddy's pipeline as the
        reference and scored against it on buddy's evaluation set; the model
        manager downloading from the ModelScope mirror (§6.8). picos reads
@@ -345,10 +349,14 @@ first (decided 2026-12-08):
        and tilted lines, `Ctrl+C`, dragging the bar, the text panel). macOS
        and Linux in [macos-checks.md](macos-checks.md) and
        [linux-checks.md](linux-checks.md).
-3. [ ] AI upscale: models converted to ONNX and added to the mirror, model
-       manager, tiled inference, execution provider measurements (R6).
-4. [ ] Formats: JPEG XL; HEIC through the OS's own decoder and RAW through
-       the full-size preview the camera embeds (decided 2026-12-09, §13).
+3. [x] AI upscale: Real-ESRGAN converted to ONNX by `tool/upscale/convert.py`
+       and added to the mirror; the model manager; tiled inference with
+       progress and cancel; execution providers measured
+       ([p5.md](perf/p5.md), R6): Windows runs on the CPU (Microsoft's
+       library has no DirectML), CoreML on Apple Silicon is on the Mac list.
+4. [ ] Formats: JPEG XL and RAW through the full-size preview the camera
+       embeds are built (2026-12-09); HEIC through the OS's own decoder is
+       in progress (decided 2026-12-09, §13).
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
