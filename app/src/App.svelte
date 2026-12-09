@@ -8,6 +8,8 @@
   import { onMount, untrack } from 'svelte';
 
   import { benchConfig, runBench } from './features/bench/bench';
+  import { otherIndex } from './features/compare/compare';
+  import CompareView from './features/compare/CompareView.svelte';
   import { AnnotateTool, trailingAnnotation } from './features/edit/annotate-tool.svelte';
   import AnnotateStage from './features/edit/AnnotateStage.svelte';
   import { trailingCropSteps } from './features/edit/crop';
@@ -117,6 +119,9 @@
   let editSource = -1;
   /** The edit tool while one is open (crop over the viewer, or resize in the panel). */
   let tool = $state<EditTool | null>(null);
+  /** Compare mode while it is on (DESIGN.md §6.10): the viewer's image, and the one it starts beside. */
+  let comparing = $state.raw<{ base: OpenedImage; other: OpenedImage } | null>(null);
+  let compareView = $state<ReturnType<typeof CompareView>>();
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
   const slideshow = new Slideshow({
@@ -149,9 +154,26 @@
     document.documentElement.style.setProperty('--side-panel', panel ? 'var(--inspector-width)' : '0px');
   });
 
+  /** What stays available in compare mode: its zoom, leaving it, and the window around it. */
+  const COMPARE_ACTIONS: readonly ActionId[] = [
+    'compare',
+    'zoomIn',
+    'zoomOut',
+    'fit',
+    'actualSize',
+    'fullscreen',
+    'info',
+    'filmstrip',
+    'commandPalette',
+    'settings',
+    'shortcuts',
+  ];
+
   function available(id: ActionId): boolean {
     // An open tool holds the image until Apply or Cancel.
     if (tool) return id === 'settings' || id === 'shortcuts';
+    // Compare holds the canvas until Done, leaving the viewer as it was.
+    if (comparing) return COMPARE_ACTIONS.includes(id);
     switch (id) {
       // Edit mode stays on one image until it is done.
       case 'previous':
@@ -190,6 +212,10 @@
       case 'pin':
       case 'recognizeText':
         return image !== null;
+      case 'compare':
+        return (
+          edit === null && image !== null && !slideshow.playing && otherIndex(viewer.index, viewer.entries.length) >= 0
+        );
       case 'stitch':
         return edit === null && viewer.entries.length > 1;
       case 'releasePins':
@@ -216,13 +242,13 @@
       case 'last':
         return void viewer.goTo(viewer.entries.length - 1);
       case 'zoomIn':
-        return viewerView?.zoomIn();
+        return (comparing ? compareView : viewerView)?.zoomIn();
       case 'zoomOut':
-        return viewerView?.zoomOut();
+        return (comparing ? compareView : viewerView)?.zoomOut();
       case 'fit':
-        return viewerView?.toggleFit();
+        return (comparing ? compareView : viewerView)?.toggleFit();
       case 'actualSize':
-        return viewerView?.actualSize();
+        return (comparing ? compareView : viewerView)?.actualSize();
       case 'rotateRight':
         return viewerView?.turn(1);
       case 'rotateLeft':
@@ -284,6 +310,10 @@
         return;
       case 'stitch':
         stitching = true;
+        return;
+      case 'compare':
+        if (comparing) comparing = null;
+        else void startCompare();
         return;
       case 'pin':
         return void pinShown();
@@ -409,6 +439,24 @@
     if (edit && viewer.current?.id !== editSource) finishEditing();
   });
 
+  // Another image in the viewer (a drop, "Open with", a screenshot) ends compare mode.
+  $effect(() => {
+    if (comparing && (viewer.error || viewer.current?.id !== comparing.base.id)) comparing = null;
+  });
+
+  /** Compares the image shown with its neighbor: the next one, or the previous one at the end. */
+  async function startCompare(): Promise<void> {
+    const base = image;
+    const entry = viewer.entries[otherIndex(viewer.index, viewer.entries.length)];
+    if (!base || !entry) return;
+    try {
+      const other = await api.openImage(entry.path);
+      if (!comparing && viewer.current?.id === base.id && available('compare')) comparing = { base, other };
+    } catch {
+      showToast(t('compare.openFailed', { name: entry.name }));
+    }
+  }
+
   // The text layer belongs to the image it read; another image, or an edit, ends it.
   $effect(() => {
     const shownId = (edit?.image ?? image)?.id ?? null;
@@ -451,6 +499,7 @@
     'rotateRight',
     'flipHorizontal',
     'flipVertical',
+    'compare',
     'edit',
     'export',
     'save',
@@ -735,6 +784,11 @@
       void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
       return;
     }
+    if (event.key === 'Escape' && comparing) {
+      event.preventDefault();
+      comparing = null;
+      return;
+    }
     // The annotate tool's own keys: its kinds, Delete, Escape to deselect, and undo and redo of the drawing.
     if (tool?.kind === 'annotate') {
       const chord = chordFromEvent(event);
@@ -910,7 +964,7 @@
               label={t('action.edit')}
               shortcut={shortcutLabel('edit', overrides)}
               pressed={edit !== null}
-              disabled={image === null}
+              disabled={image === null || comparing !== null}
               onclick={() => run('edit')}
             >
               <SquarePen size={16} strokeWidth={1.5} />
@@ -958,6 +1012,15 @@
               ondone={closeText}
             />
           {/if}
+          {#if comparing}
+            <CompareView
+              bind:this={compareView}
+              base={comparing.base}
+              other={comparing.other}
+              entries={viewer.entries}
+              ondone={() => (comparing = null)}
+            />
+          {/if}
         </div>
         {#if edit && !fullscreen}
           <EditPanel
@@ -981,7 +1044,11 @@
           entries={viewer.entries}
           index={viewer.index}
           onselect={(index) => {
-            if (!edit) void viewer.goTo(index);
+            // In compare mode a thumbnail becomes the image compared with.
+            const entry = viewer.entries[index];
+            if (comparing) {
+              if (entry) void compareView?.choose(entry.path);
+            } else if (!edit) void viewer.goTo(index);
           }}
         />
       {/if}

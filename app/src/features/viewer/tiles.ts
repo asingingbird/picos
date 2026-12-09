@@ -25,6 +25,16 @@ export interface Tile {
 }
 
 /**
+ * Whether `zoom` (device pixels per image pixel) shows an image `width`
+ * pixels wide larger than the `pixels`-wide bitmap on screen, so full
+ * resolution should replace it (DESIGN.md §6.1, item 4). The 1 % slack keeps
+ * a rendition rounded down by a pixel from counting.
+ */
+export function pastRendition(zoom: number, width: number, pixels: number): boolean {
+  return zoom * width > pixels * 1.01;
+}
+
+/**
  * The most halved level that still has at least one pixel per device pixel
  * at `zoom` (device pixels per image pixel).
  */

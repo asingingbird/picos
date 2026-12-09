@@ -116,6 +116,7 @@ Same setup and throwaway profile; the download goes to the profile's
 | Two-finger click (or Control-click) on the image, on selected OCR text, in OCR's text panel, on the title bar, and in the ⌘K search field, from the release build | Nothing opens anywhere ("Reload" and "Inspect Element" never show), except in the search field, which keeps WKWebView's Cut, Copy, Paste | DESIGN.md §7.2 |
 | ⌘, → General → Text recognition → Delete; quit picos; open it again; `ls <profile>/data/models` | Before quitting, only `runtime/` and `.remove-runtime` are left; after reopening, the folder is empty | DESIGN.md §6.8, "Model manager" |
 | The Intel build (x86_64, it runs under Rosetta here): ⌘K, the ⋯ menu, ⌘, → General and Shortcuts | No "Recognize Text" anywhere and no Text recognition row | DESIGN.md §6.8, "Runtime" |
+| Two 24 MP photos of a folder: ⌘K → "Compare…"; in each mode pinch on the trackpad over the images, two-finger scroll, ⌘ + two-finger scroll, then drag the swipe divider with the trackpad; Done | Both images zoom together around the fingers (WebKit's gesture events) and pan together, smoothly in WKWebView, with the full-resolution originals swapped in past the display size; the divider follows the fingers and never pans the images; Done shows the viewer exactly as before | DESIGN.md §6.10, "Compare" |
 
 ## Not for this Mac
 

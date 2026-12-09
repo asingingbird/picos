@@ -27,6 +27,7 @@ export type ActionId =
   | 'rotateLeft'
   | 'flipHorizontal'
   | 'flipVertical'
+  | 'compare'
   | 'fullscreen'
   | 'slideshow'
   | 'info'
@@ -96,6 +97,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'rotateLeft', label: 'action.rotateLeft', group: 'view', keys: ['Shift+R'] },
   { id: 'flipHorizontal', label: 'action.flipHorizontal', group: 'view', keys: ['H'] },
   { id: 'flipVertical', label: 'action.flipVertical', group: 'view', keys: ['V'] },
+  { id: 'compare', label: 'action.compare', group: 'view', keys: [] },
   { id: 'edit', label: 'action.edit', group: 'edit', keys: ['E'] },
   { id: 'undo', label: 'action.undo', group: 'edit', keys: ['Mod+Z'] },
   { id: 'redo', label: 'action.redo', group: 'edit', keys: ['Mod+Shift+Z'] },

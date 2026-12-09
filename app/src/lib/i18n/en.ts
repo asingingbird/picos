@@ -41,6 +41,7 @@ export const en = {
   'action.rotateLeft': 'Rotate Left',
   'action.flipHorizontal': 'Flip Horizontal',
   'action.flipVertical': 'Flip Vertical',
+  'action.compare': 'Compare…',
   'action.info': 'Info',
   'action.filmstrip': 'Filmstrip',
   'action.fullscreen': 'Full Screen',
@@ -415,6 +416,19 @@ export const en = {
   'ocr.hideText': 'Hide Text',
   'ocr.text': 'Recognized text',
   'ocr.done': 'Done',
+  'compare.title': 'Compare',
+  'compare.layout': 'Comparison',
+  'compare.sideBySide': 'Side by Side',
+  'compare.swipe': 'Swipe',
+  'compare.onion': 'Onion Skin',
+  'compare.swap': 'Swap Images',
+  'compare.choose': 'Choose Another Image',
+  'compare.chooseFile': 'Choose File…',
+  'compare.opacity': 'Opacity',
+  'compare.divider': 'Divider',
+  'compare.zoom': 'Zoom',
+  'compare.done': 'Done',
+  'compare.openFailed': 'Couldn’t open “{name}”.',
 } as const;
 
 export type MessageKey = keyof typeof en;

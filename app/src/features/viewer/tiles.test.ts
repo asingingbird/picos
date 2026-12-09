@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import { rotate, UPRIGHT } from './orientation';
-import { MAX_LEVEL, tileLevel, visibleTiles } from './tiles';
+import { MAX_LEVEL, pastRendition, tileLevel, visibleTiles } from './tiles';
 import { centered } from './zoom';
 
 const image = { width: 6000, height: 4000 };
 const viewport = { width: 1000, height: 800 };
+
+describe('pastRendition', () => {
+  it('asks for full resolution only once the zoom shows more pixels than the rendition has', () => {
+    // A 6000 px wide photo whose rendition is 1536 px wide.
+    expect(pastRendition(0.256, 6000, 1536)).toBe(false);
+    expect(pastRendition(0.258, 6000, 1536)).toBe(false);
+    expect(pastRendition(0.26, 6000, 1536)).toBe(true);
+    // The original itself is never past.
+    expect(pastRendition(1, 6000, 6000)).toBe(false);
+  });
+});
 
 describe('tileLevel', () => {
   it('uses full resolution from 100 % up', () => {

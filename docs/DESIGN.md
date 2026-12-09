@@ -761,12 +761,69 @@ sequenceDiagram
 | Feature | Design |
 |---|---|
 | Eyedropper and palette | Pick from the image or from the screen (frozen frame, §6.5); copy as HEX, RGB, HSL. Palette extraction by median cut, 5–12 swatches, exportable as text or an image strip. |
-| Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized. |
+| Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
 | Batch | Convert, resize, and rename a set of files. Always shows a preview of the resulting names and sizes, supports a dry run, runs as a cancellable job, and never overwrites without asking. |
 | Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
 | Image→PDF | One image per page with page size, orientation, and margins, via `printpdf` (MIT AND BSD-3-Clause). |
 | Metadata scrub | Remove EXIF (including GPS), XMP, and IPTC; optionally keep the color profile and orientation. Shows what will be removed first. |
 | Light adjustments | Exposure, contrast, saturation, temperature, and tint. Preview is computed in Rust on the screen-sized proxy, so it matches the export exactly. |
+
+#### Compare
+
+*Compare…* (the palette and the ⋯ menu's View group; no default key) is
+available when an image is open, its folder has another image, and edit
+mode, the tools, and the slideshow are off. It takes over the canvas area,
+over the viewer, which stays mounted beneath and is not changed: `Esc` or
+Done brings back the same image at the same zoom, pan, and turn (if the
+canvas changed size meanwhile, through full screen, the info panel, the
+filmstrip, or the window, the viewer has followed it as it always does).
+Another file opening in the viewer (a drop, "Open with", a screenshot)
+ends compare. The first image is the one shown; the other is the next
+image in the folder, or the previous one for the last.
+
+- **Controls.** A floating bar at the top, styled like the HUD, holds the
+  mode (Side by Side, Swipe, Onion Skin), the two file names with Swap
+  between them, and Done. The second name opens the picker: the folder's
+  thumbnails, and Choose File…, the open dialog for any supported file. A
+  thumbnail in the filmstrip picks it too. A pill at the bottom holds zoom
+  out, the zoom level (fit or 100 %), zoom in, and fit or fill; `+`, `−`,
+  `0`, and `1` work as in the viewer. While compare is on, only its zoom,
+  leaving it, and the window's own actions (full screen, info panel,
+  filmstrip, palette, settings) are available.
+- **Modes.** *Side by side*: two even panes with a hairline between, the
+  first at the left. *Swipe*: both images in one frame, the first left of
+  a vertical divider and the second right of it, each side showing only its
+  own image (the canvas where it has no pixels). The divider is dragged,
+  or focused and moved with the arrow keys (1 % of the width, 10 % with
+  Shift; Home and End go to the ends). It stays over the images, so it
+  cannot be lost in the margin beside a narrow one, and its place is kept
+  as a fraction of the width, so a zoom that pushed it to an edge gives it
+  back. *Onion skin*: the second image over the first, its opacity on a
+  slider (50 % at first).
+- **Alignment.** Both images are placed in one frame, as wide as the wider
+  image and as tall as the taller one; each is fitted into it and
+  centered, never shrunk. Two sizes of the same photo therefore both cover
+  the frame and every point lines up (a 1500 × 1000 export is drawn 4×
+  over its 6000 × 4000 original); images of other shapes share their
+  centers. 100 % shows the image that sets the frame's width or height
+  pixel for pixel. The frame does not depend on the order, so Swap leaves
+  the view where it was. Images show upright: the viewer's turn and flip
+  are not carried over.
+- **Sync.** One view, a scale and an offset like the viewer's (§6.1, item
+  5), places the frame in each pane, and each image's own placement
+  follows from it. So a wheel pans both, Ctrl or ⌘ + wheel and a pinch
+  (WebKit's gesture events on macOS, two fingers on a touchscreen) zoom
+  both around the pointer, a drag pans both and glides the same way, and
+  the zoom actions act on both at once. In side by side the pointer's
+  place in either pane is the anchor, so the same point stays under it on
+  both sides. A pane that changes size (another mode, the window) keeps fit
+  or fill, or else the point at its center. Another image of a size that
+  changes the frame fits again; one that keeps it keeps the view, so a
+  zoomed-in detail can be checked across several images in turn.
+- **Resolution.** Each image starts from its display rendition for the
+  canvas area (the first image's is the one the viewer already decoded)
+  and, zoomed past it, swaps in the original or draws tiles exactly as the
+  viewer does (§6.1, items 3 and 4), each image on its own.
 
 ## 7. UI design system
 
@@ -837,8 +894,9 @@ Copy, and Paste, and a pin keeps its own menu (§6.5).
 - **Linux:** `decorations: false` and picos draws minimize, maximize, and
   close at the right in its own style.
 - **Modes:** *View* (default), *Edit* (crop, resize, adjust, annotate,
-  watermark share the inspector), and *Tools* (screenshot, QR, stitch,
-  compare, batch, PDF), which open as sheets or their own windows.
+  watermark share the inspector), *Tools* (screenshot, QR, stitch, batch,
+  PDF), which open as sheets or their own windows, and *Compare*, which
+  takes over the canvas (§6.10).
 
 ### 7.3 Design tokens
 
@@ -943,6 +1001,7 @@ dialog.
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
 | Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images; pin to screen, make pins clickable, close all pins | None by default (the ⋯ menu's Tools group and the palette) | P4 |
+| Compare two images; leave compare | None by default (the ⋯ menu's View group and the palette); `Esc` | P5 |
 
 ### 7.6 Accessibility
 

@@ -22,7 +22,7 @@
     UPRIGHT,
     type Orientation,
   } from './orientation';
-  import { tileLevel, visibleTiles } from './tiles';
+  import { pastRendition, tileLevel, visibleTiles } from './tiles';
   import type { DisplayEvent } from './types';
   import type { ViewerState } from './viewer-state.svelte';
   import {
@@ -163,7 +163,7 @@
   const zoom = $derived(view.scale * dpr);
   /** Zoomed past the pixels the `<img>` element holds. */
   const zoomedPast = $derived(
-    shown !== null && !shown.full && zoom * shown.image.info.width > shown.pixels * 1.01,
+    shown !== null && !shown.full && pastRendition(zoom, shown.image.info.width, shown.pixels),
   );
   /**
    * Formats decoded in Rust get full-resolution tiles over the rendition
