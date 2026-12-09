@@ -329,10 +329,14 @@ first (decided 2026-12-08):
 
 1. [x] Metadata scrub, compare, eyedropper and palette, light adjustments,
        watermark, image→PDF, batch convert/resize/rename (built 2026-12-09,
-       each checked on Windows through WebDriver and its own tests; native
-       dialogs, screen pick, and the other OSes are in
-       [macos-checks.md](macos-checks.md) and
-       [linux-checks.md](linux-checks.md)).
+       each checked on Windows through WebDriver and its own tests). On
+       Windows, also with the real dialogs and clipboard (2026-12-09): the
+       folder, open, and save dialogs of Batch, Compare, Watermark, Export
+       Strip, Make PDF, and Remove Metadata, each writing or reading the
+       file chosen; Pick Color from Screen on the frozen frame; the
+       palette's and the color card's copy buttons. The other OSes are
+       in [macos-checks.md](macos-checks.md) and
+       [linux-checks.md](linux-checks.md).
 2. [x] OCR: PP-OCRv6 small on every OS, written with buddy's pipeline as the
        reference and scored against it on buddy's evaluation set; the model
        manager downloading from the ModelScope mirror (§6.8). picos reads
@@ -354,6 +358,8 @@ first (decided 2026-12-08):
        progress and cancel; execution providers measured
        ([p5.md](perf/p5.md), R6): Windows runs on the CPU (Microsoft's
        library has no DirectML), CoreML on Apple Silicon is on the Mac list.
+       On Windows, a first use in a fresh profile (22.5 MB download) and
+       its save dialog were checked (2026-12-09).
 4. [x] Formats (built 2026-12-09): JPEG XL; RAW through the full-size
        preview the camera embeds; HEIC and HEIF through the OS's own decoder
        (decided 2026-12-09, §13) in `picos-oscodec`, with AV1-coded HEIF
