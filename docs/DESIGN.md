@@ -401,7 +401,9 @@ sequenceDiagram
   `edits.rs`) with the operations applied; the viewer shows renditions
   and tiles of that, and export encodes it. So the preview is what export
   writes, which `exported_copies_show_as_the_preview_did` checks by
-  reopening copies.
+  reopening copies. While the adjust tool is open, it previews on a copy
+  fitted to the screen instead, with the same code (§6.10, "Light
+  adjustments").
 - **Save semantics.** Export (`Mod+Shift+S`) writes a new file and is the
   default: a sheet picks the format (JPEG, PNG, lossless WebP, TIFF), the
   JPEG quality (92 to start), and whether to keep metadata, then the
@@ -1075,6 +1077,7 @@ dialog.
 | Command palette | `Mod+K` | P1 |
 | Settings / keyboard shortcuts | `Mod+,` / `?` | P1 |
 | Crop / annotate | `C` / `A` | P2, P3 |
+| Adjust light and color | `Mod+Alt+C` | P5 |
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |

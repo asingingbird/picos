@@ -149,6 +149,21 @@ export type Shape =
   | { kind: 'redact'; rect: Rect; mode: RedactMode; cell: number }
   | { kind: 'magnifier'; source: Point; target: Point; radius: number; zoom: number; color: string; stroke: number };
 
+/**
+ * Light adjustments (`picos_core::adjust::Adjustments`, DESIGN.md §6.10): whole numbers, 0 changes
+ * nothing. Exposure is in hundredths of a stop, −200 to 200; the others go from −100 to 100.
+ */
+export interface Adjustments {
+  exposure: number;
+  contrast: number;
+  /** −100 leaves gray. */
+  saturation: number;
+  /** Positive is warmer (redder), negative cooler (bluer). */
+  temperature: number;
+  /** Positive is more magenta, negative greener. */
+  tint: number;
+}
+
 /** One editing step (`picos_core::edit::Op`), applied to what the steps before it produce. */
 export type EditOp =
   /** Quarter turns clockwise, 1 to 3. */
@@ -160,7 +175,9 @@ export type EditOp =
   | { kind: 'straighten'; tenths: number }
   | { kind: 'resize'; width: number; height: number; filter: ResizeFilter }
   /** Shapes drawn over the image, and the SVG of all but the redactions and magnifier discs. */
-  | { kind: 'annotate'; shapes: Shape[]; svg: string };
+  | { kind: 'annotate'; shapes: Shape[]; svg: string }
+  /** Light and color; at least one setting is not 0. */
+  | ({ kind: 'adjust' } & Adjustments);
 
 /** A rectangle as fractions of an image's width and height (`picos_core::edit::Area`). */
 export interface Area {
@@ -268,6 +285,12 @@ export const api = {
   editState: (id: number) => invoke<EditState>('edit_state', { id }),
   /** Adds `op` after the operations in effect, dropping undone ones. */
   editPush: (id: number, op: EditOp) => invoke<EditState>('edit_push', { id, op }),
+  /**
+   * What `op` would do to the image `id`, shown on a copy fitted inside `maxSide` × `maxSide`
+   * device pixels (DESIGN.md §6.10): an image of its own for `picos://`. Send one at a time.
+   */
+  editPreview: (id: number, op: EditOp, maxSide: number) =>
+    invoke<OpenedImage>('edit_preview', { id, op, maxSide }),
   /**
    * The crop tool's result: straightens by `tenths`, then keeps `area` of the straightened
    * image, held to `aspect` (width, height) when one is chosen. Steps that change nothing are left out.

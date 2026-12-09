@@ -7,6 +7,7 @@ use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageBuffer, Pixel};
 use serde::{Deserialize, Serialize};
 
+use crate::adjust::{self, Adjustments};
 use crate::annotate::{self, Shape};
 use crate::{Error, Result};
 
@@ -64,6 +65,11 @@ pub enum Op {
     /// SVG document the UI made of them, in pixels of this image. Keeps
     /// the size; a gray image becomes RGB so colors stay colors.
     Annotate { shapes: Vec<Shape>, svg: String },
+    /// Changes light and color (DESIGN.md §6.10, "Light adjustments"),
+    /// e.g. `{"kind":"adjust","exposure":50,"contrast":0,"saturation":0,
+    /// "temperature":0,"tint":0}`. Keeps the size; a gray image becomes
+    /// RGB only when the white balance changes.
+    Adjust(Adjustments),
 }
 
 impl Op {
@@ -118,6 +124,7 @@ impl Op {
                 ref shapes,
                 ref svg,
             } => annotate::validate(shapes, svg).map(|()| (width, height)),
+            Op::Adjust(adjustments) => adjustments.validate().map(|()| (width, height)),
         }
     }
 }
@@ -273,8 +280,9 @@ impl Document {
 }
 
 /// Applies `ops` to `image` in order. Pixels keep their color type, so a
-/// 16-bit image stays 16-bit, except that an annotation turns gray into
-/// RGB. Fails when an operation does not fit the image it receives.
+/// 16-bit image stays 16-bit, except that an annotation, or an adjustment
+/// of the white balance, turns gray into RGB. Fails when an operation does
+/// not fit the image it receives.
 pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
     for op in ops {
         let size = match op {
@@ -305,6 +313,7 @@ pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
                 ref shapes,
                 ref svg,
             } => annotate::render(image, shapes, svg)?,
+            Op::Adjust(adjustments) => adjust::apply(image, adjustments),
         };
     }
     Ok(image)
@@ -533,6 +542,8 @@ mod tests {
                 height: MAX_SIDE,
                 filter: Filter::Lanczos3,
             },
+            // An adjustment that changes nothing.
+            Op::Adjust(Adjustments::default()),
         ] {
             let error = document.push(op.clone()).unwrap_err();
             assert!(matches!(error, Error::InvalidEdit(_)), "{op:?}: {error:?}");
@@ -649,6 +660,60 @@ mod tests {
             json(Op::Straighten { tenths: -15 }),
             r#"{"kind":"straighten","tenths":-15}"#
         );
+        let adjust = Op::Adjust(Adjustments {
+            exposure: -50,
+            tint: 7,
+            ..Adjustments::default()
+        });
+        let text = json(adjust.clone());
+        assert_eq!(
+            text,
+            r#"{"kind":"adjust","exposure":-50,"contrast":0,"saturation":0,"temperature":0,"tint":7}"#
+        );
+        assert_eq!(serde_json::from_str::<Op>(&text).unwrap(), adjust);
+    }
+
+    /// The edit tools preview an operation on a copy fitted to the screen
+    /// (DESIGN.md §6.10): that must look like the result, scaled down.
+    #[test]
+    fn adjusting_a_scaled_copy_looks_like_the_adjusted_image_scaled() {
+        // Smooth gradients with a ripple fine enough to cross a few pixels
+        // of the copy, as in a photo.
+        let photo = DynamicImage::ImageRgb8(RgbImage::from_fn(1200, 800, |x, y| {
+            let ripple = 30.0 * (f64::from(x + y) / 9.0).sin();
+            let channel = |base: f64| (base + ripple).clamp(0.0, 255.0) as u8;
+            Rgb([
+                channel(f64::from(x) / 5.0 + 20.0),
+                channel(f64::from(y) / 4.0 + 10.0),
+                channel(f64::from(x + y) / 9.0 + 30.0),
+            ])
+        }));
+        let fit = Op::Resize {
+            width: 300,
+            height: 200,
+            filter: Filter::Lanczos3,
+        };
+        let adjust = Op::Adjust(Adjustments {
+            exposure: 70,
+            contrast: 40,
+            saturation: 30,
+            temperature: -25,
+            tint: 15,
+        });
+        let exported = apply(photo.clone(), &[adjust.clone(), fit.clone()])
+            .unwrap()
+            .to_rgb8();
+        let previewed = apply(photo, &[fit, adjust]).unwrap().to_rgb8();
+        let differences: Vec<u8> = exported
+            .as_raw()
+            .iter()
+            .zip(previewed.as_raw())
+            .map(|(a, b)| a.abs_diff(*b))
+            .collect();
+        let mean =
+            differences.iter().map(|&d| f64::from(d)).sum::<f64>() / differences.len() as f64;
+        let most = differences.iter().max().copied().unwrap_or(0);
+        assert!(mean < 1.0 && most <= 12, "mean {mean}, most {most}");
     }
 
     #[test]

@@ -11,6 +11,8 @@
   import { benchConfig, runBench } from './features/bench/bench';
   import { otherIndex } from './features/compare/compare';
   import CompareView from './features/compare/CompareView.svelte';
+  import { trailingAdjustment } from './features/edit/adjust';
+  import { AdjustTool } from './features/edit/adjust-tool.svelte';
   import { AnnotateTool, trailingAnnotation } from './features/edit/annotate-tool.svelte';
   import AnnotateStage from './features/edit/AnnotateStage.svelte';
   import { trailingCropSteps } from './features/edit/crop';
@@ -56,6 +58,7 @@
     OPEN_REQUESTED,
     PINS_CHANGED,
     type CapturePurpose,
+    type EditOp,
     type EditState,
     type OcrDocument,
     type OpenedImage,
@@ -218,6 +221,7 @@
       case 'crop':
       case 'annotate':
       case 'resize':
+      case 'adjust':
       case 'export':
       case 'scanQr':
       case 'pin':
@@ -303,6 +307,7 @@
       case 'crop':
       case 'annotate':
       case 'resize':
+      case 'adjust':
         return void openTool(id);
       case 'export':
         exporting = true;
@@ -387,9 +392,9 @@
   }
 
   /**
-   * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop
-   * and annotate tools open on what their own last steps started from, so those steps are
-   * edited, not stacked.
+   * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop,
+   * annotate, and adjust tools open on what their own last steps started from, so those steps
+   * are edited, not stacked.
    */
   async function openTool(kind: EditTool['kind']): Promise<void> {
     if (!edit) await startEditing();
@@ -401,7 +406,9 @@
     }
     const crop = kind === 'crop' ? trailingCropSteps(edit.ops) : null;
     const annotation = kind === 'annotate' ? trailingAnnotation(edit.ops) : null;
-    const steps = crop?.count ?? (annotation ? 1 : 0);
+    const adjustment = kind === 'adjust' ? trailingAdjustment(edit.ops) : null;
+    const steps = crop?.count ?? (annotation || adjustment ? 1 : 0);
+    const before = edit.image;
     let state = edit;
     try {
       for (let step = 0; step < steps; step++) state = await api.editUndo(state.image.id);
@@ -411,14 +418,40 @@
     }
     if (!edit) return;
     edit = state;
+    if (kind === 'adjust') {
+      const { image } = state;
+      // Until the first preview arrives, the reopened step shows as it was.
+      const earlier = adjustment && { settings: adjustment, shown: before };
+      tool = { kind, adjust: new AdjustTool(image, (op) => previewOn(image, op), earlier) };
+      return;
+    }
     tool = crop
       ? { kind: 'crop', crop: new CropTool(state.image, crop) }
       : { kind: 'annotate', annotate: new AnnotateTool(state.image, annotation) };
   }
 
+  /**
+   * `op` applied to `image` on a copy fitted inside the screen's longer side in device pixels
+   * (`api.editPreview`), once the viewer can show it at once: each preview then reaches the
+   * screen before the next one replaces it.
+   */
+  async function previewOn(image: OpenedImage, op: EditOp): Promise<OpenedImage> {
+    const side = Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1));
+    const preview = await api.editPreview(image.id, op, side);
+    await viewerView?.preload(preview);
+    return preview;
+  }
+
   /** Puts back the steps the tool `open` took back to open, when it closes without Apply. */
   async function putBack(open: EditTool | null, id: number): Promise<EditState | null> {
-    const steps = open?.kind === 'crop' ? open.crop.reopened : open?.kind === 'annotate' ? open.annotate.reopened : 0;
+    const steps =
+      open?.kind === 'crop'
+        ? open.crop.reopened
+        : open?.kind === 'annotate'
+          ? open.annotate.reopened
+          : open?.kind === 'adjust'
+            ? open.adjust.reopened
+            : 0;
     let state: EditState | null = null;
     for (let step = 0; step < steps; step++) state = await api.editRedo(id);
     return state;
@@ -449,6 +482,10 @@
       // Applied with nothing drawn, a reopened annotation is left out.
       const op = open.annotate.op;
       if (open.annotate.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+    } else if (open.kind === 'adjust') {
+      // Applied with every setting at 0, a reopened adjustment is left out.
+      const op = open.adjust.op;
+      if (open.adjust.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
     } else {
       const op = open.resize.op;
       if (open.resize.target === null) return;
@@ -524,6 +561,7 @@
     'flipVertical',
     'compare',
     'edit',
+    'adjust',
     'export',
     'save',
     'removeMetadata',
@@ -1020,7 +1058,7 @@
             {ondisplay}
             {dropping}
             immersive={fullscreen}
-            edited={edit?.image ?? null}
+            edited={(tool?.kind === 'adjust' ? tool.adjust.preview : null) ?? edit?.image ?? null}
             onturn={edit ? () => run('rotateRight') : undefined}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}

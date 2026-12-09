@@ -4,6 +4,7 @@
 //! reads files and returns pixels, metadata, and encoded bytes, so it can be
 //! tested on its own and reused by any front end.
 
+pub mod adjust;
 mod animation;
 pub mod annotate;
 mod avif;

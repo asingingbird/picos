@@ -532,6 +532,15 @@
     reorient(axis === 'horizontal' ? flipHorizontal(orientation) : flipVertical(orientation));
   }
 
+  /**
+   * Decodes the display rendition `image` would be shown with, so showing it next is immediate.
+   * A tool previewing its changes waits for this before handing over each preview, since a
+   * rendition still loading when the next image comes is dropped.
+   */
+  export async function preload(image: OpenedImage): Promise<void> {
+    await decodeImage(displayUrl(image.id, viewport.width * dpr, viewport.height * dpr));
+  }
+
   /** Keeps the zoom mode, or the zoom and the point at the center, across a turn or flip. */
   function reorient(next: Orientation): void {
     if (!imageSize) return;

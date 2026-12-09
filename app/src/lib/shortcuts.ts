@@ -45,6 +45,7 @@ export type ActionId =
   | 'crop'
   | 'resize'
   | 'annotate'
+  | 'adjust'
   | 'export'
   | 'save'
   | 'removeMetadata'
@@ -107,6 +108,8 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'crop', label: 'action.crop', group: 'edit', keys: ['C'] },
   { id: 'resize', label: 'action.resize', group: 'edit', keys: ['Mod+Alt+I'] },
   { id: 'annotate', label: 'action.annotate', group: 'edit', keys: ['A'] },
+  // Preview's Adjust Color… key, as resize takes its Adjust Size… key.
+  { id: 'adjust', label: 'action.adjust', group: 'edit', keys: ['Mod+Alt+C'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
   { id: 'removeMetadata', label: 'action.removeMetadata', group: 'file', keys: [] },

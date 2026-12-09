@@ -6,6 +6,7 @@ import type { MessageKey } from '../../lib/i18n/index.svelte';
 import type { Params } from '../../lib/i18n/format';
 import type { EditOp } from '../../lib/ipc/api';
 import type { ActionId } from '../../lib/shortcuts';
+import { SETTINGS } from './adjust';
 
 /** The operation an action adds in edit mode, where turning and flipping change the image itself. */
 export function opForAction(id: ActionId): EditOp | null {
@@ -38,6 +39,10 @@ export function opLabel(op: EditOp, t: (key: MessageKey, params?: Params) => str
       return t('edit.op.resize', { width: op.width, height: op.height });
     case 'annotate':
       return t('edit.op.annotate', { count: op.shapes.length });
+    case 'adjust': {
+      const changed = SETTINGS.filter((setting) => op[setting] !== 0).map((setting) => t(`adjust.${setting}`));
+      return t('adjust.op', { settings: changed.join(t('adjust.separator')) });
+    }
   }
 }
 

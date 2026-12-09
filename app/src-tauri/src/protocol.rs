@@ -9,7 +9,8 @@
 //!   the original file is served instead (the webview scales an animation
 //!   itself; a rendition would freeze it on its first frame). An edited
 //!   version of a file (`registry::Entry::ops`) is always rendered, with
-//!   its edits applied.
+//!   its edits applied; a tool's preview (`edits::edit_preview`) is
+//!   rendered from its proxy and not cached.
 //! - `/img/{id}/tile?l={level}&x={column}&y={row}` — one tile of the image
 //!   (`picos_core::tiles`), lossless PNG; the viewer draws these for formats
 //!   decoded in Rust when zoomed past the display rendition. The decoded
@@ -103,7 +104,10 @@ fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>,
                         max_height,
                         route.encoding,
                     )?);
-                    cache.insert(key, Arc::clone(&encoded));
+                    // A tool's previews are each shown once (`edit_preview`).
+                    if !edits.is_preview(&entry) {
+                        cache.insert(key, Arc::clone(&encoded));
+                    }
                     encoded
                 }
             };

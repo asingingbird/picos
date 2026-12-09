@@ -60,6 +60,7 @@ fn main() {
             tiles::release_tiles,
             edits::edit_state,
             edits::edit_push,
+            edits::edit_preview,
             edits::edit_crop,
             edits::edit_undo,
             edits::edit_redo,

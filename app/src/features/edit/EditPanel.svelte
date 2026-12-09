@@ -8,6 +8,7 @@
     RotateCcw,
     RotateCw,
     Scaling,
+    SlidersHorizontal,
     Undo2,
   } from '@lucide/svelte';
 
@@ -16,6 +17,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import type { EditState } from '../../lib/ipc/api';
   import type { ActionId } from '../../lib/shortcuts';
+  import AdjustControls from './AdjustControls.svelte';
   import AnnotateControls from './AnnotateControls.svelte';
   import CropControls from './CropControls.svelte';
   import { opLabel } from './ops';
@@ -51,6 +53,8 @@
     <ResizeControls tool={tool.resize} titleId="{uid}-title" {onapply} {oncancel} />
   {:else if tool?.kind === 'annotate'}
     <AnnotateControls tool={tool.annotate} titleId="{uid}-title" {shortcut} {onapply} {oncancel} />
+  {:else if tool?.kind === 'adjust'}
+    <AdjustControls tool={tool.adjust} titleId="{uid}-title" {onapply} {oncancel} />
   {:else}
     <header>
       <h2 id="{uid}-title">{t('edit.label')}</h2>
@@ -88,6 +92,10 @@
         <Button onclick={() => onaction('annotate')}>
           <Pencil {...icon} />
           {t('action.annotate')}
+        </Button>
+        <Button onclick={() => onaction('adjust')}>
+          <SlidersHorizontal {...icon} />
+          {t('action.adjust')}
         </Button>
       </div>
       <div class="tools turns">
