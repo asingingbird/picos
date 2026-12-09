@@ -54,6 +54,7 @@ export type ActionId =
   | 'createQr'
   | 'recognizeText'
   | 'stitch'
+  | 'batch'
   | 'pin'
   | 'releasePins'
   | 'closePins';
@@ -116,6 +117,7 @@ export const ACTIONS: readonly ActionSpec[] = [
     ? [{ id: 'recognizeText', label: 'action.recognizeText', group: 'tools', keys: ['Mod+Shift+T'] } as const]
     : []),
   { id: 'stitch', label: 'action.stitch', group: 'tools', keys: [] },
+  { id: 'batch', label: 'action.batch', group: 'tools', keys: [] },
   { id: 'pin', label: 'action.pin', group: 'tools', keys: [] },
   { id: 'releasePins', label: 'action.releasePins', group: 'tools', keys: [] },
   { id: 'closePins', label: 'action.closePins', group: 'tools', keys: [] },

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod batch;
 mod bench;
 mod capture;
 mod commands;
@@ -44,6 +45,7 @@ fn main() {
         .manage(bench::Bench::from_env(started))
         .manage(open::PendingOpen::default())
         .manage(edits::Edits::default())
+        .manage(batch::Batch::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -79,6 +81,10 @@ fn main() {
             capture::cancel_capture,
             stitch::stitch_plan,
             stitch::stitch_export,
+            batch::batch_plan,
+            batch::batch_run,
+            batch::batch_cancel,
+            batch::batch_reveal,
             qr::qr_scan,
             qr::qr_scan_clipboard,
             qr::qr_preview,

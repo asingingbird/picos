@@ -762,7 +762,7 @@ sequenceDiagram
 |---|---|
 | Eyedropper and palette | Pick from the image or from the screen (frozen frame, §6.5); copy as HEX, RGB, HSL. Palette extraction by median cut, 5–12 swatches, exportable as text or an image strip. |
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
-| Batch | Convert, resize, and rename a set of files. Always shows a preview of the resulting names and sizes, supports a dry run, runs as a cancellable job, and never overwrites without asking. |
+| Batch | *Batch Convert…* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
 | Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
 | Image→PDF | One image per page with page size, orientation, and margins, via `printpdf` (MIT AND BSD-3-Clause). |
 | Metadata scrub | Remove EXIF (including GPS), XMP, and IPTC; optionally keep the color profile and orientation. Shows what will be removed first. |
@@ -824,6 +824,84 @@ image in the folder, or the previous one for the last.
   canvas area (the first image's is the one the viewer already decoded)
   and, zoomed past it, swaps in the original or draws tiles exactly as the
   viewer does (§6.1, items 3 and 4), each image on its own.
+
+#### Batch
+
+*Batch Convert…* (the palette and the ⋯ menu's Tools group; no default
+key) is available when a folder is open and edit mode is off. Its sheet
+works on the files as they are on disk; edits made in picos are not
+applied, which the sheet says. The plan is `picos_core::batch`; the job is
+`app/src-tauri/src/batch.rs`.
+
+- **Files.** The open folder's images as thumbnails with check marks, all
+  chosen at first, with Select All and Select None. The batch takes them in
+  the folder's order.
+- **Format.** Keep (each file's own; GIF, BMP, ICO, and AVIF, which picos
+  does not write, become PNG), JPEG, PNG, WebP (lossless), or TIFF, encoded
+  as Export encodes them (§6.2): JPEG quality (92 at first), and Keep
+  Metadata (on at first; TIFF keeps only the color profile). An animated
+  GIF or WebP gives its first frame, which the preview says. A file kept
+  in its format, at its size, with its metadata is copied byte for byte.
+- **Resize.** Original, Long Edge (pixels), Percent (up to 1,000 %), or Fit
+  Within width × height, with the Lanczos3 filter (§6.3) on the upright
+  image. Don't Enlarge, on at first, leaves an image that is already no
+  larger than the size asked for as it is. Sides round to the nearest
+  pixel and are at least 1.
+- **Names.** A pattern of text and tokens names each result, and the
+  format's extension follows it: the file's own, as written, when the
+  format stays the same (`IMG_1.JPG` stays `.JPG`), else `jpg`, `png`,
+  `webp`, or `tiff`. `{name}` is the file's name without its extension,
+  `{ext}` that extension, `{n}` a counter from Start At (1 at first) in the
+  files' order, `{n:3}` the counter padded with zeros to 3 digits (1 to 9,
+  never cut: 100 stays 100), `{date}` the day taken from EXIF
+  `DateTimeOriginal`, else the day the file was last modified, in local
+  time, as `YYYY-MM-DD`, and `{width}` and `{height}` the result's size.
+  `{{` and `}}` stand for braces. The pattern is `{name}` at first. One with
+  no text, an unknown token, an unclosed or stray brace, a padding outside
+  1 to 9, or a character the file system refuses (on Windows `<>:"/\|?*`
+  and control characters, elsewhere `/`) shows why in place of the preview.
+- **Folder.** Results go to a new folder `picos-batch` beside the files
+  unless Choose… picks another; a run makes it.
+- **Preview.** A table of each file, its result's name, and its size, from
+  the headers alone (`batch_plan`; header facts are kept while a file's
+  length and modification time stay the same, so typing in the pattern
+  reads nothing again). A row is marked *Exists* when its name is taken in
+  the folder, and red when it cannot be written: the header cannot be
+  read; the name is empty, longer than 255 bytes, a Windows device name
+  (`CON`, `NUL`, `COM1`, `LPT1`, …; on Windows only), or holds a refused
+  character a token brought in; another result has the same name; it is
+  the name of another chosen file in that folder, which would be replaced
+  before it is read; or the size is more than the format takes (16,384
+  pixels a side for WebP, 65,535 for JPEG) or a resize may make (§6.2). A
+  red row disables Dry Run and Convert. On Windows and macOS names are
+  compared without case (lowercased, standing in for the file system's
+  case folding), so `A.jpg` and `a.jpg` collide there and not on Linux; a
+  name the file system itself finds in the folder is taken too. picos does
+  not compare Unicode normalization forms, which APFS treats as one name:
+  two results differing only so are not marked in the preview, and the
+  second finds the first's name taken as it is written **[to verify]**.
+- **Never overwrites without asking.** When any result's name is taken,
+  Convert asks once, before anything is written: Skip (leaves those files
+  and writes the rest), Replace, Keep Both (the result takes the first free
+  name of `name (1).ext`, `name (2).ext`, …, avoiding the batch's own
+  names), or Cancel. Keep Both is focused. Each name is checked again as
+  its file is written; under Skip, one taken since the preview is skipped.
+- **Dry Run** checks what a run would, writing nothing: the options and
+  names (as the preview does), that the folder, or the nearest folder above
+  it that exists, takes a new file (a temporary file is made there and
+  removed), and that each file decodes. It reports each file as ready,
+  ready but asking before replacing, or failed and why.
+- **Job.** Convert (`batch_run`) is a job on a worker thread. Each file is
+  decoded (orientation applied), resized, encoded, and written through
+  Export's temporary file in the target folder, renamed over the name only
+  when complete, so a result is whole or absent. A channel reports each
+  file as it starts and ends, which drives a progress bar. Stop, or closing
+  the sheet, sets a cancel flag that is checked before each file and again
+  before a finished file is written, so the file in hand is dropped with
+  nothing of it on disk. The summary counts converted, skipped, failed
+  (with the reason, and the error in English as its tooltip), and files
+  not converted, and Show in Finder (File Explorer, Folder) selects the
+  first result.
 
 ## 7. UI design system
 
@@ -1285,6 +1363,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | RAW | The embedded preview, read by picos (§6.1) | — | — |
 | PDF | `printpdf` | 0.13.1 | MIT AND BSD-3-Clause |
 | Trash | `trash` | 5.4.0 | MIT |
+| Local dates (screenshot names, batch `{date}`) | `chrono` (`clock` and `std` only) | 0.4.45 | MIT OR Apache-2.0 |
 | Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 |
 | UI framework | `svelte` | 5.60.2 | MIT |
 | Headless components | `bits-ui` | 2.24.0 | MIT |

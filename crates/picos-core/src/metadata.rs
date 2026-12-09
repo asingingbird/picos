@@ -350,6 +350,19 @@ fn date_taken(exif: &Exif) -> Option<String> {
     format_date(&date)
 }
 
+/// The day the image file at `path` was taken, `YYYY-MM-DD` from its EXIF
+/// `DateTimeOriginal`; `None` when it records none (batch names, §6.10).
+/// Only I/O errors are errors.
+pub(crate) fn day_taken(path: &Path) -> Result<Option<String>> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
+    if !carries_exif(format) {
+        return Ok(None);
+    }
+    let taken = read_exif(&mut reader)?.as_ref().and_then(date_taken);
+    Ok(taken.and_then(|taken| taken.split_once('T').map(|(day, _)| day.to_owned())))
+}
+
 /// `date` as `YYYY-MM-DDTHH:MM:SS[±HH:MM]`; `None` for placeholder values
 /// such as `0000:00:00 00:00:00`.
 fn format_date(date: &DateTime) -> Option<String> {

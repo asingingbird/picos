@@ -7,6 +7,7 @@
   import { Tooltip } from 'bits-ui';
   import { onMount, untrack } from 'svelte';
 
+  import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
   import { otherIndex } from './features/compare/compare';
   import CompareView from './features/compare/CompareView.svelte';
@@ -87,6 +88,8 @@
   let confirmingTrash = $state(false);
   let exporting = $state(false);
   let stitching = $state(false);
+  /** The Batch Convert sheet (DESIGN.md §6.10). */
+  let batching = $state(false);
   let creatingQr = $state(false);
   /** The codes the last scan found, which the results sheet lists. */
   let scanned = $state<QrFound[]>([]);
@@ -218,6 +221,8 @@
         );
       case 'stitch':
         return edit === null && viewer.entries.length > 1;
+      case 'batch':
+        return edit === null && viewer.entries.length > 0;
       case 'releasePins':
         return pins.clickThrough > 0;
       case 'closePins':
@@ -310,6 +315,9 @@
         return;
       case 'stitch':
         stitching = true;
+        return;
+      case 'batch':
+        batching = true;
         return;
       case 'compare':
         if (comparing) comparing = null;
@@ -509,6 +517,7 @@
     'createQr',
     'recognizeText',
     'stitch',
+    'batch',
     'pin',
     'releasePins',
     'closePins',
@@ -1103,6 +1112,9 @@
       }}
       onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.stitchFailed'))}
     />
+  {/if}
+  {#if batching}
+    <BatchSheet bind:open={batching} entries={viewer.entries} onwritten={() => void viewer.refreshFolder()} />
   {/if}
   {#if creatingQr}
     <QrCreateSheet

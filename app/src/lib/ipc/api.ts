@@ -297,6 +297,22 @@ export const api = {
   /** Joins the images at `paths` and writes the result to `path`. */
   stitchExport: (paths: string[], options: StitchOptions, path: string, format: ExportOptions) =>
     invoke<void>('stitch_export', { paths, options, path, format }),
+  /** Each file's result name and size, from the headers alone (DESIGN.md §6.10); `folder` null puts them in `picos-batch` beside the files. */
+  batchPlan: (paths: string[], options: BatchOptions, folder: string | null) =>
+    invoke<BatchPlan>('batch_plan', { paths, options, folder }),
+  /** Runs the batch `batchPlan` gives for the same arguments, or with `dryRun` checks it without writing. */
+  batchRun: (
+    paths: string[],
+    options: BatchOptions,
+    folder: string | null,
+    conflict: BatchConflict,
+    dryRun: boolean,
+    onProgress: Channel<BatchEvent>,
+  ) => invoke<BatchSummary>('batch_run', { paths, options, folder, conflict, dryRun, onProgress }),
+  /** Stops the running batch before it writes another file. */
+  batchCancel: () => invoke<void>('batch_cancel'),
+  /** Shows the last run's results in the file manager. */
+  batchReveal: () => invoke<void>('batch_reveal'),
   /** Every code in the image `id` as it shows (DESIGN.md §6.6). */
   qrScan: (id: number) => invoke<QrFound[]>('qr_scan', { id }),
   /** Every code in the image on the clipboard; none when it holds no image. */
@@ -454,6 +470,92 @@ export interface StitchPlan {
   width: number;
   height: number;
   placements: StitchPlacement[];
+}
+
+/** How batch results are resized (`picos_core::batch::Resize`). */
+export type BatchResize =
+  | { kind: 'none' }
+  | { kind: 'longEdge'; pixels: number }
+  | { kind: 'percent'; percent: number }
+  | { kind: 'fit'; width: number; height: number };
+
+/** `picos_core::batch::BatchOptions`. */
+export interface BatchOptions {
+  /** null keeps each file's format (PNG for formats picos does not write). */
+  format: ExportFormat | null;
+  /** JPEG quality, 1 to 100. */
+  quality: number;
+  keepMetadata: boolean;
+  resize: BatchResize;
+  dontEnlarge: boolean;
+  /** `{name}`, `{ext}`, `{n}`, `{n:3}`, `{date}`, `{width}`, `{height}`; `{{` and `}}` for braces. */
+  pattern: string;
+  /** The first value of `{n}`. */
+  start: number;
+}
+
+/** Why the options name or size nothing (`picos_core::batch::PlanError`). */
+export type BatchPlanError =
+  | { kind: 'emptyPattern' | 'unclosed' | 'strayBrace' | 'badSize' }
+  | { kind: 'unknownToken' | 'badPadding'; token: string }
+  | { kind: 'refusedCharacter'; character: string };
+
+/** Why one result cannot be written as planned (`picos_core::batch::Issue`). */
+export type BatchIssue =
+  | { kind: 'unreadable'; message: string }
+  | { kind: 'refusedCharacter'; character: string }
+  | { kind: 'emptyName' | 'reservedName' | 'tooLong' | 'duplicate' | 'replacesSource' | 'tooLarge' };
+
+/** One file of a batch and its result (`picos_core::batch::PlanItem`). */
+export interface BatchItem {
+  source: string;
+  /** 0 when the header could not be read. */
+  sourceWidth: number;
+  sourceHeight: number;
+  /** The result's file name with its extension; null when the source could not be read. */
+  name: string | null;
+  width: number;
+  height: number;
+  format: ExportFormat | null;
+  /** A file of that name is in the folder: Run asks before replacing it. */
+  exists: boolean;
+  /** The result keeps the first frame only. */
+  animated: boolean;
+  issue: BatchIssue | null;
+}
+
+export interface BatchPlan {
+  /** Where results go; null without files. */
+  folder: string | null;
+  error: BatchPlanError | null;
+  items: BatchItem[];
+}
+
+/** What a run does with a name already in the folder. */
+export type BatchConflict = 'skip' | 'replace' | 'keepBoth';
+
+/** Why one file failed; `message` is the error in English. */
+export interface BatchFailure {
+  kind: 'unsupportedFormat' | 'decode' | 'denied' | 'diskFull' | 'io' | 'plan' | 'other';
+  message: string;
+}
+
+export type BatchOutcome =
+  | { kind: 'done'; path: string; replaced: boolean }
+  | { kind: 'checked'; path: string; exists: boolean }
+  | { kind: 'skipped'; path: string }
+  | { kind: 'failed'; reason: BatchFailure }
+  | { kind: 'cancelled' };
+
+export type BatchEvent =
+  | { kind: 'started'; index: number }
+  | { kind: 'finished'; index: number; outcome: BatchOutcome };
+
+export interface BatchSummary {
+  folder: string | null;
+  /** Each file's outcome in order; null for files a cancel left unstarted. */
+  outcomes: (BatchOutcome | null)[];
+  cancelled: boolean;
 }
 
 /** A window on a captured monitor, in pixels of its frame (`capture.rs`). */
