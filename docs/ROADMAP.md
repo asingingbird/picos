@@ -357,9 +357,12 @@ first (decided 2026-12-08):
 4. [x] Formats (built 2026-12-09): JPEG XL; RAW through the full-size
        preview the camera embeds; HEIC and HEIF through the OS's own decoder
        (decided 2026-12-09, §13) in `picos-oscodec`, with AV1-coded HEIF
-       through picos's AV1 decoder. Windows can check only AV1 HEIF and the
-       missing-HEVC message (no HEVC Video Extensions on the development
-       PC); ImageIO and libheif are in the Mac and Linux check lists.
+       through picos's AV1 decoder. Checked on Windows: AV1 HEIF, the
+       missing-HEVC message, and, with the HEVC Video Extensions installed
+       (2026-12-09), HEVC HEIC, three iPhone photos among them; 8-bit
+       BT.601 files in sRGB decode with WIC's BT.709 matrix, as in Windows
+       Photos (§6.1). ImageIO and libheif are in the Mac and Linux check
+       lists.
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded

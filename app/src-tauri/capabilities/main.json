@@ -18,7 +18,11 @@
     "dialog:allow-save",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://github.com/asingingbird/picos/*" }]
+      "allow": [
+        { "url": "https://github.com/asingingbird/picos/*" },
+        { "url": "ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG" },
+        { "url": "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7" }
+      ]
     }
   ]
 }

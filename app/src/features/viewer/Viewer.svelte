@@ -1,9 +1,11 @@
 <script lang="ts">
   import { TriangleExclamationPoint } from '@lucide/svelte';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import { untrack } from 'svelte';
 
+  import Button from '../../lib/design/Button.svelte';
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
-  import { api, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
+  import { api, type CodecHint, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
   import PickLayer from '../color/PickLayer.svelte';
   import ScanSweep from '../ocr/ScanSweep.svelte';
@@ -195,6 +197,16 @@
     if (viewer.error === 'codecMissing') return `format.codecMissing.${viewer.codecHint}`;
     return `error.${viewer.error ?? 'decode'}`;
   });
+
+  /**
+   * The Microsoft Store page of each extension Windows' HEIF decoder needs
+   * (DESIGN.md §6.1), opened in the Store app; the main window may open only these.
+   */
+  const STORE_PAGES: Partial<Record<CodecHint, string>> = {
+    heifImageExtensions: 'ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG',
+    hevcVideoExtensions: 'ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7',
+  };
+  const storePage = $derived(viewer.error === 'codecMissing' ? STORE_PAGES[viewer.codecHint] : undefined);
 
   $effect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -616,6 +628,10 @@
       <div class="message" class:covered={dropping}>
         <TriangleExclamationPoint size={32} strokeWidth={1.25} />
         <p>{t(errorKey)}</p>
+        {#if storePage}
+          {@const page = storePage}
+          <Button variant="primary" onclick={() => void openUrl(page)}>{t('format.getFromStore')}</Button>
+        {/if}
       </div>
     {:else if shown}
       <img
