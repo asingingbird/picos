@@ -4,7 +4,7 @@ A light, elegant image viewer for macOS, Windows, and Linux, with a small set
 of focused tools around it: crop, resize, annotate, screenshot, QR, stitch,
 and a few extras such as AI upscaling and OCR.
 
-> **Status:** early development (phase P0 of the [roadmap](docs/ROADMAP.md)).
+> **Status:** early development (phase P5 of the [roadmap](docs/ROADMAP.md)).
 > There is no release yet.
 
 ## Documents

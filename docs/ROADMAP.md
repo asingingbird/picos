@@ -334,17 +334,21 @@ first (decided 2026-12-08):
        manager downloading from the ModelScope mirror (§6.8). picos reads
        all 57 evaluation images exactly as buddy does, 1.7× faster
        ([p5.md](perf/p5.md)). ONNX Runtime 1.31.0 is on the mirror; Recognize
-       Text asks before the 69.6 MB download, then lays selectable text over
-       the image with Copy All and per-block copy, and Settings deletes the
-       download. Hidden on Intel Macs and before macOS 14. Checked on
-       Windows through WebDriver (download, recognition, zoom, copying a
-       selection the script made, Copy All, block copy, delete, removal of
-       ONNX Runtime at the next launch); selecting with a mouse drag is not
-       checked yet. macOS and Linux in [macos-checks.md](macos-checks.md)
-       and [linux-checks.md](linux-checks.md).
+       Text asks before the 69.6 MB download, sweeps a light down the image
+       while it reads, then outlines each line along its slant and lays
+       selectable text over it, with a floating bar (Show Text, Copy All,
+       Done) that drags off the text it covers, per-block copy, and Settings
+       deleting the download. Hidden on Intel Macs and before macOS 14.
+       Checked on Windows through WebDriver (download, recognition, zoom,
+       Copy All, block copy, delete, removal of ONNX Runtime at the next
+       launch) and with the real mouse and keyboard (dragging across level
+       and tilted lines, `Ctrl+C`, dragging the bar, the text panel). macOS
+       and Linux in [macos-checks.md](macos-checks.md) and
+       [linux-checks.md](linux-checks.md).
 3. [ ] AI upscale: models converted to ONNX and added to the mirror, model
        manager, tiled inference, execution provider measurements (R6).
-4. [ ] Formats: JPEG XL; then HEIC and RAW if the §13 decision allows them.
+4. [ ] Formats: JPEG XL; HEIC through the OS's own decoder and RAW through
+       the full-size preview the camera embeds (decided 2026-12-09, §13).
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
@@ -371,6 +375,6 @@ the updater.
 | License | The first code commit in P0 | Decided: MIT OR Apache-2.0 |
 | Minimum macOS version | End of P0 | Decided: macOS 11 |
 | Languages at launch | P1 | Decided: English and Simplified Chinese |
-| HEIC and RAW support | P5, step 4 | Open |
+| HEIC and RAW support | P5, step 4 | Decided: the OS's HEIC decoder; RAW's embedded preview |
 | Code signing | P6 | Open |
 | arm64 builds | After 1.0 | Open |

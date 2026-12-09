@@ -389,8 +389,8 @@ sequenceDiagram
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
 | JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0) | P5 |
-| HEIC / HEIF | `libheif-rs` (MIT) over libheif (LGPL); HEVC patent exposure — see §12 | P5 |
-| RAW (display only) | `rawler` (LGPL-2.1); show the embedded preview first, full decode on demand | P5 |
+| HEIC / HEIF | The OS's own decoder: ImageIO on macOS, WIC with Microsoft's HEIF and HEVC extensions on Windows, libheif where Linux has it installed; none ships in picos (decided 2026-12-09) | P5 |
+| RAW (display only) | The full-size JPEG preview the camera embeds, read in Rust; no sensor decoding (decided 2026-12-09) | P5 |
 
 ### 6.2 Editing model
 
@@ -1222,8 +1222,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
 | ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
 | JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
-| HEIC | `libheif-rs` | 3.0.0 | MIT (libheif itself is LGPL) |
-| RAW | `rawler` | 0.8.0 | **LGPL-2.1** |
+| HEIC | The OS's decoder (§6.1) | — | — |
+| RAW | The embedded preview, read by picos (§6.1) | — | — |
 | PDF | `printpdf` | 0.13.1 | MIT AND BSD-3-Clause |
 | Trash | `trash` | 5.4.0 | MIT |
 | Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 |
@@ -1244,7 +1244,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | R4 | Screen capture differs per OS | macOS needs Screen Recording permission; Wayland restricts capture and window placement | Permission onboarding on macOS; desktop portal path on Wayland | P4 |
 | R5 | Annotation preview and export differ | Two SVG renderers (the webview, and `resvg` in Rust) draw one SVG; fonts and antialiasing can differ | One SVG the UI makes (§6.4); the bundled Inter in both; the `annotate` end-to-end test compares the preview with the export per shape on every OS | P3 |
 | R6 | ONNX Runtime acceleration or size disappoints | Not yet measured | `load-dynamic`; CPU fallback; measure before committing | P5 |
-| R7 | HEIC and RAW bring LGPL code and HEVC patent exposure | `rawler` is LGPL-2.1 on crates.io; libheif is LGPL | Decide in §13 before P5; keep both behind a build feature | P5 |
+| R7 | HEIC and RAW bring LGPL code and HEVC patent exposure | `rawler` is LGPL-2.1 on crates.io; libheif is LGPL | **Resolved 2026-12-09:** HEIC through the OS's decoder and RAW through its embedded preview, so neither LGPL code nor an HEVC decoder ships in picos | P5 |
 | R8 | `tauri-specta` or TypeScript 7 does not work with the current tooling | **Resolved in P0:** `tauri-specta` stable targets Tauri 1; `svelte-check` rejects TypeScript 7 | Hand-written IPC types; TypeScript pinned to 6.0 | P0 |
 | R9 | Losing the updater signing key | Tauri docs: updates cannot be published to existing installs without it | Offline backup; documented recovery procedure | P6 |
 | R10 | Scope creep toward a full editor | — | The non-goals in §2 | Ongoing |
@@ -1260,7 +1260,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Minimum macOS version | 10.15 / 11 / 12 | **Decided:** macOS 11 |
 | arm64 builds at launch | Yes / later | Later, once x64 releases are stable |
 | Code signing at launch | None / macOS only / both | Decide before P6 |
-| HEIC and RAW support | Built in / optional download / skip | Optional, after the license and patent review |
+| HEIC and RAW support | Built in / optional download / skip | **Decided (2026-12-09):** HEIC through the OS's decoder (ImageIO, WIC, libheif where installed); RAW through the full-size JPEG preview the camera embeds |
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
 | Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |
 | AVIF transport | The webview where it decodes AVIF / Rust everywhere | Rust everywhere, as the P1 roadmap item says; built in P1 (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
