@@ -152,6 +152,24 @@ pub fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     }
 }
 
+/// Whether the system's decoder turns 8-bit HEVC pictures coded with the
+/// BT.601 matrix into RGB with the BT.709 one when they carry the `colr`
+/// properties `colr` (each property's payload, after its box header), so
+/// that picos can undo it. WIC does for most color descriptions (DESIGN.md
+/// §6.1); it is asked by decoding a picture of known colors with those
+/// properties, once per distinct set. `false` where the picture cannot be
+/// decoded, and on macOS and Linux, where picos leaves the decoder's
+/// colors as they are.
+pub fn uses_bt709_for_bt601(colr: &[&[u8]]) -> bool {
+    #[cfg(windows)]
+    return wic::uses_bt709_for_bt601(colr);
+    #[cfg(not(windows))]
+    {
+        let _ = colr;
+        false
+    }
+}
+
 impl Image {
     /// Checks that `pixels` holds `width` × `height` pixels.
     #[cfg_attr(

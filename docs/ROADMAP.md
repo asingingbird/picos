@@ -365,10 +365,11 @@ first (decided 2026-12-08):
        (decided 2026-12-09, §13) in `picos-oscodec`, with AV1-coded HEIF
        through picos's AV1 decoder. Checked on Windows: AV1 HEIF, the
        missing-HEVC message, and, with the HEVC Video Extensions installed
-       (2026-12-09), HEVC HEIC, three iPhone photos among them; 8-bit
-       BT.601 files in sRGB decode with WIC's BT.709 matrix, as in Windows
-       Photos (§6.1). ImageIO and libheif are in the Mac and Linux check
-       lists.
+       (2026-12-09), HEVC HEIC, three iPhone photos among them. WIC turns
+       most 8-bit BT.601 files into RGB with the BT.709 matrix, as Windows
+       Photos shows them; picos asks WIC which files it does that to and
+       undoes it (§6.1). ImageIO and libheif are in the Mac and Linux
+       check lists.
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded

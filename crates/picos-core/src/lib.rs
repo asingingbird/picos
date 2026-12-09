@@ -16,6 +16,7 @@ pub mod export;
 pub mod folder;
 pub mod format;
 mod heif;
+mod hevc;
 mod icc;
 mod jxl;
 pub mod metadata;

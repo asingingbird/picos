@@ -10,11 +10,16 @@
 //! planes (`IWICPlanarBitmapSourceTransform`). For AV1 pictures it does so
 //! with the BT.709 matrix whatever the file signals, so a file coded with
 //! BT.601, as AVIF encoders write by default, comes out with wrong colors:
-//! picos decodes AV1 itself (DESIGN.md §6.1).
+//! picos decodes AV1 itself (DESIGN.md §6.1). For 8-bit HEVC pictures it
+//! does the same for most color descriptions, though not for Apple's
+//! Display P3 profile, which iPhones embed, nor for P3 or BT.2020 `nclx`;
+//! [`uses_bt709_for_bt601`] asks it about a file's, so that picos can undo
+//! it.
 
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use windows::Win32::Foundation::{
     E_OUTOFMEMORY, GENERIC_READ, REGDB_E_CLASSNOTREG, RPC_E_CHANGED_MODE,
@@ -40,32 +45,32 @@ const MF_E_TOPO_CODEC_NOT_FOUND: HRESULT = HRESULT(0xC00D_5212_u32 as i32);
 
 /// A 64 × 48 HEIC picture, decoded to learn whether the HEVC Video
 /// Extensions are installed: only decoding a picture tells (WIC opens an
-/// HEIC file, reads its size, and fails only for its pixels).
+/// HEIC file, reads its size, and fails only for its pixels). It is coded
+/// 64 × 64 with the BT.601 matrix and cropped: red at the top left, lime
+/// at the bottom right, blue elsewhere (`hevc_needs_the_video_extensions…`).
 static HEVC_SAMPLE: &[u8] = include_bytes!("../assets/hevc.heic");
 
 /// Set once a decode of [`HEVC_SAMPLE`] succeeded. A failure is not kept:
 /// the user may install the extensions while picos runs.
 static HEVC_DECODES: AtomicBool = AtomicBool::new(false);
 
+/// What [`uses_bt709_for_bt601`] answered for each set of `colr` payloads
+/// it was asked about, latest last. Files bring few distinct sets: an sRGB
+/// or Display P3 profile, or libheif's `nclx`.
+static BT709_ANSWERS: Mutex<Vec<(Vec<Vec<u8>>, bool)>> = Mutex::new(Vec::new());
+
+/// How many answers [`BT709_ANSWERS`] keeps.
+const ANSWERS_KEPT: usize = 16;
+
 pub(crate) fn check(codec: Codec) -> Result<(), Error> {
-    let _com = Com::new()?;
-    let factory = factory()?;
-    let decoder = heif_decoder()?;
     if codec == Codec::Hevc && !HEVC_DECODES.load(Ordering::Relaxed) {
-        // SAFETY: a COM call through `windows`' wrapper; the stream reads
-        // `HEVC_SAMPLE`, which lives as long as the program.
-        let stream = unsafe {
-            let stream = factory
-                .CreateStream()
-                .map_err(|error| failed(&error, codec))?;
-            stream
-                .InitializeFromMemory(HEVC_SAMPLE)
-                .map_err(|error| failed(&error, codec))?;
-            stream
-        };
-        decode_stream(&factory, &decoder, &stream, codec)?;
+        decode_memory(HEVC_SAMPLE, codec)?;
         HEVC_DECODES.store(true, Ordering::Relaxed);
+        return Ok(());
     }
+    let _com = Com::new()?;
+    factory()?;
+    heif_decoder()?;
     Ok(())
 }
 
@@ -86,6 +91,163 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
         stream
     };
     decode_stream(&factory, &decoder, &stream, codec)
+}
+
+/// Decodes the HEIF file `data` holds.
+fn decode_memory(data: &[u8], codec: Codec) -> Result<Image, Error> {
+    let _com = Com::new()?;
+    let factory = factory()?;
+    let decoder = heif_decoder()?;
+    // SAFETY: COM calls through `windows`' wrappers; the stream reads
+    // `data`, which outlives it and the decoder holding it: both are
+    // released when this function returns.
+    let stream = unsafe {
+        let stream = factory
+            .CreateStream()
+            .map_err(|error| failed(&error, codec))?;
+        stream
+            .InitializeFromMemory(data)
+            .map_err(|error| failed(&error, codec))?;
+        stream
+    };
+    decode_stream(&factory, &decoder, &stream, codec)
+}
+
+pub(crate) fn uses_bt709_for_bt601(colr: &[&[u8]]) -> bool {
+    let same = |key: &[Vec<u8>]| key.iter().map(Vec::as_slice).eq(colr.iter().copied());
+    if let Some(&(_, answer)) = answers().iter().find(|(key, _)| same(key)) {
+        return answer;
+    }
+    // Decoded without holding the lock, so another thread asking about
+    // the same set meanwhile decodes it too.
+    let Some(answer) = probe_file(colr)
+        .and_then(|file| decode_memory(&file, Codec::Hevc).ok())
+        .map(|image| converted_with_bt709(&image))
+    else {
+        return false;
+    };
+    let mut answers = answers();
+    if answers.len() >= ANSWERS_KEPT {
+        answers.remove(0);
+    }
+    answers.push((
+        colr.iter().map(|payload| payload.to_vec()).collect(),
+        answer,
+    ));
+    answer
+}
+
+fn answers() -> MutexGuard<'static, Vec<(Vec<Vec<u8>>, bool)>> {
+    BT709_ANSWERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`HEVC_SAMPLE`]'s picture as an HEIF file of its own whose `colr`
+/// properties are `colr`, in place of the sample's: its `hvcC` and `ispe`
+/// only, so it shows uncropped, 64 × 64. An `nclx` keeps its color spaces
+/// but says full range, as the picture is coded.
+fn probe_file(colr: &[&[u8]]) -> Option<Vec<u8>> {
+    let meta = child(HEVC_SAMPLE, b"meta")?.get(4..)?;
+    let ipco = child(child(meta, b"iprp")?, b"ipco")?;
+    let picture = child(HEVC_SAMPLE, b"mdat")?;
+
+    let mut properties = vec![
+        atom(b"hvcC", child(ipco, b"hvcC")?),
+        atom(b"ispe", child(ipco, b"ispe")?),
+    ];
+    for payload in colr {
+        let mut payload = payload.to_vec();
+        if payload.starts_with(b"nclx") {
+            *payload.get_mut(10)? |= 0x80;
+        }
+        properties.push(atom(b"colr", &payload));
+    }
+    // Seven bits index a property.
+    let count = u8::try_from(properties.len())
+        .ok()
+        .filter(|&count| count < 0x80)?;
+    // Version 0: one entry, item 1's properties in order, `hvcC` essential.
+    let mut ipma = vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 1, count];
+    ipma.extend((1..=count).map(|index| if index == 1 { 0x80 | index } else { index }));
+    let item_properties = [atom(b"ipco", &properties.concat()), atom(b"ipma", &ipma)].concat();
+
+    let ftyp = atom(b"ftyp", b"heic\0\0\0\0mif1heic");
+    // Version and flags, `pre_defined`, the handler, three reserved
+    // words, and an empty name.
+    let hdlr = atom(b"hdlr", &[&[0; 8][..], b"pict", &[0; 13]].concat());
+    let pitm = atom(b"pitm", &[0, 0, 0, 0, 0, 1]);
+    // Version 2: item 1, unprotected, HEVC, an empty name.
+    let infe = atom(
+        b"infe",
+        &[&[2, 0, 0, 0, 0, 1, 0, 0][..], b"hvc1", &[0]].concat(),
+    );
+    let iinf = atom(b"iinf", &[&[0, 0, 0, 0, 0, 1][..], &infe].concat());
+    let length = u32::try_from(picture.len()).ok()?;
+    let meta = |offset: u32| {
+        // Version 0, 4-byte offsets and lengths, no base offset: item 1
+        // in this file, one extent.
+        let mut iloc = vec![0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1];
+        iloc.extend(offset.to_be_bytes());
+        iloc.extend(length.to_be_bytes());
+        let iloc = atom(b"iloc", &iloc);
+        let iprp = atom(b"iprp", &item_properties);
+        atom(
+            b"meta",
+            &[&[0; 4][..], &hdlr, &pitm, &iinf, &iloc, &iprp].concat(),
+        )
+    };
+    // The picture follows `mdat`'s header; the offset's value does not
+    // change the size of `meta`.
+    let offset = u32::try_from(ftyp.len() + meta(0).len() + 8).ok()?;
+    Some([ftyp, meta(offset), atom(b"mdat", picture)].concat())
+}
+
+/// Whether WIC turned the YCbCr of the picture [`probe_file`] made into
+/// RGB with the BT.709 matrix: its red quadrant then comes out about
+/// (255, 25, 0) and its lime one (0, 216, 0); with BT.601, the matrix it
+/// is coded with, (255, 0, 0) and (0, 255, 0).
+fn converted_with_bt709(image: &Image) -> bool {
+    let (samples, channels) = match &image.pixels {
+        Pixels::Rgb8(samples) => (samples, 3),
+        Pixels::Rgba8(samples) => (samples, 4),
+        Pixels::Rgb16(_) | Pixels::Rgba16(_) => return false,
+    };
+    let width = image.width as usize;
+    // The mean green of the 8 × 8 pixels from (`left`, `top`), inside a
+    // quadrant.
+    let green = |left: usize, top: usize| -> Option<i32> {
+        let mut sum = 0;
+        for y in top..top + 8 {
+            for x in left..left + 8 {
+                sum += i32::from(*samples.get((y * width + x) * channels + 1)?);
+            }
+        }
+        Some(sum / 64)
+    };
+    let (Some(red), Some(lime)) = (green(12, 8), green(44, 32)) else {
+        return false;
+    };
+    (red - 25).abs() + (lime - 216).abs() < red.abs() + (lime - 255).abs()
+}
+
+/// The payload of the first box of type `kind` among those `data` holds,
+/// each with a 32-bit size, as in [`HEVC_SAMPLE`].
+fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut rest = data;
+    while let Some(header) = rest.get(..8) {
+        let size = usize::try_from(u32::from_be_bytes(header[..4].try_into().ok()?)).ok()?;
+        let payload = rest.get(8..size)?;
+        if header[4..] == kind[..] {
+            return Some(payload);
+        }
+        rest = &rest[size..];
+    }
+    None
+}
+
+/// A box of type `kind` holding `payload`.
+fn atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(payload.len() + 8).unwrap_or(u32::MAX);
+    [&size.to_be_bytes()[..], kind, payload].concat()
 }
 
 /// COM on the calling thread for as long as it lives. A thread that runs
@@ -362,6 +524,33 @@ mod tests {
             }
             other => panic!("check and decode disagree: {other:?}"),
         }
+    }
+
+    /// [`HEVC_SAMPLE`]'s `nclx` with the primaries `primaries` and the full
+    /// range flag `full_range`. As written, libheif's default: BT.709
+    /// primaries, the sRGB transfer, the BT.601 matrix, full range.
+    fn sample_nclx(primaries: u16, full_range: bool) -> Vec<u8> {
+        let meta = child(HEVC_SAMPLE, b"meta").unwrap().get(4..).unwrap();
+        let ipco = child(child(meta, b"iprp").unwrap(), b"ipco").unwrap();
+        let mut nclx = child(ipco, b"colr").unwrap().to_vec();
+        assert_eq!(nclx, b"nclx\0\x01\0\x0d\0\x06\x80");
+        nclx[4..6].copy_from_slice(&primaries.to_be_bytes());
+        nclx[10] = if full_range { 0x80 } else { 0 };
+        nclx
+    }
+
+    #[test]
+    fn bt601_converts_with_bt709_unless_the_gamut_is_wide() {
+        if !heif_extensions() || check(Codec::Hevc).is_err() {
+            return;
+        }
+        // BT.709 primaries, in either range, and no color information.
+        assert!(uses_bt709_for_bt601(&[&sample_nclx(1, true)]));
+        assert!(uses_bt709_for_bt601(&[&sample_nclx(1, false)]));
+        assert!(uses_bt709_for_bt601(&[]));
+        // Display P3 and BT.2020 primaries.
+        assert!(!uses_bt709_for_bt601(&[&sample_nclx(12, true)]));
+        assert!(!uses_bt709_for_bt601(&[&sample_nclx(9, true)]));
     }
 
     /// WIC turns the picture itself (`irot` 1: a quarter turn

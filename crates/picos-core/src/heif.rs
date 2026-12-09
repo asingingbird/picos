@@ -5,7 +5,8 @@
 //! system's decoder (`picos-oscodec`, DESIGN.md §6.1), except AV1 ones,
 //! which `avif-decode` decodes as it does AVIF files: WIC turns their YCbCr
 //! into RGB with the wrong matrix, and AV1 needs no codec the user installs
-//! that way.
+//! that way. WIC does the same to most 8-bit HEVC pictures coded with the
+//! BT.601 matrix, which picos undoes (`undo_bt709`).
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -15,9 +16,10 @@ use image::error::{DecodingError, ImageFormatHint};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageError, Pixel};
 use picos_oscodec::{Codec, Pixels};
+use rayon::prelude::*;
 
-use crate::avif::{self, Properties, be_u16, be_u32, boxes, find};
-use crate::{Error, Result, icc};
+use crate::avif::{self, Atom, Properties, be_u16, be_u32, boxes, find};
+use crate::{Error, Result, hevc, icc};
 
 /// How the primary picture is compressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,9 +179,17 @@ fn decode_with_system(
     codec: Codec,
     head: &[u8],
 ) -> Result<(DynamicImage, Option<Vec<u8>>)> {
-    let decoded = picos_oscodec::decode(path, codec)?;
-    let (width, height) = (decoded.width, decoded.height);
-    let mut image = match decoded.pixels {
+    let picos_oscodec::Image {
+        width,
+        height,
+        mut pixels,
+        icc_profile,
+        orientation,
+    } = picos_oscodec::decode(path, codec)?;
+    if codec == Codec::Hevc {
+        undo_bt709(head, &mut pixels);
+    }
+    let mut image = match pixels {
         Pixels::Rgb8(samples) => DynamicImage::ImageRgb8(buffer(width, height, samples)?),
         Pixels::Rgba8(samples) => DynamicImage::ImageRgba8(buffer(width, height, samples)?),
         Pixels::Rgb16(samples) => DynamicImage::ImageRgb16(buffer(width, height, samples)?),
@@ -189,13 +199,146 @@ fn decode_with_system(
     // or says what is left (ImageIO): applied once either way, and never
     // the EXIF orientation, which HEIF readers ignore.
     image.apply_orientation(
-        Orientation::from_exif(decoded.orientation).unwrap_or(Orientation::NoTransforms),
+        Orientation::from_exif(orientation).unwrap_or(Orientation::NoTransforms),
     );
-    let profile = decoded
-        .icc_profile
+    let profile = icc_profile
         .filter(|profile| icc::describes_rgb(profile))
-        .or_else(|| rgb_profile(icc_profile(head)));
+        .or_else(|| rgb_profile(self::icc_profile(head)));
     Ok((image, profile))
+}
+
+/// Luma coefficients (Kr, Kb) of the BT.709 YCbCr matrix (H.273 § 8.3).
+const BT709: (f64, f64) = (0.2126, 0.0722);
+/// Luma coefficients of the BT.601 matrix, which BT.470 System B/G shares.
+const BT601: (f64, f64) = (0.299, 0.114);
+
+/// Pixels the correction works through at a time, one band per task.
+const BAND: usize = 16_384;
+
+/// WIC turns 8-bit HEVC pictures coded with the BT.601 matrix into RGB
+/// with the BT.709 one for most color descriptions (DESIGN.md §6.1). This
+/// turns such pixels back into what BT.601 gives, which restores every
+/// color WIC did not clip. The matrix is the `nclx`
+/// property's, else the one the bitstream's VUI names; pictures that name
+/// none, deeper ones (which WIC converts right), and other systems'
+/// decoders are left alone.
+fn undo_bt709(head: &[u8], pixels: &mut Pixels) {
+    let (samples, channels) = match pixels {
+        Pixels::Rgb8(samples) => (samples, 3),
+        Pixels::Rgba8(samples) => (samples, 4),
+        Pixels::Rgb16(_) | Pixels::Rgba16(_) => return,
+    };
+    let properties = avif::primary_item_properties(head).unwrap_or_default();
+    let colr: Vec<&[u8]> = properties
+        .iter()
+        .filter(|property| property.kind == *b"colr")
+        .map(|property| property.body)
+        .collect();
+    let Some(sps) = hevc_configuration(head, &properties).and_then(hevc::sps) else {
+        return;
+    };
+    // The type, then primaries, transfer, and matrix, 16 bits each.
+    let nclx_matrix = colr
+        .iter()
+        .find_map(|payload| match payload.split_first_chunk::<4>() {
+            Some((b"nclx", rest)) => be_u16(rest, 4),
+            _ => None,
+        });
+    let matrix = nclx_matrix.or(sps.color.map(|color| u16::from(color.matrix)));
+    // BT.470 System B/G (5) and BT.601 (6) share their coefficients. The
+    // system's decoder is asked last: the first time, it decodes a probe.
+    if sps.bit_depth == 8
+        && matches!(matrix, Some(5 | 6))
+        && picos_oscodec::uses_bt709_for_bt601(&colr)
+    {
+        convert_rgb(samples, channels, rgb_correction(BT709, BT601));
+    }
+}
+
+/// The `hvcC` payload of the primary picture, or of the first picture a
+/// grid or overlay of pictures is made of.
+fn hevc_configuration<'a>(head: &'a [u8], primary: &[Atom<'a>]) -> Option<&'a [u8]> {
+    fn configuration<'a>(properties: &[Atom<'a>]) -> Option<&'a [u8]> {
+        properties
+            .iter()
+            .find(|property| property.kind == *b"hvcC")
+            .map(|property| property.body)
+    }
+    configuration(primary).or_else(|| {
+        let meta = find(head, b"meta")?.get(4..)?;
+        let tile = first_tile(meta, primary_item(meta)?)?;
+        configuration(&avif::item_properties(head, tile)?)
+    })
+}
+
+/// The first picture the derived picture `item` is made of: its first
+/// `dimg` reference in the `iref` box of `meta`.
+fn first_tile(meta: &[u8], item: u32) -> Option<u32> {
+    // A full box; version 1 has 32-bit item IDs.
+    let iref = find(meta, b"iref")?;
+    let wide = *iref.first()? >= 1;
+    boxes(iref.get(4..)?)
+        .filter(|reference| reference.kind == *b"dimg")
+        .find_map(|reference| {
+            // The item it is from, a count, then the items it refers to.
+            let body = reference.body;
+            let (from, first) = if wide {
+                (be_u32(body, 0)?, be_u32(body, 6)?)
+            } else {
+                (u32::from(be_u16(body, 0)?), u32::from(be_u16(body, 4)?))
+            };
+            (from == item).then_some(first)
+        })
+}
+
+/// The matrix, in units of 2⁻¹⁴, that turns RGB computed from YCbCr with
+/// the luma coefficients `from` into RGB computed from the same YCbCr with
+/// `to`: back into YCbCr with `from`, then out with `to`. Each row sums to
+/// exactly 2¹⁴, so grays stay as they are.
+fn rgb_correction(from: (f64, f64), to: (f64, f64)) -> [[i32; 3]; 3] {
+    let (kr, kb) = from;
+    let kg = 1.0 - kr - kb;
+    // RGB to Y, Cb, and Cr, the chroma centered on 0.
+    let ycbcr = [
+        [kr, kg, kb],
+        [-kr / (2.0 * (1.0 - kb)), -kg / (2.0 * (1.0 - kb)), 0.5],
+        [0.5, -kg / (2.0 * (1.0 - kr)), -kb / (2.0 * (1.0 - kr))],
+    ];
+    let (kr, kb) = to;
+    let kg = 1.0 - kr - kb;
+    let rgb = [
+        [1.0, 0.0, 2.0 * (1.0 - kr)],
+        [
+            1.0,
+            -2.0 * kb * (1.0 - kb) / kg,
+            -2.0 * kr * (1.0 - kr) / kg,
+        ],
+        [1.0, 2.0 * (1.0 - kb), 0.0],
+    ];
+    let mut matrix = [[0; 3]; 3];
+    for (row, out) in matrix.iter_mut().enumerate() {
+        for (column, value) in out.iter_mut().enumerate() {
+            let product: f64 = (0..3).map(|k| rgb[row][k] * ycbcr[k][column]).sum();
+            *value = (product * 16_384.0).round() as i32;
+        }
+        // Rounding may leave a row a unit off; its diagonal takes it up.
+        out[row] += 16_384 - out.iter().sum::<i32>();
+    }
+    matrix
+}
+
+/// Applies `matrix` (in units of 2⁻¹⁴) to the RGB of each pixel of
+/// `samples`, 8 bits per channel; a fourth channel, alpha, stays.
+fn convert_rgb(samples: &mut [u8], channels: usize, matrix: [[i32; 3]; 3]) {
+    samples.par_chunks_mut(channels * BAND).for_each(|band| {
+        for pixel in band.chunks_exact_mut(channels) {
+            let rgb = [pixel[0], pixel[1], pixel[2]].map(i32::from);
+            for (sample, row) in pixel.iter_mut().zip(&matrix) {
+                let value = row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2];
+                *sample = ((value + (1 << 13)) >> 14).clamp(0, 255) as u8;
+            }
+        }
+    });
 }
 
 /// `profile`, if it is an RGB one.
@@ -217,13 +360,9 @@ fn buffer<P: Pixel>(
 /// How the primary picture is compressed: its item type, or for a grid or
 /// overlay of pictures, the first coded picture's.
 fn coding(head: &[u8]) -> Option<Coding> {
-    // `meta` and `pitm` are full boxes: version and flags first.
+    // `meta` is a full box: version and flags first.
     let meta = find(head, b"meta")?.get(4..)?;
-    let pitm = find(meta, b"pitm")?;
-    let primary = match pitm.first()? {
-        0 => u32::from(be_u16(pitm, 4)?),
-        _ => be_u32(pitm, 4)?,
-    };
+    let primary = primary_item(meta)?;
     let types = item_types(meta);
     let coded = |kind: &[u8; 4]| match kind {
         b"hvc1" => Some(Coding::Hevc),
@@ -238,6 +377,16 @@ fn coding(head: &[u8]) -> Option<Coding> {
             .unwrap_or(Coding::Other),
         kind => coded(kind).unwrap_or(Coding::Other),
     })
+}
+
+/// The primary item's ID, as the `pitm` box in `meta` names it.
+fn primary_item(meta: &[u8]) -> Option<u32> {
+    // A full box: version and flags, then a 16- or 32-bit ID.
+    let pitm = find(meta, b"pitm")?;
+    match pitm.first()? {
+        0 => be_u16(pitm, 4).map(u32::from),
+        _ => be_u32(pitm, 4),
+    }
 }
 
 /// The ID and type of every item the `iinf` box in `meta` lists.
@@ -318,6 +467,37 @@ mod tests {
     const AV1_TURNED: &[u8] = include_bytes!("../fixtures/quadrants-av1-turned.heif");
     const SWAPPED_AV1: &[u8] = include_bytes!("../fixtures/swapped-av1.heif");
     const REFERENCE: &[u8] = include_bytes!("../fixtures/quadrants.png");
+    // One picture, 96 × 64 (`photo.png`: hues across, saturation rising
+    // down, a gray ramp at the bottom, all inside the gamut), as pillow-heif
+    // 1.9.0 writes it at quality 90: with libheif's `nclx` (BT.709
+    // primaries, the sRGB transfer, the BT.601 matrix); with moxcms 0.8.1's
+    // sRGB or Display P3 profile and no `nclx`, the matrix then only in the
+    // VUI; and at 10 bits. libheif decodes each within 1.1 of the PNG on
+    // average. `true` marks those WIC converts with BT.709 (DESIGN.md §6.1):
+    // moxcms's Display P3 among them, unlike Apple's, which iPhones embed.
+    const PHOTO: &[u8] = include_bytes!("../fixtures/photo.png");
+    const PHOTOS: [(&str, &[u8], bool); 4] = [
+        (
+            "photo-nclx.heic",
+            include_bytes!("../fixtures/photo-nclx.heic"),
+            true,
+        ),
+        (
+            "photo-srgb.heic",
+            include_bytes!("../fixtures/photo-srgb.heic"),
+            true,
+        ),
+        (
+            "photo-p3.heic",
+            include_bytes!("../fixtures/photo-p3.heic"),
+            true,
+        ),
+        (
+            "photo-10bit.heic",
+            include_bytes!("../fixtures/photo-10bit.heic"),
+            false,
+        ),
+    ];
 
     fn head(file: &[u8]) -> Vec<u8> {
         read_head(&mut Cursor::new(file)).unwrap()
@@ -538,5 +718,134 @@ mod tests {
             scrub::scrub(TURNED.to_vec(), scrub::ScrubOptions::default()),
             Err(Error::ScrubUnsupported(ImageFormat::Heif))
         ));
+    }
+
+    /// RGB as WIC computes it for `rgb` coded with BT.601: Y, Cb, and Cr by
+    /// BT.601's coefficients, then RGB by BT.709's, before rounding.
+    fn wic_bt709(rgb: [f64; 3]) -> [f64; 3] {
+        let [r, g, b] = rgb;
+        let y = 0.299 * r + 0.587 * g + 0.114 * b;
+        let (cb, cr) = ((b - y) / 1.772, (r - y) / 1.402);
+        [
+            y + 1.5748 * cr,
+            y - 0.1873 * cb - 0.4681 * cr,
+            y + 1.8556 * cb,
+        ]
+    }
+
+    #[test]
+    fn the_correction_restores_colors_wic_did_not_clip() {
+        let matrix = rgb_correction(BT709, BT601);
+        let steps = (0..=255).step_by(15).map(f64::from);
+        let mut checked = 0;
+        for r in steps.clone() {
+            for g in steps.clone() {
+                for b in steps.clone() {
+                    let wic = wic_bt709([r, g, b]);
+                    if wic.iter().any(|value| !(-0.5..255.5).contains(value)) {
+                        continue;
+                    }
+                    let mut pixel = wic.map(|value| value.round() as u8);
+                    convert_rgb(&mut pixel, 3, matrix);
+                    for (got, want) in pixel.into_iter().zip([r, g, b]) {
+                        assert!((f64::from(got) - want).abs() <= 1.0, "{:?}", [r, g, b]);
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 2_000, "{checked}");
+        // Grays stay, as does alpha.
+        let mut grays: Vec<u8> = (0..=255)
+            .flat_map(|value| [value, value, value, 7])
+            .collect();
+        let before = grays.clone();
+        convert_rgb(&mut grays, 4, matrix);
+        assert_eq!(grays, before);
+    }
+
+    /// A box of type `kind` holding `body`.
+    fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len() + 8).unwrap();
+        [&size.to_be_bytes()[..], kind, body].concat()
+    }
+
+    #[test]
+    fn a_grid_s_configuration_is_its_first_tile_s() {
+        let hvcc = atom(b"hvcC", b"tile configuration");
+        let ispe = atom(b"ispe", &[0; 12]);
+        let entry = |id: u8, kind: &[u8; 4]| {
+            atom(
+                b"infe",
+                &[&[2, 0, 0, 0, 0, id, 0, 0][..], kind, &[0]].concat(),
+            )
+        };
+        let iinf = [
+            &[0, 0, 0, 0, 0, 3][..],
+            &entry(1, b"grid"),
+            &entry(2, b"hvc1"),
+            &entry(3, b"hvc1"),
+        ]
+        .concat();
+        // The grid, item 1, is made of items 3 and 2, in that order.
+        let iref = [&[0, 0, 0, 0][..], &atom(b"dimg", &[0, 1, 0, 2, 0, 3, 0, 2])].concat();
+        // Items 2 and 3 have the configuration, item 1 only a size.
+        let ipma = [
+            0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 1, 2, 0, 2, 1, 0x81, 0, 3, 1, 0x81,
+        ];
+        let iprp = [atom(b"ipco", &[hvcc, ispe].concat()), atom(b"ipma", &ipma)].concat();
+        let meta = [
+            &[0, 0, 0, 0][..],
+            &atom(b"pitm", &[0, 0, 0, 0, 0, 1]),
+            &atom(b"iinf", &iinf),
+            &atom(b"iref", &iref),
+            &atom(b"iprp", &iprp),
+        ]
+        .concat();
+        let head = atom(b"meta", &meta);
+        let primary = avif::primary_item_properties(&head).unwrap();
+        assert_eq!(first_tile(&meta[4..], 1), Some(3));
+        assert_eq!(
+            hevc_configuration(&head, &primary),
+            Some(&b"tile configuration"[..])
+        );
+    }
+
+    /// The pixels of an opaque 8-bit picture as `picos_oscodec` decoded it.
+    fn rgb(image: picos_oscodec::Image) -> RgbImage {
+        let Pixels::Rgb8(samples) = image.pixels else {
+            panic!("an opaque picture decodes to 8-bit RGB on Windows");
+        };
+        RgbImage::from_raw(image.width, image.height, samples).unwrap()
+    }
+
+    /// WIC converts some of the photos with the BT.709 matrix: those
+    /// decode with their colors all the same, as they do elsewhere.
+    #[test]
+    fn bt601_pictures_decode_with_their_colors() {
+        let reference = image::load_from_memory(PHOTO).unwrap().to_rgb8();
+        let dir = tempfile::tempdir().unwrap();
+        for (name, file, converted_with_bt709) in PHOTOS {
+            let path = write(&dir, name, file);
+            let decoded = match render::decode_file(&path) {
+                Ok(decoded) => decoded.image.to_rgb8(),
+                // Windows without the extensions, Linux without libheif.
+                Err(Error::CodecMissing(_)) => {
+                    eprintln!("not checked: {name}");
+                    continue;
+                }
+                Err(error) => panic!("{name}: {error}"),
+            };
+            let error = mean_error(&decoded, &reference);
+            eprintln!("{name}: {error:.2}");
+            assert!(error < 2.0, "{name}: {error}");
+            // WIC's own pixels are off for exactly the files picos corrects.
+            if cfg!(windows) {
+                let raw = rgb(picos_oscodec::decode(&path, Codec::Hevc).unwrap());
+                let raw_error = mean_error(&raw, &reference);
+                eprintln!("{name}: WIC's own {raw_error:.2}");
+                assert_eq!(raw_error > 2.5, converted_with_bt709, "{name}: {raw_error}");
+            }
+        }
     }
 }

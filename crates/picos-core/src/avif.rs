@@ -286,14 +286,22 @@ pub(crate) fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 
 /// The properties (`ipco` entries) the `ipma` box associates with the
 /// primary item (`pitm`), in the order it lists them.
-fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
-    // `meta`, `pitm`, and `ipma` are full boxes: version and flags first.
+pub(crate) fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
+    // `meta` and `pitm` are full boxes: version and flags first.
     let meta = find(file, b"meta")?.get(4..)?;
     let pitm = find(meta, b"pitm")?;
     let primary = match pitm.first()? {
         0 => u32::from(be_u16(pitm, 4)?),
         _ => be_u32(pitm, 4)?,
     };
+    item_properties(file, primary)
+}
+
+/// The properties the `ipma` box associates with the item `item`, in the
+/// order it lists them.
+pub(crate) fn item_properties(file: &[u8], item: u32) -> Option<Vec<Atom<'_>>> {
+    // `meta` and `ipma` are full boxes: version and flags first.
+    let meta = find(file, b"meta")?.get(4..)?;
     let iprp = find(meta, b"iprp")?;
     let container: Vec<Atom<'_>> = boxes(find(iprp, b"ipco")?).collect();
     let ipma = find(iprp, b"ipma")?;
@@ -302,7 +310,7 @@ fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
 
     let mut at = 8;
     for _ in 0..be_u32(ipma, 4)? {
-        let item = if wide_ids {
+        let id = if wide_ids {
             at += 4;
             be_u32(ipma, at - 4)?
         } else {
@@ -312,7 +320,7 @@ fn primary_item_properties(file: &[u8]) -> Option<Vec<Atom<'_>>> {
         let count = usize::from(*ipma.get(at)?);
         let associations = ipma.get(at + 1..at + 1 + count * index_size)?;
         at += 1 + count * index_size;
-        if item != primary {
+        if id != item {
             continue;
         }
         let properties = associations
