@@ -22,6 +22,7 @@ mod settings;
 mod stitch;
 mod thumbnails;
 mod tiles;
+mod upscale;
 mod window;
 
 use std::time::Instant;
@@ -114,12 +115,20 @@ fn main() {
             ai::ocr_recognize,
             ai::ocr_cancel,
             ai::ocr_delete,
+            upscale::upscale_status,
+            upscale::upscale_download,
+            upscale::upscale_cancel_download,
+            upscale::upscale_delete,
+            upscale::upscale_run,
+            upscale::upscale_cancel,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;
             app.manage(settings::SettingsFile::new(&profile.config));
             app.manage(recent::RecentList::new(&profile.data));
-            app.manage(ai::Ai::new(&profile));
+            let ai = ai::Ai::new(&profile);
+            app.manage(upscale::Upscale::new(&ai));
+            app.manage(ai);
             app.manage(thumbnails::Thumbnails::new(
                 profile.cache.join("thumbnails"),
             ));

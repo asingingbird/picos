@@ -3,8 +3,11 @@ export type Platform = 'macos' | 'windows' | 'linux';
 
 declare global {
   interface Window {
-    /** `ai`: OCR can be downloaded here (`ai::offered`, DESIGN.md §6.8). */
-    __PICOS__?: { platform: Platform; ai: boolean };
+    /**
+     * `ai`: OCR can be downloaded here (`ai::offered`, DESIGN.md §6.8);
+     * `upscale`: AI upscale can (`upscale::offered`).
+     */
+    __PICOS__?: { platform: Platform; ai: boolean; upscale?: boolean };
   }
 }
 
@@ -17,3 +20,5 @@ export const drawsCaptionButtons = platform === 'linux';
  * processor (not Intel Macs, nor macOS before 14). Hidden entirely otherwise.
  */
 export const offersOcr = window.__PICOS__?.ai ?? false;
+/** Whether AI upscale is offered: where OCR is, for the same reason. */
+export const offersUpscale = window.__PICOS__?.upscale ?? false;

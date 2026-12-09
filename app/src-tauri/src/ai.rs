@@ -1,6 +1,7 @@
 //! Text recognition in the app (DESIGN.md §6.8, §6.9): what it needs from
 //! the model mirror, downloading that once the user agrees, reading the text
-//! of the image as it shows, and removing the download again.
+//! of the image as it shows, and removing the download again. The models
+//! folder and ONNX Runtime are shared with AI upscale (`upscale.rs`).
 //!
 //! OCR is offered only where the mirror has ONNX Runtime for this OS,
 //! processor, and macOS version ([`offered`]); the UI hides it elsewhere.
@@ -42,7 +43,7 @@ pub fn offered() -> bool {
 pub struct Ai(Arc<Inner>);
 
 struct Inner {
-    store: Store,
+    store: Arc<Store>,
     /// Stops the running download.
     cancel_download: AtomicBool,
     /// Built on first use and kept, since building it loads every model.
@@ -61,11 +62,16 @@ impl Ai {
             let _ = fs::remove_file(marker);
         }
         Self(Arc::new(Inner {
-            store,
+            store: Arc::new(store),
             cancel_download: AtomicBool::new(false),
             engine: Mutex::default(),
             reading: Mutex::new(Arc::new(AtomicBool::new(false))),
         }))
+    }
+
+    /// The models folder, which AI upscale shares.
+    pub fn store(&self) -> Arc<Store> {
+        Arc::clone(&self.0.store)
     }
 }
 
@@ -76,8 +82,7 @@ impl Inner {
         if let Some(engine) = &*engine {
             return Ok(Arc::clone(engine));
         }
-        let library = self.store.installed_files(ONNX_RUNTIME)?;
-        runtime::load(file(&library, ONNX_RUNTIME, runtime_name())?)?;
+        load_runtime(&self.store)?;
         let package = self.store.installed_files(PP_OCRV6_SMALL)?;
         let layout = self.store.installed_files(PICODET_LAYOUT)?;
         let model = |name| file(&package, PP_OCRV6_SMALL, name).map(Path::to_owned);
@@ -112,18 +117,53 @@ impl Inner {
             .take();
         self.store.delete(PP_OCRV6_SMALL)?;
         self.store.delete(PICODET_LAYOUT)?;
-        if runtime::is_loaded() {
-            fs::create_dir_all(self.store.root())?;
-            fs::write(self.store.root().join(REMOVE_RUNTIME), b"")?;
-        } else {
-            self.store.delete(ONNX_RUNTIME)?;
-        }
-        Ok(())
+        release_runtime(&self.store)
     }
 }
 
+/// Loads ONNX Runtime from the models folder, once per process.
+pub(crate) fn load_runtime(store: &Store) -> Result<(), CommandError> {
+    let library = store.installed_files(ONNX_RUNTIME)?;
+    runtime::load(file(&library, ONNX_RUNTIME, runtime_name())?)?;
+    Ok(())
+}
+
+/// Keeps ONNX Runtime that was waiting to be deleted, since a download
+/// wants it again.
+pub(crate) fn keep_runtime(store: &Store) -> std::io::Result<()> {
+    match fs::remove_file(store.root().join(REMOVE_RUNTIME)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Deletes ONNX Runtime once no model that runs on it is left on disk,
+/// whole or in part: now, or at the next launch when it is loaded.
+pub(crate) fn release_runtime(store: &Store) -> Result<(), CommandError> {
+    let used = store
+        .catalog()
+        .artifacts()
+        .iter()
+        .filter(|artifact| artifact.id != ONNX_RUNTIME)
+        .any(|artifact| {
+            store
+                .status(&artifact.id)
+                .is_ok_and(|status| !matches!(status, Status::Missing { .. }))
+        });
+    if used {
+        return Ok(());
+    }
+    if runtime::is_loaded() {
+        fs::create_dir_all(store.root())?;
+        fs::write(store.root().join(REMOVE_RUNTIME), b"")?;
+    } else {
+        store.delete(ONNX_RUNTIME)?;
+    }
+    Ok(())
+}
+
 /// The ONNX Runtime library's file name, as Microsoft ships it.
-fn runtime_name() -> &'static str {
+pub(crate) fn runtime_name() -> &'static str {
     if cfg!(windows) {
         "onnxruntime.dll"
     } else if cfg!(target_os = "macos") {
@@ -134,7 +174,7 @@ fn runtime_name() -> &'static str {
 }
 
 /// The installed file of `id` named `name`.
-fn file<'a>(files: &'a [PathBuf], id: &str, name: &str) -> Result<&'a Path, ModelError> {
+pub(crate) fn file<'a>(files: &'a [PathBuf], id: &str, name: &str) -> Result<&'a Path, ModelError> {
     files
         .iter()
         .find(|path| path.file_name().is_some_and(|file| file == name))
@@ -184,10 +224,7 @@ pub async fn ocr_download(
     let ai = Arc::clone(&ai.0);
     ai.cancel_download.store(false, Ordering::Relaxed);
     // ONNX Runtime waiting to be deleted is wanted again.
-    match fs::remove_file(ai.store.root().join(REMOVE_RUNTIME)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
+    keep_runtime(&ai.store)?;
     tauri::async_runtime::spawn_blocking(move || {
         let report = |progress| {
             let _ = on_progress.send(progress);

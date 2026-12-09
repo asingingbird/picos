@@ -112,7 +112,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 # ONNX Runtime for OCR and AI upscale (DESIGN.md §6.8, §6.9). `load-dynamic`:
 # the library is downloaded with the first model and loaded from its path,
 # never linked into picos. Pinned exactly: `ort` is a release candidate.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+# `directml` and `coreml` only add the Rust side of those execution
+# providers, which AI upscale tries first; with `load-dynamic` they link
+# nothing.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "coreml"] }
 # Model downloads (DESIGN.md §6.8). ureq: a small blocking HTTP client that
 # reads the standard proxy variables (SOCKS too) on rustls, so Linux and
 # macOS builds link no OpenSSL; the OS trust store verifies certificates.

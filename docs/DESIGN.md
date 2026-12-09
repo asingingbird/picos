@@ -670,12 +670,24 @@ sequenceDiagram
   are hidden on older or Intel Macs (decided 2026-12-08): the model catalog
   (`picos_ai::models`) has no runtime for them, and the UI then lists none
   of their actions or settings.
-- **Models:** Real-ESRGAN (BSD-3-Clause) **[verified]**. `realesr-general-x4v3`
-  (4.6 MB, fast) is the default; `RealESRGAN_x4plus` (63.9 MB) is offered as
-  higher quality. Both are published only as PyTorch `.pth` files, so a
-  script kept in the repository converts them to ONNX once, and the results
-  are added to the model mirror, with their license and a notice, when AI
-  upscale is built.
+- **Models:** Real-ESRGAN (BSD-3-Clause) **[verified]**: `realesr-general-x4v3`
+  (Fast, 4.9 MB, the default) and `RealESRGAN_x4plus` (Quality, 67.1 MB).
+  Both are published only as PyTorch `.pth` files, so
+  `tool/upscale/convert.py` downloads them (pinned by URL and SHA-256),
+  rebuilds the networks from `tool/upscale/archs.py` (Real-ESRGAN's
+  SRVGGNetCompact, BSD-3-Clause, and BasicSR's RRDBNet, Apache-2.0, copied
+  with their notices), and exports ONNX with PyTorch 2.15.0's TorchScript
+  exporter at opset 17: input `1 × 3 × H × W` RGB in 0..1, output 4H × 4W,
+  H and W free. The export is byte-for-byte the same on every run (three
+  runs), and ONNX Runtime 1.31's output differs from PyTorch's by at most
+  1.1 × 10⁻⁶ (Fast) and 6.3 × 10⁻⁶ (Quality) on a 157 × 113 crop
+  **[verified]**. The files are on the mirror at
+  `models/upscale/realesr-general-x4v3/v1/` and
+  `models/upscale/realesrgan-x4plus/v1/`, each with Real-ESRGAN's LICENSE
+  and a NOTICE of the conversion, uploaded on 2026-12-09 with buddy's mirror
+  tool, which gained a `converted` source for files a script makes
+  (`prepare --from <folder>`); both sites serve byte-identical files with
+  the catalog's SHA-256 at the pinned commits **[verified]**.
 - **Model mirror:** no model ships in the installer; each downloads on
   first use, after the user agrees, from `bcsoft/buddy-models` on ModelScope,
   the mirror the same owner's buddy app publishes: `modelscope.cn` (mainland
@@ -696,13 +708,47 @@ sequenceDiagram
   `models/<id>/<version>/`, each file renamed into place only after its hash
   matches, and a marker records the check so launch never rehashes.
   Settings → General lists the download with its size and a Download or
-  Delete button. ONNX Runtime cannot be unloaded, and Windows cannot delete
-  a library in use, so once it has loaded in this run, Delete removes the
-  models now and the runtime at the next launch.
-- **Execution:** the image is processed in overlapping tiles so memory stays
-  bounded; tiles report progress and can be cancelled. Hardware acceleration
-  (CoreML on macOS, DirectML on Windows) with CPU fallback; which execution
-  providers work with the pinned `ort` version is **[to verify]** in P5.
+  Delete button: OCR in one row, each AI upscale model in its own. ONNX
+  Runtime goes with the last model that uses it, never before; it cannot be
+  unloaded, and Windows cannot delete a library in use, so once it has
+  loaded in this run, Delete removes the models now and the runtime at the
+  next launch.
+- **Upscale with AI…** (the palette and the ⋯ menu, where OCR is offered)
+  opens a sheet: the model (Fast or Quality), the scale (2× or 4×), the size
+  it makes (refused, with Start off, past the limits Resize refuses), and,
+  when the model or the runtime is missing, the download's size. Start asks
+  where to save (`<name>-4x.png` beside the original, PNG with the image's
+  color profile), downloads what is missing, then upscales the image as it
+  shows, edits included, with a progress bar and Cancel; the result opens
+  in picos with a toast. It is not an edit step: running a model again on
+  every later edit would be far too slow. Cancel, or closing the sheet,
+  stops it within a tile's operator and writes nothing.
+- **Execution (`picos_ai::upscale`):** the model runs on 256 px tiles that
+  overlap by at least 32 px; across the middle 16 px of each overlap one
+  tile fades into the next, so a tile's outer 8 px, where the network saw
+  no neighbors, never show. Tiles are blended one row at a time into a band
+  as wide as the output and finished rows are written out, so besides the
+  output only one band and one tile are held. Tiled against one big tile,
+  Fast differs nowhere and Quality by at most 5 levels (mean 0.04) away from
+  the image edges **[verified]**. 2× is each tile's 4× result downscaled by
+  Resize's Lanczos3 (`picos_core::edit`) before blending, so the 4× image is
+  never held whole; transparency is enlarged by Lanczos3 alone, as the
+  models were trained on opaque photos. 16-bit images stay 16-bit; gray
+  ones come out RGB. Progress counts tiles; a cancel stops ONNX Runtime
+  inside the running tile (`RunOptions::terminate`), 26 ms after it was
+  asked on a 4.3 s Quality tile **[verified]**.
+- **Execution providers:** picos tries DirectML on Windows and Core ML on
+  macOS (MLProgram, all compute units, the tile shape fixed) and falls back
+  to the CPU when the library lacks the provider or it refuses the model.
+  Microsoft's CPU `onnxruntime.dll` 1.31.0 on the mirror has no DirectML
+  (its available providers lack `DmlExecutionProvider`, and it references
+  neither `DirectML.dll` nor D3D12), and Microsoft's separate DirectML
+  package stops at 1.24.4, older than the 1.31 `ort` needs **[verified]**,
+  so Windows runs on the CPU. The Apple Silicon library links
+  `CoreML.framework` **[verified]**; whether Core ML takes these models and
+  how fast it is are **[to verify]** on a Mac. On the CPU (Core i9-13900K,
+  8 threads), a 512 × 512 image takes 2.8 s to 4× with Fast and 42 s with
+  Quality; 1 MP and 4 MP times are in [p5.md](perf/p5.md).
 
 ### 6.9 OCR
 
@@ -1555,6 +1601,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Screen capture | `xcap` (a copy without the Wayland video recorder, `vendor/xcap`) | 0.9.11 | Apache-2.0 |
 | ML runtime | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
+| AI upscale models | Real-ESRGAN `realesr-general-x4v3` and `RealESRGAN_x4plus`, converted to ONNX by `tool/upscale/convert.py`, downloaded from the mirror (§6.8) | `upscale/*/v1` | BSD-3-Clause (the conversion script's RRDBNet definition: Apache-2.0) |
 | ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
 | JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
 | HEIC | The OS's decoder (§6.1) | — | — |
@@ -1579,7 +1626,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | R3 | Moving pixels through IPC freezes the UI | Benchmark in §5.4 | `picos://` protocol only, enforced in code review | All |
 | R4 | Screen capture differs per OS | macOS needs Screen Recording permission; Wayland restricts capture and window placement | Permission onboarding on macOS; desktop portal path on Wayland | P4 |
 | R5 | Annotation preview and export differ | Two SVG renderers (the webview, and `resvg` in Rust) draw one SVG; fonts and antialiasing can differ | One SVG the UI makes (§6.4); the bundled Inter in both; the `annotate` end-to-end test compares the preview with the export per shape on every OS | P3 |
-| R6 | ONNX Runtime acceleration or size disappoints | Not yet measured | `load-dynamic`; CPU fallback; measure before committing | P5 |
+| R6 | ONNX Runtime acceleration or size disappoints | **Measured 2026-12-09** ([p5.md](perf/p5.md)): the runtime adds 17.6 MB (Windows) to 45.2 MB (macOS) to the first download, outside the installer. Microsoft's Windows library has no DirectML and its DirectML package stops at 1.24, so AI upscale runs on the CPU there: on a Core i9-13900K, Fast took 2.8 s for a 512 px image and 20–38 s for 1 to 4 MP, Quality 42 s, 90–125 s for 1 MP, and 6.4 minutes for 4 MP, with up to 1.05 GB of memory. Core ML on Apple Silicon is **[to verify]** | `load-dynamic`; CPU fallback; Fast as the default, Quality offered behind a progress bar; Cancel within milliseconds | P5 |
 | R7 | HEIC and RAW bring LGPL code and HEVC patent exposure | `rawler` is LGPL-2.1 on crates.io; libheif is LGPL | **Resolved 2026-12-09:** HEIC through the OS's decoder and RAW through its embedded preview, so neither LGPL code nor an HEVC decoder ships in picos | P5 |
 | R8 | `tauri-specta` or TypeScript 7 does not work with the current tooling | **Resolved in P0:** `tauri-specta` stable targets Tauri 1; `svelte-check` rejects TypeScript 7 | Hand-written IPC types; TypeScript pinned to 6.0 | P0 |
 | R9 | Losing the updater signing key | Tauri docs: updates cannot be published to existing installs without it | Offline backup; documented recovery procedure | P6 |

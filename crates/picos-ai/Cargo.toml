@@ -12,6 +12,9 @@ publish = false
 [dependencies]
 image.workspace = true
 ort.workspace = true
+# AI upscale's 2× and its transparency are resized as Resize does it
+# (DESIGN.md §6.3, §6.8).
+picos-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 # Model downloads (DESIGN.md §6.8).

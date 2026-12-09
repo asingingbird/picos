@@ -13,6 +13,9 @@ node_modules/
 /bench-fixtures-50/
 /bench-results/
 
+# Python bytecode from tool/ scripts
+__pycache__/
+
 # Editors and OS
 .DS_Store
 Thumbs.db

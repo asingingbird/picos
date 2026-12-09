@@ -213,7 +213,7 @@ export interface ExportOptions {
  * `capture`: the OS gave no screen to capture (macOS without the Screen Recording permission).
  * `offline`: neither model mirror site could be reached. `damaged`: a download arrived with the wrong bytes.
  * `diskFull`: no room for the download. `cancelled`: the user stopped it.
- * `ocr`: ONNX Runtime or an OCR model would not load or run.
+ * `ocr`: ONNX Runtime or an OCR model would not load or run. `upscale`: the same for an AI upscale model.
  */
 export type CommandErrorKind =
   | 'unsupportedFormat'
@@ -226,6 +226,7 @@ export type CommandErrorKind =
   | 'diskFull'
   | 'cancelled'
   | 'ocr'
+  | 'upscale'
   | 'internal';
 
 const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
@@ -239,6 +240,7 @@ const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
   'diskFull',
   'cancelled',
   'ocr',
+  'upscale',
 ]);
 
 export interface CommandError {
@@ -384,6 +386,22 @@ export const api = {
   ocrCancel: () => invoke<void>('ocr_cancel'),
   /** Deletes what OCR downloaded. */
   ocrDelete: () => invoke<void>('ocr_delete'),
+  /** What is on disk of each AI upscale model and ONNX Runtime (DESIGN.md §6.8). */
+  upscaleStatus: () => invoke<UpscaleModelStatus[]>('upscale_status'),
+  /** Downloads `model` and ONNX Runtime from the model mirror, resuming a download left before. */
+  upscaleDownload: (model: UpscaleModel, onProgress: Channel<DownloadProgress>) =>
+    invoke<void>('upscale_download', { model, onProgress }),
+  /** Stops the download; it fails with `cancelled` and resumes next time. */
+  upscaleCancelDownload: () => invoke<void>('upscale_cancel_download'),
+  /** Deletes `model`, and ONNX Runtime once nothing else uses it. */
+  upscaleDelete: (model: UpscaleModel) => invoke<void>('upscale_delete', { model }),
+  /**
+   * Upscales the image `id` as it shows by `scale` with `model` and writes it to `path` as PNG;
+   * `onProgress` hears the tiles done. A newer call or `upscaleCancel` stops it with `cancelled`, writing nothing.
+   */
+  upscaleRun: (id: number, model: UpscaleModel, scale: UpscaleScale, path: string, onProgress: Channel<UpscaleProgress>) =>
+    invoke<void>('upscale_run', { id, model, scale, path, onProgress }),
+  upscaleCancel: () => invoke<void>('upscale_cancel'),
 };
 
 /** `ai::OcrStatus`: bytes on disk of everything OCR needs. */
@@ -395,6 +413,29 @@ export interface OcrStatus {
 
 /** `picos_ai::models::Progress`, over every file of a download; bytes already on disk count as done. */
 export interface DownloadProgress {
+  done: number;
+  total: number;
+}
+
+/** `picos_ai::upscale::UpscaleModel`: `realesr-general-x4v3` and `RealESRGAN_x4plus`. */
+export type UpscaleModel = 'fast' | 'quality';
+
+/** How much AI upscale enlarges. */
+export type UpscaleScale = 2 | 4;
+
+/** `upscale::UpscaleModelStatus`. */
+export interface UpscaleModelStatus {
+  model: UpscaleModel;
+  /** The model and ONNX Runtime are downloaded and verified. */
+  installed: boolean;
+  /** The model's own size in bytes. */
+  size: number;
+  /** Bytes a download still fetches, ONNX Runtime included when it is missing. */
+  remaining: number;
+}
+
+/** `picos_ai::upscale::Progress`: tiles done of all. */
+export interface UpscaleProgress {
   done: number;
   total: number;
 }

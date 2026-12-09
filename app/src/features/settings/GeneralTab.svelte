@@ -5,10 +5,13 @@
   import Slider from '../../lib/design/Slider.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
-  import { offersOcr } from '../../lib/platform';
+  import type { UpscaleModel } from '../../lib/ipc/api';
+  import { offersOcr, offersUpscale } from '../../lib/platform';
   import { settings } from '../../lib/settings.svelte';
   import { formatFileSize } from '../inspector/format';
   import { failureMessage, ocrModels } from '../ocr/ocr-models.svelte';
+  import { UPSCALE_MODELS } from '../upscale/upscale';
+  import { failureMessage as upscaleFailure, upscaleModels } from '../upscale/upscale-models.svelte';
   import Group from './Group.svelte';
   import Row from './Row.svelte';
   import { setUpdateChecks } from './updates';
@@ -26,8 +29,24 @@
       : t('settings.ocr.missing', { size: size(status.total - status.bytes) });
   });
 
+  /** What an AI upscale model's row says, as the Text recognition row does. */
+  function upscaleDetail(model: UpscaleModel): string | undefined {
+    const { downloading, failure } = upscaleModels;
+    if (downloading?.model === model) {
+      const { done, total } = downloading.progress;
+      return t('ocr.progress', { done: size(done), total: size(total) });
+    }
+    if (failure?.model === model) return t(upscaleFailure(failure.kind));
+    const status = upscaleModels.status(model);
+    if (!status) return undefined;
+    return status.installed
+      ? t('upscale.settings.installed', { size: size(status.size) })
+      : t('upscale.settings.missing', { size: size(status.remaining) });
+  }
+
   onMount(() => {
     if (offersOcr) void ocrModels.refresh().catch(() => {});
+    if (offersUpscale) void upscaleModels.refresh().catch(() => {});
   });
 
   /** Slideshow intervals the slider stops at, in seconds (2 to 60). */
@@ -80,6 +99,29 @@
         </Button>
       {/if}
     </Row>
+  </Group>
+{/if}
+
+{#if offersUpscale}
+  <Group>
+    {#each UPSCALE_MODELS as model (model)}
+      <Row id="settings-upscale-{model}" label={t(`upscale.settings.${model}`)} detail={upscaleDetail(model)}>
+        {#if upscaleModels.downloading?.model === model}
+          <Button onclick={() => upscaleModels.cancel()}>{t('upscale.cancel')}</Button>
+        {:else if upscaleModels.installed(model)}
+          <Button disabled={upscaleModels.deleting !== null} onclick={() => void upscaleModels.remove(model)}>
+            {t('upscale.settings.delete')}
+          </Button>
+        {:else}
+          <Button
+            disabled={upscaleModels.statuses.length === 0 || upscaleModels.downloading !== null}
+            onclick={() => void upscaleModels.download(model)}
+          >
+            {t('upscale.settings.download')}
+          </Button>
+        {/if}
+      </Row>
+    {/each}
   </Group>
 {/if}
 

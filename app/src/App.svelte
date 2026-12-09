@@ -40,6 +40,7 @@
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
   import { startUpdateChecks } from './features/settings/updates';
   import StitchSheet from './features/stitch/StitchSheet.svelte';
+  import UpscaleSheet from './features/upscale/UpscaleSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
   import Viewer from './features/viewer/Viewer.svelte';
@@ -115,6 +116,8 @@
   let ocrToken = 0;
   /** The sheet asking before OCR's first download. */
   let downloadingOcr = $state(false);
+  /** The AI upscale sheet (DESIGN.md §6.8). */
+  let upscaling = $state(false);
   let confirmingSave = $state(false);
   /** Save asks before replacing the file until the user says not to, for this run of picos. */
   let askBeforeSave = true;
@@ -226,6 +229,7 @@
       case 'scanQr':
       case 'pin':
       case 'recognizeText':
+      case 'upscale':
       case 'makePdf':
         return image !== null;
       case 'compare':
@@ -327,6 +331,9 @@
         return void scanClipboard();
       case 'recognizeText':
         return void recognizeText();
+      case 'upscale':
+        upscaling = true;
+        return;
       case 'createQr':
         creatingQr = true;
         return;
@@ -570,6 +577,7 @@
     'scanClipboardQr',
     'createQr',
     'recognizeText',
+    'upscale',
     'stitch',
     'makePdf',
     'batch',
@@ -1154,6 +1162,20 @@
         void viewer.refreshFolder();
       }}
       onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'))}
+    />
+  {/if}
+  {#if upscaling && image}
+    {@const file = image}
+    <UpscaleSheet
+      bind:open={upscaling}
+      image={edit?.image ?? file}
+      source={file}
+      onupscaled={(path) => {
+        showToast(t('upscale.saved', { name: fileName(path) }));
+        if (edit) finishEditing();
+        void openFrom(path, false);
+      }}
+      onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'upscale.failed'))}
     />
   {/if}
   {#if stitching}

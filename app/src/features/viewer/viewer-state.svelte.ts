@@ -3,7 +3,7 @@ import { api, errorKind, type FolderEntry, type OpenedImage } from '../../lib/ip
 /** Why nothing is shown: opening failed, or a folder has no images. */
 export type ViewerError = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'capture' | 'internal' | 'noImages';
 
-/** Why opening failed; kinds only downloads and OCR fail with read as `internal`. */
+/** Why opening failed; kinds only downloads, OCR and AI upscale fail with read as `internal`. */
 function openError(error: unknown): ViewerError {
   const kind = errorKind(error);
   switch (kind) {
@@ -12,6 +12,7 @@ function openError(error: unknown): ViewerError {
     case 'diskFull':
     case 'cancelled':
     case 'ocr':
+    case 'upscale':
       return 'internal';
     default:
       return kind;

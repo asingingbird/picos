@@ -14,14 +14,15 @@ pub const MAIN: &str = "main";
 /// this delay so the app never stays invisible.
 const SHOW_FALLBACK: Duration = Duration::from_secs(3);
 
-/// Tells the UI which OS it runs on, and whether OCR is offered here
-/// (DESIGN.md §6.8), before any of it loads, so it can pick its window
-/// chrome, keys, and actions synchronously at startup.
+/// Tells the UI which OS it runs on, and whether OCR and AI upscale are
+/// offered here (DESIGN.md §6.8), before any of it loads, so it can pick its
+/// window chrome, keys, and actions synchronously at startup.
 pub fn platform_script() -> String {
     format!(
-        "window.__PICOS__ = {{ platform: {:?}, ai: {} }};",
+        "window.__PICOS__ = {{ platform: {:?}, ai: {}, upscale: {} }};",
         std::env::consts::OS,
-        crate::ai::offered()
+        crate::ai::offered(),
+        crate::upscale::offered()
     )
 }
 

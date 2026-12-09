@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use picos_ai::models::ModelError;
 use picos_ai::ocr::OcrError;
+use picos_ai::upscale::UpscaleError;
 use picos_core::ImageInfo;
 use serde::{Serialize, Serializer};
 use tauri::State;
@@ -49,6 +50,8 @@ pub enum CommandError {
     Runtime(#[from] picos_ai::runtime::RuntimeError),
     #[error(transparent)]
     Ocr(#[from] picos_ai::ocr::OcrError),
+    #[error(transparent)]
+    Upscale(#[from] UpscaleError),
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message.
@@ -85,10 +88,20 @@ impl Serialize for CommandError {
             Self::Model(ModelError::DiskFull) => "diskFull",
             Self::Model(ModelError::NotWritable(_)) => "denied",
             Self::Model(ModelError::Io(_)) => "io",
-            Self::Model(ModelError::Cancelled) | Self::Ocr(OcrError::Cancelled) => "cancelled",
+            Self::Model(ModelError::Cancelled)
+            | Self::Ocr(OcrError::Cancelled)
+            | Self::Upscale(UpscaleError::Cancelled) => "cancelled",
             // ONNX Runtime or a model would not load or run: a damaged
             // install, or a library this system cannot load.
             Self::Runtime(_) | Self::Ocr(_) => "ocr",
+            // The same for AI upscale (DESIGN.md §6.8).
+            Self::Upscale(
+                UpscaleError::RuntimeNotLoaded
+                | UpscaleError::Model { .. }
+                | UpscaleError::Inference(_)
+                | UpscaleError::Output { .. }
+                | UpscaleError::Resize(_),
+            ) => "upscale",
             // The UI builds operations from the document's size, so one that
             // does not fit is a bug, not something the user can fix.
             Self::Task(_)
@@ -99,6 +112,8 @@ impl Serialize for CommandError {
             | Self::NotWebAddress
             | Self::NoPin
             | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_))
+            // The UI refuses sizes past the limits before it asks.
+            | Self::Upscale(UpscaleError::TooLarge { .. })
             // The UI offers only what the catalog has for this platform.
             | Self::Model(
                 ModelError::Unknown { .. }

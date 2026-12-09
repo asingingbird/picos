@@ -21,7 +21,7 @@ use std::io;
 
 pub use catalog::{
     Artifact, ArtifactFile, Availability, Catalog, Feature, ONNX_RUNTIME, PICODET_LAYOUT,
-    PP_OCRV6_SMALL, Site, Source,
+    PP_OCRV6_SMALL, REALESR_GENERAL_X4V3, REALESRGAN_X4PLUS, Site, Source,
 };
 pub use store::{DownloadReport, Progress, Status, Store};
 

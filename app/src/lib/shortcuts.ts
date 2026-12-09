@@ -11,7 +11,7 @@
  * `?` needs no `Shift`.
  */
 import type { MessageKey } from './i18n/index.svelte';
-import { isMac, offersOcr, platform } from './platform';
+import { isMac, offersOcr, offersUpscale, platform } from './platform';
 
 export type ActionId =
   | 'open'
@@ -55,6 +55,7 @@ export type ActionId =
   | 'scanClipboardQr'
   | 'createQr'
   | 'recognizeText'
+  | 'upscale'
   | 'stitch'
   | 'batch'
   | 'makePdf'
@@ -122,6 +123,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   ...(offersOcr
     ? [{ id: 'recognizeText', label: 'action.recognizeText', group: 'tools', keys: ['Mod+Shift+T'] } as const]
     : []),
+  ...(offersUpscale ? [{ id: 'upscale', label: 'action.upscale', group: 'tools', keys: [] } as const] : []),
   { id: 'stitch', label: 'action.stitch', group: 'tools', keys: [] },
   { id: 'batch', label: 'action.batch', group: 'tools', keys: [] },
   { id: 'makePdf', label: 'action.makePdf', group: 'tools', keys: [] },

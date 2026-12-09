@@ -20,19 +20,27 @@ pub const ONNX_RUNTIME: &str = "runtime/onnxruntime";
 pub const PP_OCRV6_SMALL: &str = "ocr/pp-ocrv6-small";
 /// PicoDet layout detection, which groups OCR lines into blocks.
 pub const PICODET_LAYOUT: &str = "ocr/picodet-layout";
+/// Real-ESRGAN's `realesr-general-x4v3` in ONNX, AI upscale's fast model
+/// (DESIGN.md §6.8).
+pub const REALESR_GENERAL_X4V3: &str = "upscale/realesr-general-x4v3";
+/// Real-ESRGAN's `RealESRGAN_x4plus` in ONNX, AI upscale's quality model.
+pub const REALESRGAN_X4PLUS: &str = "upscale/realesrgan-x4plus";
 
 /// A feature that needs downloaded artifacts before it can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Feature {
     /// Text recognition (DESIGN.md §6.9).
     Ocr,
+    /// AI upscale (DESIGN.md §6.8), with either of its models.
+    Upscale,
 }
 
 impl Feature {
-    /// The ids of the artifacts the feature needs, all of them.
+    /// The ids of the artifacts the feature uses, all of them.
     pub fn artifacts(self) -> &'static [&'static str] {
         match self {
             Feature::Ocr => &[ONNX_RUNTIME, PP_OCRV6_SMALL, PICODET_LAYOUT],
+            Feature::Upscale => &[ONNX_RUNTIME, REALESR_GENERAL_X4V3, REALESRGAN_X4PLUS],
         }
     }
 }
@@ -223,6 +231,12 @@ const PIN_RUNTIME: Pin = Pin {
     ai: "33bd00ace22beb9666c41119ade5881febc67d26",
 };
 
+/// The commits that hold the Real-ESRGAN models, uploaded 2026-12-09.
+const PIN_UPSCALE: Pin = Pin {
+    cn: "fd6ba3d816594799e49c43e61407ea4e0efedcd2",
+    ai: "e55bbf98ef23a0736359bbed7076c029b5da8c65",
+};
+
 struct StaticFile {
     name: &'static str,
     size: u64,
@@ -238,7 +252,7 @@ struct StaticArtifact {
     files: &'static [StaticFile],
 }
 
-const PUBLISHED: [StaticArtifact; 2] = [
+const PUBLISHED: [StaticArtifact; 4] = [
     StaticArtifact {
         id: PP_OCRV6_SMALL,
         version: "v1",
@@ -283,7 +297,50 @@ const PUBLISHED: [StaticArtifact; 2] = [
             sha256: "25b1f27ec56aa932a48f30cbd6293c358a156280f4b20b0a973bab210c39f62c",
         }],
     },
+    StaticArtifact {
+        id: REALESR_GENERAL_X4V3,
+        version: "v1",
+        license: "BSD-3-Clause",
+        pin: PIN_UPSCALE,
+        files: &[
+            StaticFile {
+                name: "realesr-general-x4v3.onnx",
+                size: 4_866_418,
+                sha256: "5518a106453e751655edc12f208973207ab8355d0cafc1816b8a9041b01810dd",
+            },
+            REAL_ESRGAN_LICENSE,
+            REAL_ESRGAN_NOTICE,
+        ],
+    },
+    StaticArtifact {
+        id: REALESRGAN_X4PLUS,
+        version: "v1",
+        license: "BSD-3-Clause",
+        pin: PIN_UPSCALE,
+        files: &[
+            StaticFile {
+                name: "RealESRGAN_x4plus.onnx",
+                size: 67_051_640,
+                sha256: "bf63beab74f7be18123d07f47e686367ff44d4b937fb0555d561fce10f1c468d",
+            },
+            REAL_ESRGAN_LICENSE,
+            REAL_ESRGAN_NOTICE,
+        ],
+    },
 ];
+
+/// Real-ESRGAN's BSD-3-Clause license and the notice of the conversion,
+/// installed beside each model as the runtime installs Microsoft's.
+const REAL_ESRGAN_LICENSE: StaticFile = StaticFile {
+    name: "LICENSE",
+    size: 1_519,
+    sha256: "4a699ec4863d96a91fc265948a0c90033f7e8735d515524dcf3444736406e0c2",
+};
+const REAL_ESRGAN_NOTICE: StaticFile = StaticFile {
+    name: "NOTICE",
+    size: 1_766,
+    sha256: "e5aee0689ac49550f06f2b5aeca5c278437ad4a5ea2adb2128a71d5f1953de3d",
+};
 
 /// ONNX Runtime 1.31.0 as Microsoft builds it, one library per platform,
 /// named as Microsoft ships it (DESIGN.md §6.8). Each sits at
