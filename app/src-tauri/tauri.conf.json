@@ -106,6 +106,94 @@
         "mimeType": "image/avif",
         "role": "Viewer",
         "rank": "Alternate"
+      },
+      {
+        "ext": ["jxl"],
+        "name": "picos.jxl",
+        "description": "JPEG XL image",
+        "mimeType": "image/jxl",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["dng"],
+        "name": "picos.dng",
+        "description": "DNG raw image",
+        "mimeType": "image/x-adobe-dng",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["cr2"],
+        "name": "picos.cr2",
+        "description": "Canon raw image",
+        "mimeType": "image/x-canon-cr2",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["cr3"],
+        "name": "picos.cr3",
+        "description": "Canon raw image",
+        "mimeType": "image/x-canon-cr3",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["nef"],
+        "name": "picos.nef",
+        "description": "Nikon raw image",
+        "mimeType": "image/x-nikon-nef",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["arw"],
+        "name": "picos.arw",
+        "description": "Sony raw image",
+        "mimeType": "image/x-sony-arw",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["orf"],
+        "name": "picos.orf",
+        "description": "Olympus raw image",
+        "mimeType": "image/x-olympus-orf",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["rw2"],
+        "name": "picos.rw2",
+        "description": "Panasonic raw image",
+        "mimeType": "image/x-panasonic-rw2",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["pef"],
+        "name": "picos.pef",
+        "description": "Pentax raw image",
+        "mimeType": "image/x-pentax-pef",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["srw"],
+        "name": "picos.srw",
+        "description": "Samsung raw image",
+        "mimeType": "image/x-samsung-srw",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["raf"],
+        "name": "picos.raf",
+        "description": "Fujifilm raw image",
+        "mimeType": "image/x-fuji-raf",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ],
     "linux": {

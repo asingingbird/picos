@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use image::ImageError;
-use image::error::DecodingError;
+use image::error::{DecodingError, ImageFormatHint};
 use img_parts::jpeg::{Jpeg, JpegSegment, markers};
 use img_parts::png::Png;
 use img_parts::riff::RiffContent;
@@ -178,7 +178,9 @@ fn take_apart(data: Vec<u8>, options: ScrubOptions) -> Result<TakenApart> {
         | ImageFormat::Bmp
         | ImageFormat::Ico
         | ImageFormat::Tiff
-        | ImageFormat::Avif => Err(Error::ScrubUnsupported(format)),
+        | ImageFormat::Avif
+        | ImageFormat::Jxl
+        | ImageFormat::Raw(_) => Err(Error::ScrubUnsupported(format)),
     }
 }
 
@@ -625,7 +627,9 @@ fn clip(text: &str) -> Option<String> {
 /// A container `img-parts` could not read: the file is damaged.
 fn damaged(format: ImageFormat, error: img_parts::Error) -> Error {
     Error::Decode(ImageError::Decoding(DecodingError::new(
-        format.to_image_format().into(),
+        format
+            .to_image_format()
+            .map_or(ImageFormatHint::Unknown, ImageFormatHint::Exact),
         error.to_string(),
     )))
 }

@@ -43,6 +43,9 @@ image = { version = "0.25.10", default-features = false, features = [
 # copies, and the EXIF orientation of JPEGs turned without re-encoding.
 img-parts = "0.4.2"
 jpeg-decoder = "0.3.2"
+# JPEG XL (DESIGN.md §6.1). `moxcms` renders lossy images into their own
+# ICC profile: the version picos-core already uses.
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["rayon", "moxcms"] }
 kamadak-exif = "0.6.2"
 # The PDF objects printpdf builds, written with the header version and
 # I/O errors picos needs (DESIGN.md §6.10): printpdf's own version.

@@ -2,6 +2,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::raw;
+
 /// Image formats picos can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -14,10 +16,100 @@ pub enum ImageFormat {
     Ico,
     Tiff,
     Avif,
+    /// JPEG XL.
+    Jxl,
+    /// A camera RAW file, shown through the JPEG preview it embeds.
+    /// Serializes as the RAW format alone, e.g. `"cr3"`.
+    #[serde(untagged)]
+    Raw(RawFormat),
+}
+
+/// Camera RAW formats, which picos shows through their embedded preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RawFormat {
+    /// Adobe's Digital Negative, written by many makes.
+    Dng,
+    /// Canon, until 2018.
+    Cr2,
+    /// Canon, since 2018: ISO base media, not TIFF.
+    Cr3,
+    /// Nikon.
+    Nef,
+    /// Sony.
+    Arw,
+    /// Olympus and OM System.
+    Orf,
+    /// Panasonic.
+    Rw2,
+    /// Pentax.
+    Pef,
+    /// Samsung.
+    Srw,
+    /// Fujifilm: its own header, then a JPEG and the sensor data.
+    Raf,
+}
+
+impl RawFormat {
+    pub const ALL: [Self; 10] = [
+        Self::Dng,
+        Self::Cr2,
+        Self::Cr3,
+        Self::Nef,
+        Self::Arw,
+        Self::Orf,
+        Self::Rw2,
+        Self::Pef,
+        Self::Srw,
+        Self::Raf,
+    ];
+
+    /// The lowercase file extension of this format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Dng => "dng",
+            Self::Cr2 => "cr2",
+            Self::Cr3 => "cr3",
+            Self::Nef => "nef",
+            Self::Arw => "arw",
+            Self::Orf => "orf",
+            Self::Rw2 => "rw2",
+            Self::Pef => "pef",
+            Self::Srw => "srw",
+            Self::Raf => "raf",
+        }
+    }
+
+    /// The type freedesktop.org's shared MIME database gives the format.
+    fn mime_type(self) -> &'static str {
+        match self {
+            Self::Dng => "image/x-adobe-dng",
+            Self::Cr2 => "image/x-canon-cr2",
+            Self::Cr3 => "image/x-canon-cr3",
+            Self::Nef => "image/x-nikon-nef",
+            Self::Arw => "image/x-sony-arw",
+            Self::Orf => "image/x-olympus-orf",
+            Self::Rw2 => "image/x-panasonic-rw2",
+            Self::Pef => "image/x-pentax-pef",
+            Self::Srw => "image/x-samsung-srw",
+            Self::Raf => "image/x-fuji-raf",
+        }
+    }
+
+    /// Whether files of this format start like any TIFF file, so that only
+    /// their extension (or, for DNG and CR2, a tag or a marker) tells them
+    /// apart from one. ORF and RW2 change TIFF's magic number; RAF and CR3
+    /// are not TIFF.
+    fn tiff_magic(self) -> bool {
+        matches!(
+            self,
+            Self::Dng | Self::Cr2 | Self::Nef | Self::Arw | Self::Pef | Self::Srw
+        )
+    }
 }
 
 impl ImageFormat {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 19] = [
         Self::Jpeg,
         Self::Png,
         Self::Gif,
@@ -26,6 +118,17 @@ impl ImageFormat {
         Self::Ico,
         Self::Tiff,
         Self::Avif,
+        Self::Jxl,
+        Self::Raw(RawFormat::Dng),
+        Self::Raw(RawFormat::Cr2),
+        Self::Raw(RawFormat::Cr3),
+        Self::Raw(RawFormat::Nef),
+        Self::Raw(RawFormat::Arw),
+        Self::Raw(RawFormat::Orf),
+        Self::Raw(RawFormat::Rw2),
+        Self::Raw(RawFormat::Pef),
+        Self::Raw(RawFormat::Srw),
+        Self::Raw(RawFormat::Raf),
     ];
 
     /// Lowercase file extensions for this format.
@@ -39,6 +142,17 @@ impl ImageFormat {
             Self::Ico => &["ico"],
             Self::Tiff => &["tif", "tiff"],
             Self::Avif => &["avif"],
+            Self::Jxl => &["jxl"],
+            Self::Raw(RawFormat::Dng) => &["dng"],
+            Self::Raw(RawFormat::Cr2) => &["cr2"],
+            Self::Raw(RawFormat::Cr3) => &["cr3"],
+            Self::Raw(RawFormat::Nef) => &["nef"],
+            Self::Raw(RawFormat::Arw) => &["arw"],
+            Self::Raw(RawFormat::Orf) => &["orf"],
+            Self::Raw(RawFormat::Rw2) => &["rw2"],
+            Self::Raw(RawFormat::Pef) => &["pef"],
+            Self::Raw(RawFormat::Srw) => &["srw"],
+            Self::Raw(RawFormat::Raf) => &["raf"],
         }
     }
 
@@ -58,11 +172,30 @@ impl ImageFormat {
     }
 
     /// Detects the format from the first bytes of a file. The extension is
-    /// deliberately not consulted: a mislabeled file is decoded as what it is.
+    /// deliberately not consulted: a mislabeled file is decoded as what it
+    /// is. A RAW file that starts like any TIFF (NEF, ARW, PEF, SRW, and
+    /// DNGs whose first directory lies past `header`) is detected as TIFF;
+    /// [`ImageFormat::detect_named`] tells those apart by their name.
     pub fn detect(header: &[u8]) -> Option<Self> {
+        if let Some(format) = detect_own(header) {
+            return Some(format);
+        }
         image::guess_format(header)
             .ok()
             .and_then(Self::from_image_format)
+    }
+
+    /// Detects the format of the file named `path` from its first bytes,
+    /// as [`ImageFormat::detect`] does, except that a TIFF named as a RAW
+    /// format that starts like any TIFF is taken as that RAW format.
+    pub fn detect_named(header: &[u8], path: &Path) -> Option<Self> {
+        match Self::detect(header)? {
+            Self::Tiff => match Self::from_path(path) {
+                Some(Self::Raw(raw)) if raw.tiff_magic() => Some(Self::Raw(raw)),
+                _ => Some(Self::Tiff),
+            },
+            format => Some(format),
+        }
     }
 
     pub fn mime_type(self) -> &'static str {
@@ -75,6 +208,8 @@ impl ImageFormat {
             Self::Ico => "image/x-icon",
             Self::Tiff => "image/tiff",
             Self::Avif => "image/avif",
+            Self::Jxl => "image/jxl",
+            Self::Raw(raw) => raw.mime_type(),
         }
     }
 
@@ -82,19 +217,25 @@ impl ImageFormat {
     /// WebKitGTK) decodes this format in an `<img>` element. Other formats
     /// are decoded in Rust before display.
     pub fn webview_native(self) -> bool {
-        !matches!(self, Self::Tiff | Self::Avif)
+        matches!(
+            self,
+            Self::Jpeg | Self::Png | Self::Gif | Self::Webp | Self::Bmp | Self::Ico
+        )
     }
 
-    pub(crate) fn to_image_format(self) -> image::ImageFormat {
+    /// The `image` crate's name for this format; `None` for the formats
+    /// it does not decode (JPEG XL and RAW).
+    pub(crate) fn to_image_format(self) -> Option<image::ImageFormat> {
         match self {
-            Self::Jpeg => image::ImageFormat::Jpeg,
-            Self::Png => image::ImageFormat::Png,
-            Self::Gif => image::ImageFormat::Gif,
-            Self::Webp => image::ImageFormat::WebP,
-            Self::Bmp => image::ImageFormat::Bmp,
-            Self::Ico => image::ImageFormat::Ico,
-            Self::Tiff => image::ImageFormat::Tiff,
-            Self::Avif => image::ImageFormat::Avif,
+            Self::Jpeg => Some(image::ImageFormat::Jpeg),
+            Self::Png => Some(image::ImageFormat::Png),
+            Self::Gif => Some(image::ImageFormat::Gif),
+            Self::Webp => Some(image::ImageFormat::WebP),
+            Self::Bmp => Some(image::ImageFormat::Bmp),
+            Self::Ico => Some(image::ImageFormat::Ico),
+            Self::Tiff => Some(image::ImageFormat::Tiff),
+            Self::Avif => Some(image::ImageFormat::Avif),
+            Self::Jxl | Self::Raw(_) => None,
         }
     }
 
@@ -111,6 +252,36 @@ impl ImageFormat {
             _ => None,
         }
     }
+}
+
+/// The formats `image::guess_format` does not know, and the RAW formats
+/// that would otherwise pass for TIFF but say what they are: CR2 by its
+/// marker after the TIFF header, DNG by its version tag.
+fn detect_own(header: &[u8]) -> Option<ImageFormat> {
+    // A bare codestream, or the container's signature box.
+    if header.starts_with(&[0xFF, 0x0A]) || header.starts_with(b"\0\0\0\x0CJXL \x0D\x0A\x87\x0A") {
+        return Some(ImageFormat::Jxl);
+    }
+    if header.get(4..8) == Some(b"ftyp".as_slice()) && header.get(8..12) == Some(b"crx ".as_slice())
+    {
+        return Some(ImageFormat::Raw(RawFormat::Cr3));
+    }
+    if header.starts_with(b"FUJIFILMCCD-RAW ") {
+        return Some(ImageFormat::Raw(RawFormat::Raf));
+    }
+    // TIFF with Olympus's or Panasonic's own magic numbers.
+    for magic in [b"IIRO", b"IIRS", b"MMOR"] {
+        if header.starts_with(magic) {
+            return Some(ImageFormat::Raw(RawFormat::Orf));
+        }
+    }
+    if header.starts_with(b"IIU\0") {
+        return Some(ImageFormat::Raw(RawFormat::Rw2));
+    }
+    if header.starts_with(b"II*\0") && header.get(8..11) == Some(b"CR\x02".as_slice()) {
+        return Some(ImageFormat::Raw(RawFormat::Cr2));
+    }
+    raw::is_dng(header).then_some(ImageFormat::Raw(RawFormat::Dng))
 }
 
 /// Every file extension picos can open, lowercase.
@@ -134,6 +305,27 @@ mod tests {
             Some(ImageFormat::Webp)
         );
         assert_eq!(ImageFormat::from_path(Path::new("no_extension")), None);
+        assert_eq!(
+            ImageFormat::from_path(Path::new("IMG_0001.CR3")),
+            Some(ImageFormat::Raw(RawFormat::Cr3))
+        );
+        assert_eq!(ImageFormat::from_extension("jxl"), Some(ImageFormat::Jxl));
+    }
+
+    #[test]
+    fn every_extension_names_one_format() {
+        let extensions: Vec<_> = supported_extensions().collect();
+        let mut unique = extensions.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), extensions.len());
+        for raw in RawFormat::ALL {
+            assert!(extensions.contains(&raw.extension()), "{raw:?}");
+            assert_eq!(
+                ImageFormat::from_extension(raw.extension()),
+                Some(ImageFormat::Raw(raw))
+            );
+        }
     }
 
     #[test]
@@ -152,12 +344,85 @@ mod tests {
     }
 
     #[test]
+    fn new_formats_are_detected_by_their_signatures() {
+        let detect = ImageFormat::detect;
+        assert_eq!(detect(b"\xff\x0a\xfa\x7f"), Some(ImageFormat::Jxl));
+        assert_eq!(
+            detect(b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a\0\0\0\x14ftypjxl "),
+            Some(ImageFormat::Jxl)
+        );
+        // ISO base media that picos does not open: HEIC, and a QuickTime
+        // movie.
+        assert_eq!(detect(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"), None);
+        assert_eq!(detect(b"\0\0\0\x14ftypqt  \0\0\0\0qt  "), None);
+        assert_eq!(
+            detect(b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom"),
+            Some(ImageFormat::Raw(RawFormat::Cr3))
+        );
+        assert_eq!(
+            detect(b"FUJIFILMCCD-RAW 0201FF389201"),
+            Some(ImageFormat::Raw(RawFormat::Raf))
+        );
+        assert_eq!(
+            detect(b"IIRO\x08\0\0\0"),
+            Some(ImageFormat::Raw(RawFormat::Orf))
+        );
+        assert_eq!(
+            detect(b"MMOR\0\0\0\x08"),
+            Some(ImageFormat::Raw(RawFormat::Orf))
+        );
+        assert_eq!(
+            detect(b"IIU\0\x18\0\0\0"),
+            Some(ImageFormat::Raw(RawFormat::Rw2))
+        );
+        assert_eq!(
+            detect(b"II*\0\x10\0\0\0CR\x02\0"),
+            Some(ImageFormat::Raw(RawFormat::Cr2))
+        );
+        assert_eq!(detect(b"II*\0\x08\0\0\0\0\0"), Some(ImageFormat::Tiff));
+    }
+
+    #[test]
+    fn tiff_raw_formats_are_told_apart_by_name() {
+        let tiff = b"II*\0\x08\0\0\0\0\0\0\0\0\0";
+        let named = |name: &str| ImageFormat::detect_named(tiff, Path::new(name));
+        assert_eq!(
+            named("DSC_0001.NEF"),
+            Some(ImageFormat::Raw(RawFormat::Nef))
+        );
+        assert_eq!(named("a.arw"), Some(ImageFormat::Raw(RawFormat::Arw)));
+        assert_eq!(named("a.pef"), Some(ImageFormat::Raw(RawFormat::Pef)));
+        assert_eq!(named("a.srw"), Some(ImageFormat::Raw(RawFormat::Srw)));
+        assert_eq!(named("a.dng"), Some(ImageFormat::Raw(RawFormat::Dng)));
+        assert_eq!(named("scan.tif"), Some(ImageFormat::Tiff));
+        // A RAW name does not make other content RAW.
+        let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF";
+        assert_eq!(
+            ImageFormat::detect_named(jpeg, Path::new("a.nef")),
+            Some(ImageFormat::Jpeg)
+        );
+        // ORF's own magic number says what it is, whatever the name.
+        assert_eq!(
+            ImageFormat::detect_named(b"IIRO\x08\0\0\0", Path::new("a.tif")),
+            Some(ImageFormat::Raw(RawFormat::Orf))
+        );
+    }
+
+    #[test]
+    fn formats_serialize_as_their_names() {
+        let names: Vec<_> = [ImageFormat::Jxl, ImageFormat::Raw(RawFormat::Cr3)]
+            .iter()
+            .map(|format| serde_json::to_string(format).unwrap())
+            .collect();
+        assert_eq!(names, [r#""jxl""#, r#""cr3""#]);
+    }
+
+    #[test]
     fn every_format_round_trips_through_image_crate() {
         for format in ImageFormat::ALL {
-            assert_eq!(
-                ImageFormat::from_image_format(format.to_image_format()),
-                Some(format)
-            );
+            if let Some(image_format) = format.to_image_format() {
+                assert_eq!(ImageFormat::from_image_format(image_format), Some(format));
+            }
         }
     }
 }

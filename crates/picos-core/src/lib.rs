@@ -16,15 +16,17 @@ pub mod export;
 pub mod folder;
 pub mod format;
 mod icc;
+mod jxl;
 pub mod metadata;
 pub mod pdf;
 pub mod probe;
 pub mod qr;
+mod raw;
 pub mod render;
 pub mod scrub;
 pub mod stitch;
 pub mod tiles;
 
 pub use error::{Error, Result};
-pub use format::ImageFormat;
+pub use format::{ImageFormat, RawFormat};
 pub use probe::{ImageInfo, probe_file};

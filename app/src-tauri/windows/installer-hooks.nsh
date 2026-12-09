@@ -26,6 +26,17 @@
   !insertmacro ${MACRO} "tif" "picos.tiff"
   !insertmacro ${MACRO} "tiff" "picos.tiff"
   !insertmacro ${MACRO} "avif" "picos.avif"
+  !insertmacro ${MACRO} "jxl" "picos.jxl"
+  !insertmacro ${MACRO} "dng" "picos.dng"
+  !insertmacro ${MACRO} "cr2" "picos.cr2"
+  !insertmacro ${MACRO} "cr3" "picos.cr3"
+  !insertmacro ${MACRO} "nef" "picos.nef"
+  !insertmacro ${MACRO} "arw" "picos.arw"
+  !insertmacro ${MACRO} "orf" "picos.orf"
+  !insertmacro ${MACRO} "rw2" "picos.rw2"
+  !insertmacro ${MACRO} "pef" "picos.pef"
+  !insertmacro ${MACRO} "srw" "picos.srw"
+  !insertmacro ${MACRO} "raf" "picos.raf"
 !macroend
 
 ; After installing: give the extension back the class it had (none, when

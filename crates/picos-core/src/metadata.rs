@@ -3,15 +3,17 @@
 
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek};
+use std::io::{self, BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use exif::{DateTime, Exif, In, Tag, Value};
+use image::codecs::jpeg::JpegDecoder;
 use image::{ExtendedColorType, ImageDecoder};
 use serde::Serialize;
 
-use crate::{Error, ImageFormat, Result, animation, avif, icc};
+use crate::format::RawFormat;
+use crate::{Error, ImageFormat, Result, animation, avif, icc, jxl, raw};
 
 /// Everything picos reports about an image file besides its pixels.
 /// Serializes to `ImageMetadata` in `app/src/lib/ipc/api.ts`.
@@ -99,12 +101,14 @@ pub struct GpsPosition {
 }
 
 /// Reads the metadata of the image file at `path`. Pixels are not decoded;
-/// GIF and WebP files are walked once to count their frames.
+/// GIF and WebP files are walked once to count their frames. A RAW file's
+/// layout and profile are its preview's; its EXIF is its own.
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let file = File::open(path)?;
     let modified_ms = file.metadata()?.modified().ok().map(unix_ms);
     let mut reader = BufReader::new(file);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
 
     let frames = match format {
         ImageFormat::Gif => animation::gif_frame_count(&mut reader, u32::MAX)?.max(1),
@@ -112,16 +116,13 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
         _ => 1,
     };
     reader.rewind()?;
-    let exif = if carries_exif(format) {
-        read_exif(&mut reader)?.as_ref().and_then(summarize)
-    } else {
-        None
-    };
+    let exif = exif_of(format, &mut reader)?.as_ref().and_then(summarize);
     reader.rewind()?;
-    let (color_type, bit_depth, color_profile) = if format == ImageFormat::Avif {
-        avif_layout(&avif::read_all(reader)?)?
-    } else {
-        decoder_layout(format, reader)?
+    let (color_type, bit_depth, color_profile) = match format {
+        ImageFormat::Avif => avif_layout(&avif::read_all(reader)?)?,
+        ImageFormat::Jxl => jxl_layout(jxl::read_header(reader)?),
+        ImageFormat::Raw(raw) => preview_layout(reader, raw)?,
+        _ => decoder_layout(format, reader)?,
     };
 
     Ok(Metadata {
@@ -176,6 +177,37 @@ fn avif_layout(data: &[u8]) -> Result<(ColorType, u8, Option<String>)> {
     Ok((color_type, header.bit_depth, color_profile))
 }
 
+/// Color type, bits per channel, and color space description of the JPEG
+/// XL file `header` describes.
+fn jxl_layout(header: jxl::Header) -> (ColorType, u8, Option<String>) {
+    let color_type = match (header.cmyk, header.gray, header.alpha) {
+        (true, ..) => ColorType::Cmyk,
+        (false, true, false) => ColorType::Gray,
+        (false, true, true) => ColorType::GrayAlpha,
+        (false, false, false) => ColorType::Rgb,
+        (false, false, true) => ColorType::Rgba,
+    };
+    (color_type, header.bit_depth, header.color_profile)
+}
+
+/// Color type, bits per channel, and profile description of the preview
+/// picos shows for the RAW file `reader` holds.
+fn preview_layout(
+    mut reader: BufReader<File>,
+    format: RawFormat,
+) -> Result<(ColorType, u8, Option<String>)> {
+    let preview = raw::find_preview(&mut reader, format)?;
+    let jpeg = raw::read_preview(&mut reader, &preview)?;
+    let (color_type, bit_depth) =
+        jpeg_layout(&mut Cursor::new(&jpeg))?.unwrap_or((ColorType::Rgb, 8));
+    let color_profile = JpegDecoder::new(Cursor::new(&jpeg))?
+        .icc_profile()
+        .ok()
+        .flatten()
+        .and_then(|profile| icc::profile_description(&profile));
+    Ok((color_type, bit_depth, color_profile))
+}
+
 fn unix_ms(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
@@ -193,6 +225,30 @@ fn carries_exif(format: ImageFormat) -> bool {
             | ImageFormat::Webp
             | ImageFormat::Avif
     )
+}
+
+/// The EXIF data of the file of `format` that `reader` starts with: from
+/// the container through `kamadak-exif`, from a JPEG XL file's `Exif` box,
+/// or as [`raw::exif`] gathers it from a RAW file. Only I/O errors are
+/// errors.
+fn exif_of(format: ImageFormat, reader: &mut BufReader<File>) -> Result<Option<Exif>> {
+    let tiff = match format {
+        ImageFormat::Jxl => match jxl::read_embedded(&mut *reader) {
+            Ok(embedded) => embedded.exif,
+            Err(error @ Error::Io(_)) => return Err(error),
+            Err(_) => None,
+        },
+        ImageFormat::Raw(raw) => raw::exif(reader, raw)?,
+        format if carries_exif(format) => return read_exif(reader),
+        _ => None,
+    };
+    Ok(tiff.and_then(
+        |tiff| match exif::Reader::new().continue_on_error(true).read_raw(tiff) {
+            Ok(exif) => Some(exif),
+            Err(exif::Error::PartialResult(partial)) => Some(partial.into_inner().0),
+            Err(_) => None,
+        },
+    ))
 }
 
 /// The EXIF data of the file `reader` starts with. Fields that parse
@@ -355,11 +411,9 @@ fn date_taken(exif: &Exif) -> Option<String> {
 /// Only I/O errors are errors.
 pub(crate) fn day_taken(path: &Path) -> Result<Option<String>> {
     let mut reader = BufReader::new(File::open(path)?);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
-    if !carries_exif(format) {
-        return Ok(None);
-    }
-    let taken = read_exif(&mut reader)?.as_ref().and_then(date_taken);
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
+    let taken = exif_of(format, &mut reader)?.as_ref().and_then(date_taken);
     Ok(taken.and_then(|taken| taken.split_once('T').map(|(day, _)| day.to_owned())))
 }
 
@@ -685,5 +739,41 @@ mod tests {
 
         let metadata = metadata_of("alpha.avif", ALPHA).unwrap();
         assert_eq!(metadata.color_type, ColorType::Rgba);
+    }
+
+    #[test]
+    fn reports_jxl_layout_and_exif() {
+        use crate::jxl::tests::{QUADRANTS_ROTATED, SWAPPED};
+
+        let metadata = metadata_of("turned.jxl", QUADRANTS_ROTATED).unwrap();
+        assert_eq!(
+            (metadata.color_type, metadata.bit_depth),
+            (ColorType::Rgb, 8)
+        );
+        assert_eq!(metadata.color_profile, None);
+        assert_eq!(metadata.exif.unwrap().make.as_deref(), Some("picos"));
+        let metadata = metadata_of("swapped.jxl", SWAPPED).unwrap();
+        assert_eq!(
+            metadata.color_profile.as_deref(),
+            Some("picos red-blue swap")
+        );
+    }
+
+    #[test]
+    fn reports_the_raw_files_exif_and_its_previews_layout() {
+        use crate::raw::tests::{cr3, orf};
+
+        let metadata = metadata_of("P1010001.ORF", &orf()).unwrap();
+        assert_eq!(
+            (metadata.color_type, metadata.bit_depth),
+            (ColorType::Rgb, 8)
+        );
+        let exif = metadata.exif.unwrap();
+        assert_eq!(exif.make.as_deref(), Some("OLYMPUS IMAGING CORP."));
+        assert_eq!(exif.exposure_time, Some(1.0 / 250.0));
+
+        let exif = metadata_of("IMG_0001.CR3", &cr3()).unwrap().exif.unwrap();
+        assert_eq!(exif.make.as_deref(), Some("Canon"));
+        assert_eq!(exif.exposure_time, Some(1.0 / 125.0));
     }
 }

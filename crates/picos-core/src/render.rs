@@ -2,11 +2,11 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek};
 use std::path::Path;
 
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
-use image::codecs::jpeg::JpegEncoder;
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::codecs::png::{self, PngEncoder};
 use image::metadata::Orientation;
 use image::{
@@ -14,7 +14,8 @@ use image::{
 };
 use jpeg_decoder::PixelFormat;
 
-use crate::{Error, ImageFormat, Result, avif, icc};
+use crate::format::RawFormat;
+use crate::{Error, ImageFormat, Result, avif, icc, jxl, raw};
 
 /// How a rendition is encoded for the webview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,18 +59,30 @@ pub const DISPLAY_JPEG_QUALITY: u8 = 90;
 pub const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 
 /// Decodes `path` into pixels with its orientation applied, and reads its
-/// color profile. The format is detected from the content, not the name.
+/// color profile. The format is detected from the content, not the name,
+/// except for RAW files that start like any TIFF
+/// ([`ImageFormat::detect_named`]). A RAW file decodes to its largest
+/// embedded JPEG preview.
 pub fn decode_file(path: &Path) -> Result<Decoded> {
     let mut reader = BufReader::new(File::open(path)?);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
-    if format == ImageFormat::Avif {
-        let data = avif::read_all(reader)?;
-        return Ok(Decoded {
-            image: avif::decode(&data)?,
-            icc_profile: avif::icc_profile(&data)
-                .filter(|profile| icc::describes_rgb(profile))
-                .map(<[u8]>::to_vec),
-        });
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
+    match format {
+        ImageFormat::Avif => {
+            let data = avif::read_all(reader)?;
+            return Ok(Decoded {
+                image: avif::decode(&data)?,
+                icc_profile: avif::icc_profile(&data)
+                    .filter(|profile| icc::describes_rgb(profile))
+                    .map(<[u8]>::to_vec),
+            });
+        }
+        ImageFormat::Jxl => {
+            let (image, icc_profile) = jxl::decode(reader)?;
+            return Ok(Decoded { image, icc_profile });
+        }
+        ImageFormat::Raw(raw) => return decode_preview(&mut reader, raw),
+        _ => {}
     }
     let (mut decoder, icc_profile) = open_decoder(reader, format)?;
     let orientation = decoder.orientation()?;
@@ -79,19 +92,37 @@ pub fn decode_file(path: &Path) -> Result<Decoded> {
     Ok(Decoded { image, icc_profile })
 }
 
-/// A decoder for the image file `reader` holds (not AVIF), and the ICC
-/// profile the file embeds: a TIFF's read directly (`icc::tiff_profile`),
-/// any other by the decoder. A damaged profile counts as none.
+/// Decodes the preview [`raw::find_preview`] picks in the RAW file
+/// `reader` holds, turned as the RAW file says.
+fn decode_preview<R: Read + Seek>(reader: &mut R, format: RawFormat) -> Result<Decoded> {
+    let preview = raw::find_preview(reader, format)?;
+    let jpeg = raw::read_preview(reader, &preview)?;
+    let mut decoder = JpegDecoder::new(Cursor::new(jpeg))?;
+    let icc_profile = decoder
+        .icc_profile()
+        .ok()
+        .flatten()
+        .filter(|profile| icc::describes_rgb(profile));
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(preview.orientation);
+    Ok(Decoded { image, icc_profile })
+}
+
+/// A decoder for the image file `reader` holds (not AVIF, JPEG XL, or
+/// RAW), and the ICC profile the file embeds: a TIFF's read directly
+/// (`icc::tiff_profile`), any other by the decoder. A damaged profile
+/// counts as none.
 pub(crate) fn open_decoder(
     mut reader: BufReader<File>,
     format: ImageFormat,
 ) -> Result<(impl ImageDecoder, Option<Vec<u8>>)> {
+    let image_format = format.to_image_format().ok_or(Error::UnsupportedFormat)?;
     let tiff = if format == ImageFormat::Tiff {
         Some(icc::tiff_profile(&mut reader)?)
     } else {
         None
     };
-    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
+    let mut decoder = ImageReader::with_format(reader, image_format).into_decoder()?;
     let profile = match tiff {
         Some(profile) => profile,
         None => decoder.icc_profile().ok().flatten(),
@@ -249,20 +280,36 @@ pub fn render_thumbnail(path: &Path, side: u32) -> Result<Encoded> {
     encode(&image, icc_profile.as_deref(), encoding)
 }
 
-/// Decodes the 8-bit gray or color JPEG at `path` at the smallest DCT scale
-/// (1/8, 1/4, 1/2, or full) whose size still covers its fit inside
-/// `side` × `side`, then fits it and applies its orientation. A 24 MP
-/// photo's thumbnail is then decoded into about 1 MB of pixels instead of
-/// 72 MB, faster for baseline JPEGs and about 10 % slower for progressive
-/// ones (docs/perf/p1.md, "Thumbnails at reduced scale"). `None`
-/// for any other file, which takes the full path instead: other formats,
-/// JPEGs whose pixels are not 8-bit gray or RGB (CMYK, or more than 8
-/// bits), and JPEGs jpeg-decoder fails on.
+/// Decodes the 8-bit gray or color JPEG at `path`, or the preview of the
+/// RAW file at `path`, at the smallest DCT scale (1/8, 1/4, 1/2, or full)
+/// whose size still covers its fit inside `side` × `side`, then fits it
+/// and applies its orientation. A 24 MP photo's thumbnail is then decoded
+/// into about 1 MB of pixels instead of 72 MB, faster for baseline JPEGs
+/// and about 10 % slower for progressive ones (docs/perf/p1.md,
+/// "Thumbnails at reduced scale"). `None` for any other file, which takes
+/// the full path instead: other formats, JPEGs whose pixels are not 8-bit
+/// gray or RGB (CMYK, or more than 8 bits), and JPEGs jpeg-decoder fails
+/// on.
 fn decode_jpeg_reduced(path: &Path, side: u32) -> Result<Option<Decoded>> {
     let mut reader = BufReader::new(File::open(path)?);
-    if ImageFormat::detect(reader.fill_buf()?) != Some(ImageFormat::Jpeg) {
-        return Ok(None);
+    match ImageFormat::detect_named(reader.fill_buf()?, path) {
+        Some(ImageFormat::Jpeg) => jpeg_reduced(reader, side, None),
+        Some(ImageFormat::Raw(raw)) => {
+            let preview = raw::find_preview(&mut reader, raw)?;
+            let jpeg = raw::read_preview(&mut reader, &preview)?;
+            jpeg_reduced(Cursor::new(jpeg), side, Some(preview.orientation))
+        }
+        _ => Ok(None),
     }
+}
+
+/// [`decode_jpeg_reduced`] for the JPEG `reader` holds, turned by
+/// `orientation` when given, else by its own EXIF orientation.
+fn jpeg_reduced(
+    reader: impl Read,
+    side: u32,
+    orientation: Option<Orientation>,
+) -> Result<Option<Decoded>> {
     let mut decoder = jpeg_decoder::Decoder::new(reader);
     let Some(info) = decoder.read_info().ok().and_then(|()| decoder.info()) else {
         return Ok(None);
@@ -310,10 +357,12 @@ fn decode_jpeg_reduced(path: &Path, side: u32) -> Result<Option<Decoded>> {
     } else {
         resize(&image, fitted_width, fitted_height)?
     };
-    let orientation = decoder
-        .exif_data()
-        .and_then(Orientation::from_exif_chunk)
-        .unwrap_or(Orientation::NoTransforms);
+    let orientation = orientation.unwrap_or_else(|| {
+        decoder
+            .exif_data()
+            .and_then(Orientation::from_exif_chunk)
+            .unwrap_or(Orientation::NoTransforms)
+    });
     image.apply_orientation(orientation);
     let icc_profile = decoder
         .icc_profile()
@@ -540,5 +589,72 @@ pub(crate) mod tests {
         let thumbnail = render_thumbnail(&path, 16).unwrap();
         assert_eq!(thumbnail.mime_type, "image/png");
         assert_eq!((thumbnail.width, thumbnail.height), (16, 16));
+    }
+
+    /// The dominant channel at each corner of `image`: top-left, top-right,
+    /// bottom-left, bottom-right.
+    fn corners(image: &DynamicImage) -> String {
+        let image = image.to_rgb8();
+        let (right, bottom) = (image.width() - 1, image.height() - 1);
+        [(0, 0), (right, 0), (0, bottom), (right, bottom)]
+            .into_iter()
+            .map(|(x, y)| match image.get_pixel(x, y).0 {
+                [r, g, b] if r > 180 && g < 80 && b < 80 => 'r',
+                [r, g, b] if g > 180 && r < 80 && b < 80 => 'g',
+                [r, g, b] if b > 180 && r < 80 && g < 80 => 'b',
+                _ => '?',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn raw_files_show_their_preview_upright() {
+        use crate::raw::tests::{cr3, nef};
+
+        let dir = tempfile::tempdir().unwrap();
+        // Stored with red at the top left and turned a quarter clockwise:
+        // red at the top right, lime at the bottom left.
+        let path = dir.path().join("DSC_0001.NEF");
+        std::fs::write(&path, nef()).unwrap();
+        let decoded = decode_file(&path).unwrap();
+        assert_eq!((decoded.image.width(), decoded.image.height()), (48, 64));
+        assert_eq!(corners(&decoded.image), "brgb");
+
+        // The thumbnail takes the reduced-scale path with the RAW's own
+        // orientation, which its preview does not carry.
+        let thumbnail = render_thumbnail(&path, 32).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (24, 32));
+        let thumbnail = image::load_from_memory(&thumbnail.bytes).unwrap();
+        assert_eq!(corners(&thumbnail), "brgb");
+
+        // Upside down.
+        let path = dir.path().join("IMG_0001.CR3");
+        std::fs::write(&path, cr3()).unwrap();
+        let decoded = decode_file(&path).unwrap();
+        assert_eq!(corners(&decoded.image), "gbbr");
+    }
+
+    #[test]
+    fn jxl_renders_upright_with_its_profile() {
+        use crate::jxl::tests::{QUADRANTS_ROTATED, SWAPPED};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("turned.jxl");
+        std::fs::write(&path, QUADRANTS_ROTATED).unwrap();
+        let thumbnail = render_thumbnail(&path, 32).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (24, 32));
+        let thumbnail = image::load_from_memory(&thumbnail.bytes).unwrap();
+        assert_eq!(corners(&thumbnail), "brgb");
+
+        // Renditions carry the profile, which the webview applies.
+        let path = dir.path().join("swapped.jxl");
+        std::fs::write(&path, SWAPPED).unwrap();
+        let encoded = render_file(&path, 8, 8, None).unwrap();
+        let mut decoder = JpegDecoder::new(Cursor::new(&encoded.bytes)).unwrap();
+        let profile = decoder.icc_profile().unwrap().unwrap();
+        assert_eq!(
+            icc::profile_description(&profile).as_deref(),
+            Some("picos red-blue swap")
+        );
     }
 }

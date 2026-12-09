@@ -20,6 +20,7 @@ flate2.workspace = true
 image.workspace = true
 img-parts.workspace = true
 jpeg-decoder.workspace = true
+jxl-oxide.workspace = true
 kamadak-exif.workspace = true
 lopdf.workspace = true
 moxcms.workspace = true

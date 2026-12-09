@@ -478,7 +478,8 @@ struct Embedded {
 /// [`dct_components`] takes as its own bytes, anything else decoded.
 fn embed(path: &Path) -> Result<Embedded> {
     let mut reader = BufReader::new(File::open(path)?);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
     if format == ImageFormat::Jpeg {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes)?;

@@ -25,6 +25,12 @@ pub enum Error {
     #[error("invalid edit: {0}")]
     InvalidEdit(&'static str),
 
+    /// A RAW file without a JPEG preview picos can show: picos displays
+    /// RAW files through the preview the camera embeds and does not decode
+    /// sensor data (DESIGN.md §6.1).
+    #[error("this RAW file has no preview picos can show")]
+    NoPreview,
+
     /// Remove Metadata was asked of a format whose container picos does
     /// not rewrite; it would have to encode the pixels again.
     #[error("picos cannot remove metadata from {0:?} files")]

@@ -118,6 +118,8 @@ export const zhCN: Messages = {
   'inspector.copyright': '版权',
   'inspector.software': '软件',
   'inspector.kindValue': '{format} 图像',
+  'format.rawPreview': '{format}（预览）',
+  'format.noPreview': '这个 RAW 文件没有 picos 能显示的预览。picos 通过相机内嵌的预览显示 RAW 文件。',
   'inspector.dimensionsValue': '{size}（{pixels}）',
   'inspector.megapixels': '{value} 万像素',
   'inspector.seconds': '{value} 秒',

@@ -190,7 +190,9 @@
       (size.width * view.scale > viewport.width + 0.5 ||
         size.height * view.scale > viewport.height + 0.5),
   );
-  const errorKey = $derived<MessageKey>(`error.${viewer.error ?? 'decode'}`);
+  const errorKey = $derived<MessageKey>(
+    viewer.error === 'noPreview' ? 'format.noPreview' : `error.${viewer.error ?? 'decode'}`,
+  );
 
   $effect(() => {
     const observer = new ResizeObserver(([entry]) => {

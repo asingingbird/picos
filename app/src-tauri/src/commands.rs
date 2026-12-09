@@ -82,6 +82,8 @@ impl Serialize for CommandError {
             // permission) or has no monitor to give.
             Self::Capture(_) => "capture",
             Self::Core(picos_core::Error::Decode(_) | picos_core::Error::Resize(_)) => "decode",
+            // A RAW file with no preview picos can show (DESIGN.md §6.1).
+            Self::Core(picos_core::Error::NoPreview) => "noPreview",
             // Downloading models (DESIGN.md §6.8).
             Self::Model(ModelError::Offline { .. }) => "offline",
             Self::Model(ModelError::Damaged { .. }) => "damaged",

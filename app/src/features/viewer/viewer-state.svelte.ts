@@ -1,7 +1,15 @@
 import { api, errorKind, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
 
 /** Why nothing is shown: opening failed, or a folder has no images. */
-export type ViewerError = 'unsupportedFormat' | 'io' | 'denied' | 'decode' | 'capture' | 'internal' | 'noImages';
+export type ViewerError =
+  | 'unsupportedFormat'
+  | 'io'
+  | 'denied'
+  | 'decode'
+  | 'capture'
+  | 'noPreview'
+  | 'internal'
+  | 'noImages';
 
 /** Why opening failed; kinds only downloads, OCR and AI upscale fail with read as `internal`. */
 function openError(error: unknown): ViewerError {

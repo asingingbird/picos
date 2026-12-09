@@ -116,6 +116,8 @@ export const en = {
   'inspector.copyright': 'Copyright',
   'inspector.software': 'Software',
   'inspector.kindValue': '{format} image',
+  'format.rawPreview': '{format} (preview)',
+  'format.noPreview': 'This RAW file has no preview picos can show. picos shows RAW files through the preview the camera embeds.',
   'inspector.dimensionsValue': '{size} ({pixels})',
   'inspector.megapixels': '{value} MP',
   'inspector.seconds': '{value} s',

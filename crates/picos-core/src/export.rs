@@ -25,7 +25,7 @@ use img_parts::{Bytes, ImageEXIF};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::Op;
-use crate::{Error, ImageFormat, Result};
+use crate::{Error, ImageFormat, Result, jxl, raw};
 
 /// Formats picos writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +56,12 @@ impl ExportFormat {
             ImageFormat::Png => Some(Self::Png),
             ImageFormat::Webp => Some(Self::Webp),
             ImageFormat::Tiff => Some(Self::Tiff),
-            ImageFormat::Gif | ImageFormat::Bmp | ImageFormat::Ico | ImageFormat::Avif => None,
+            ImageFormat::Gif
+            | ImageFormat::Bmp
+            | ImageFormat::Ico
+            | ImageFormat::Avif
+            | ImageFormat::Jxl
+            | ImageFormat::Raw(_) => None,
         }
     }
 
@@ -90,15 +95,31 @@ pub struct Embedded {
 }
 
 /// The EXIF and XMP of the file at `path`. Formats picos cannot read them
-/// from (AVIF, and EXIF in TIFF, BMP, ICO) have none.
+/// from (AVIF, XMP in RAW, and EXIF in TIFF, BMP, ICO) have none.
+/// A RAW file's EXIF is written out again as `raw::exif` says, without
+/// what only describes the RAW file itself.
 pub fn read_embedded(path: &Path) -> Result<Embedded> {
     let mut reader = BufReader::new(File::open(path)?);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
-    if format == ImageFormat::Avif {
-        return Ok(Embedded::default());
-    }
-    let mut decoder = ImageReader::with_format(reader, format.to_image_format()).into_decoder()?;
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
     // Damaged metadata costs only the metadata, not the copy.
+    match format {
+        ImageFormat::Avif => return Ok(Embedded::default()),
+        ImageFormat::Jxl => {
+            return match jxl::read_embedded(reader) {
+                Err(error @ Error::Io(_)) => Err(error),
+                embedded => Ok(embedded.unwrap_or_default()),
+            };
+        }
+        ImageFormat::Raw(raw) => {
+            let exif = raw::exif(&mut reader, raw)?;
+            return Ok(Embedded { exif, xmp: None });
+        }
+        _ => {}
+    }
+    let image_format = format.to_image_format().ok_or(Error::UnsupportedFormat)?;
+    let mut decoder = ImageReader::with_format(reader, image_format).into_decoder()?;
+    // The decoder's errors, too.
     Ok(Embedded {
         exif: decoder.exif_metadata().ok().flatten(),
         xmp: decoder.xmp_metadata().ok().flatten(),
@@ -784,6 +805,43 @@ mod tests {
         .unwrap();
         let (copied, profile) = read_back(dir.path(), &tiff);
         assert_eq!((copied.exif, profile.as_ref()), (None, Some(&icc)));
+    }
+
+    #[test]
+    fn raw_previews_export_with_the_raws_exif_and_are_never_saved_over() {
+        use crate::format::RawFormat;
+        use crate::raw::tests::orf;
+
+        for format in [ImageFormat::Jxl, ImageFormat::Raw(RawFormat::Orf)] {
+            assert_eq!(ExportFormat::for_saving(format), None, "{format:?}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("P1010001.ORF");
+        std::fs::write(&path, orf()).unwrap();
+        let decoded = decode_file(&path).unwrap();
+        let embedded = read_embedded(&path).unwrap();
+        let options = ExportOptions {
+            format: ExportFormat::Png,
+            quality: 90,
+            keep_metadata: true,
+        };
+        let bytes = encode(&decoded.image, None, &embedded, options).unwrap();
+        let (copied, _) = read_back(dir.path(), &bytes);
+        assert_eq!(
+            image::load_from_memory(&bytes).unwrap().dimensions(),
+            (36, 24)
+        );
+        let exif = exif::Reader::new().read_raw(copied.exif.unwrap()).unwrap();
+        let make = exif.get_field(exif::Tag::Make, exif::In::PRIMARY).unwrap();
+        assert_eq!(
+            make.display_value().to_string(),
+            "\"OLYMPUS IMAGING CORP.\""
+        );
+        assert!(
+            exif.get_field(exif::Tag::MakerNote, exif::In::PRIMARY)
+                .is_none()
+        );
     }
 
     #[test]

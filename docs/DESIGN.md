@@ -259,7 +259,7 @@ sequenceDiagram
    `image_metadata` command, read only when the panel is open.
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
    PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
-   else (TIFF, AVIF, and later HEIC, RAW, JPEG XL) is decoded in Rust and
+   else (TIFF, AVIF, JPEG XL, RAW, and later HEIC) is decoded in Rust and
    served as a fast-compression PNG. AVIF is decoded in Rust on every OS
    (`avif-decode` over `rav1d`): WKWebView (macOS 27.2) and WebView2 (158)
    decode it, but Ubuntu 22.04's WebKitGTK is built without it **[verified,
@@ -388,9 +388,9 @@ sequenceDiagram
 | JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO, SVG | Webview (Rust for thumbnails and edits) | P1 |
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
-| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0) | P5 |
-| HEIC / HEIF | The OS's own decoder: ImageIO on macOS, WIC with Microsoft's HEIF and HEVC extensions on Windows, libheif where Linux has it installed; none ships in picos (decided 2026-12-09) | P5 |
-| RAW (display only) | The full-size JPEG preview the camera embeds, read in Rust; no sensor decoding (decided 2026-12-09) | P5 |
+| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes | P5 |
+| HEIC / HEIF | The OS's own decoder: ImageIO on macOS, WIC with Microsoft's HEIF and HEVC extensions on Windows, libheif where Linux has it installed; none ships in picos (decided 2026-12-09). **Not built yet:** picos does not list or open HEIC/HEIF files | P5 |
+| RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over | P5 |
 
 ### 6.2 Editing model
 
@@ -1699,8 +1699,8 @@ Latest stable versions and licenses as published on crates.io and npm on
 | OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
 | AI upscale models | Real-ESRGAN `realesr-general-x4v3` and `RealESRGAN_x4plus`, converted to ONNX by `tool/upscale/convert.py`, downloaded from the mirror (§6.8) | `upscale/*/v1` | BSD-3-Clause (the conversion script's RRDBNet definition: Apache-2.0) |
 | ONNX Runtime | Microsoft's release library, loaded at run time (§6.8) | 1.31.0 | MIT |
-| JPEG XL | `jxl-oxide` | 0.12.6 | MIT OR Apache-2.0 |
-| HEIC | The OS's decoder (§6.1) | — | — |
+| JPEG XL | `jxl-oxide` (features `rayon`, `moxcms`) | 0.12.6 | MIT OR Apache-2.0 |
+| HEIC | The OS's decoder (§6.1); not built yet | — | — |
 | RAW | The embedded preview, read by picos (§6.1) | — | — |
 | PDF (§6.10) | `printpdf` (no default features), `lopdf`, `flate2` | 0.13.1, 0.47.0, 1.1.11 | MIT AND BSD-3-Clause; MIT; MIT OR Apache-2.0 |
 | Trash | `trash` | 5.4.0 | MIT |

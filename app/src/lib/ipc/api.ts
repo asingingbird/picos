@@ -5,7 +5,10 @@
  */
 import { invoke, type Channel } from '@tauri-apps/api/core';
 
-export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif';
+/** Camera RAW formats, which picos shows through the preview the camera embeds. */
+export type RawFormat = 'dng' | 'cr2' | 'cr3' | 'nef' | 'arw' | 'orf' | 'rw2' | 'pef' | 'srw' | 'raf';
+
+export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif' | 'jxl' | RawFormat;
 
 export interface ImageInfo {
   format: ImageFormat;
@@ -214,6 +217,7 @@ export interface ExportOptions {
  * `offline`: neither model mirror site could be reached. `damaged`: a download arrived with the wrong bytes.
  * `diskFull`: no room for the download. `cancelled`: the user stopped it.
  * `ocr`: ONNX Runtime or an OCR model would not load or run. `upscale`: the same for an AI upscale model.
+ * `noPreview`: a RAW file without a preview picos can show (picos does not decode sensor data).
  */
 export type CommandErrorKind =
   | 'unsupportedFormat'
@@ -227,6 +231,7 @@ export type CommandErrorKind =
   | 'cancelled'
   | 'ocr'
   | 'upscale'
+  | 'noPreview'
   | 'internal';
 
 const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
@@ -241,6 +246,7 @@ const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
   'cancelled',
   'ocr',
   'upscale',
+  'noPreview',
 ]);
 
 export interface CommandError {

@@ -11,6 +11,7 @@ import type {
   ImageFormat,
   ImageMetadata,
   OpenedImage,
+  RawFormat,
 } from '../../lib/ipc/api';
 
 /** Looks up a message in the current language (`t` from `lib/i18n`). */
@@ -48,7 +49,40 @@ const FORMAT_NAMES: Record<ImageFormat, string> = {
   ico: 'ICO',
   tiff: 'TIFF',
   avif: 'AVIF',
+  jxl: 'JPEG XL',
+  dng: 'DNG',
+  cr2: 'Canon CR2',
+  cr3: 'Canon CR3',
+  nef: 'Nikon NEF',
+  arw: 'Sony ARW',
+  orf: 'Olympus ORF',
+  rw2: 'Panasonic RW2',
+  pef: 'Pentax PEF',
+  srw: 'Samsung SRW',
+  raf: 'Fujifilm RAF',
 };
+
+/** RAW formats, which show the preview the camera embeds and say so in their kind. */
+const RAW_FORMATS: Record<RawFormat, true> = {
+  dng: true,
+  cr2: true,
+  cr3: true,
+  nef: true,
+  arw: true,
+  orf: true,
+  rw2: true,
+  pef: true,
+  srw: true,
+  raf: true,
+};
+
+/** The info panel's kind of a file: `JPEG image`, `Canon CR3 (preview)`. */
+export function formatKind(format: ImageFormat, t: Translate): string {
+  const name = FORMAT_NAMES[format];
+  return Object.hasOwn(RAW_FORMATS, format)
+    ? t('format.rawPreview', { format: name })
+    : t('inspector.kindValue', { format: name });
+}
 
 /** Decimal units and the fraction digits macOS's Finder shows for each. */
 const SIZE_UNITS: readonly (readonly [unit: string, digits: number])[] = [
@@ -335,7 +369,7 @@ export function inspectorSections(
   const modified = metadata?.modifiedMs ?? null;
   add('file', 'inspector.file', [
     ['inspector.name', image.name],
-    ['inspector.kind', t('inspector.kindValue', { format: FORMAT_NAMES[info.format] })],
+    ['inspector.kind', formatKind(info.format, t)],
     ['inspector.dimensions', formatDimensions(info.width, info.height, locale, t)],
     ['inspector.size', formatFileSize(info.fileSize, locale)],
     ['inspector.modified', modified === null ? null : formatDateTime(modified, locale)],

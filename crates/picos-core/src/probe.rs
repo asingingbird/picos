@@ -6,7 +6,7 @@ use image::ImageDecoder;
 use image::metadata::Orientation;
 use serde::Serialize;
 
-use crate::{Error, ImageFormat, Result, animation, avif, icc};
+use crate::{Error, ImageFormat, Result, animation, avif, icc, jxl, raw};
 
 /// What picos knows about an image before decoding its pixels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -18,7 +18,8 @@ pub struct ImageInfo {
     /// Height in pixels as displayed, after applying the EXIF orientation.
     pub height: u32,
     /// Orientation as an EXIF value, 1 (none) to 8. For AVIF, the
-    /// equivalent of its rotation and mirroring properties.
+    /// equivalent of its rotation and mirroring properties; for a RAW file,
+    /// the orientation it records for its preview.
     pub orientation: u8,
     pub file_size: u64,
     /// A GIF with two or more frames, or a WebP with an animation.
@@ -47,23 +48,44 @@ impl ImageInfo {
 }
 
 /// Reads the format, dimensions, orientation, and color profile of an image
-/// file without decoding its pixels.
+/// file without decoding its pixels. A RAW file is described by the JPEG
+/// preview picos shows for it (`raw::find_preview`).
 pub fn probe_file(path: &Path) -> Result<ImageInfo> {
     let file = File::open(path)?;
     let file_size = file.metadata()?.len();
     let mut reader = BufReader::new(file);
-    let format = ImageFormat::detect(reader.fill_buf()?).ok_or(Error::UnsupportedFormat)?;
+    let format =
+        ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
     let animated = is_animated(format, &mut reader)?;
 
-    let (orientation, (stored_width, stored_height), icc_profile) = if format == ImageFormat::Avif {
-        let data = avif::read_all(reader)?;
-        let header = avif::read_header(&data)?;
-        let profile = avif::icc_profile(&data).is_some_and(icc::describes_rgb);
-        (header.orientation, (header.width, header.height), profile)
-    } else {
-        let (mut decoder, profile) = crate::render::open_decoder(reader, format)?;
-        let profile = profile.is_some_and(|profile| icc::describes_rgb(&profile));
-        (decoder.orientation()?, decoder.dimensions(), profile)
+    let (orientation, (stored_width, stored_height), icc_profile) = match format {
+        ImageFormat::Avif => {
+            let data = avif::read_all(reader)?;
+            let header = avif::read_header(&data)?;
+            let profile = avif::icc_profile(&data).is_some_and(icc::describes_rgb);
+            (header.orientation, (header.width, header.height), profile)
+        }
+        ImageFormat::Jxl => {
+            // `jxl-oxide` reports the upright size.
+            let header = jxl::read_header(reader)?;
+            let upright = (header.width, header.height);
+            let stored = if swaps_axes(header.orientation) {
+                (upright.1, upright.0)
+            } else {
+                upright
+            };
+            (header.orientation, stored, header.icc_profile)
+        }
+        ImageFormat::Raw(raw) => {
+            let preview = raw::find_preview(&mut reader, raw)?;
+            let stored = (preview.width, preview.height);
+            (preview.orientation, stored, preview.icc_profile)
+        }
+        _ => {
+            let (mut decoder, profile) = crate::render::open_decoder(reader, format)?;
+            let profile = profile.is_some_and(|profile| icc::describes_rgb(&profile));
+            (decoder.orientation()?, decoder.dimensions(), profile)
+        }
     };
     let (width, height) = if swaps_axes(orientation) {
         (stored_height, stored_width)
@@ -237,6 +259,35 @@ pub(crate) mod tests {
         let info = probe_bytes("mislabeled.jpg", QUADRANTS).unwrap();
         assert_eq!(info.format, ImageFormat::Avif);
         assert_eq!((info.width, info.height, info.orientation), (64, 48, 1));
+    }
+
+    #[test]
+    fn jxl_is_probed_with_its_orientation() {
+        use crate::jxl::tests::{QUADRANTS_ROTATED, SWAPPED};
+
+        let info = probe_bytes("turned.jxl", QUADRANTS_ROTATED).unwrap();
+        assert_eq!(info.format, ImageFormat::Jxl);
+        assert_eq!((info.width, info.height, info.orientation), (48, 64, 6));
+        assert!(!info.icc_profile && !info.webview_native());
+        let info = probe_bytes("mislabeled.png", SWAPPED).unwrap();
+        assert_eq!((info.format, info.icc_profile), (ImageFormat::Jxl, true));
+    }
+
+    #[test]
+    fn raw_is_probed_through_its_preview() {
+        use crate::format::RawFormat;
+        use crate::raw::tests::{cr3, dng, nef};
+
+        // The preview is stored 64 × 48 and turned a quarter.
+        let info = probe_bytes("DSC_0001.NEF", &nef()).unwrap();
+        assert_eq!(info.format, ImageFormat::Raw(RawFormat::Nef));
+        assert_eq!((info.width, info.height, info.orientation), (48, 64, 6));
+        assert!(!info.webview_native());
+        let info = probe_bytes("IMG_0001.CR3", &cr3()).unwrap();
+        assert_eq!(info.format, ImageFormat::Raw(RawFormat::Cr3));
+        assert_eq!((info.width, info.height, info.orientation), (64, 48, 3));
+        let error = probe_bytes("sensor-only.dng", &dng(false)).unwrap_err();
+        assert!(matches!(error, Error::NoPreview), "{error:?}");
     }
 
     #[test]

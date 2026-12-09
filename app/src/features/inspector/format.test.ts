@@ -15,6 +15,7 @@ import {
   formatExposureBias,
   formatFileSize,
   formatFocalLength,
+  formatKind,
   formatLatitude,
   formatLongitude,
   formatShutter,
@@ -39,6 +40,16 @@ const zhT = translator('zh-CN');
 function plain(text: string | null): string | null {
   return text?.replace(/\u202f/g, ' ') ?? null;
 }
+
+describe('formatKind', () => {
+  it('names RAW files as the preview picos shows', () => {
+    expect(formatKind('jpeg', enT)).toBe('JPEG image');
+    expect(formatKind('jxl', enT)).toBe('JPEG XL image');
+    expect(formatKind('cr3', enT)).toBe('Canon CR3 (preview)');
+    expect(formatKind('cr3', zhT)).toBe('Canon CR3（预览）');
+    expect(formatKind('raf', enT)).toBe('Fujifilm RAF (preview)');
+  });
+});
 
 describe('formatFileSize', () => {
   it('counts bytes below a kilobyte', () => {
