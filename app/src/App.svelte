@@ -34,6 +34,7 @@
   import PdfSheet from './features/pdf/PdfSheet.svelte';
   import QrCreateSheet from './features/qr/QrCreateSheet.svelte';
   import QrScanSheet from './features/qr/QrScanSheet.svelte';
+  import ScrubSheet from './features/scrub/ScrubSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
   import { startUpdateChecks } from './features/settings/updates';
   import StitchSheet from './features/stitch/StitchSheet.svelte';
@@ -94,6 +95,8 @@
   let makingPdf = $state(false);
   /** The Batch Convert sheet (DESIGN.md §6.10). */
   let batching = $state(false);
+  /** The Remove Metadata sheet (DESIGN.md §6.10). */
+  let scrubbing = $state(false);
   let creatingQr = $state(false);
   /** The codes the last scan found, which the results sheet lists. */
   let scanned = $state<QrFound[]>([]);
@@ -191,6 +194,7 @@
       case 'last':
       case 'slideshow':
         return edit === null && viewer.entries.length > 1;
+      case 'removeMetadata':
       case 'trash':
         return edit === null && image !== null;
       case 'save':
@@ -305,6 +309,9 @@
         return;
       case 'save':
         return askToSave();
+      case 'removeMetadata':
+        scrubbing = true;
+        return;
       case 'screenshot':
         return void startCapture('screenshot');
       case 'scanScreenQr':
@@ -519,6 +526,7 @@
     'edit',
     'export',
     'save',
+    'removeMetadata',
     'scanQr',
     'scanScreenQr',
     'scanClipboardQr',
@@ -1139,6 +1147,26 @@
   {/if}
   {#if batching}
     <BatchSheet bind:open={batching} entries={viewer.entries} onwritten={() => void viewer.refreshFolder()} />
+  {/if}
+  {#if scrubbing && image}
+    {@const file = image}
+    <ScrubSheet
+      bind:open={scrubbing}
+      image={file}
+      oncopied={(path) => {
+        showToast(t('scrub.saved', { name: fileName(path) }));
+        void openFrom(path, false);
+      }}
+      onremoved={() => {
+        showToast(t('scrub.removedFrom', { name: file.name }));
+        // The file is a new version now, which the info panel describes afresh.
+        void viewer.openFile(file.path);
+      }}
+      onfailed={(error, original) => {
+        const denied = errorKind(error) === 'denied';
+        showToast(t(denied ? (original ? 'toast.saveDenied' : 'toast.exportDenied') : 'scrub.failed'));
+      }}
+    />
   {/if}
   {#if creatingQr}
     <QrCreateSheet

@@ -47,6 +47,7 @@ export type ActionId =
   | 'annotate'
   | 'export'
   | 'save'
+  | 'removeMetadata'
   | 'screenshot'
   | 'scanQr'
   | 'scanScreenQr'
@@ -108,6 +109,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'annotate', label: 'action.annotate', group: 'edit', keys: ['A'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
+  { id: 'removeMetadata', label: 'action.removeMetadata', group: 'file', keys: [] },
   { id: 'screenshot', label: 'action.screenshot', group: 'tools', keys: ['Mod+Shift+X'] },
   { id: 'scanQr', label: 'action.scanQr', group: 'tools', keys: [] },
   { id: 'scanScreenQr', label: 'action.scanScreenQr', group: 'tools', keys: [] },

@@ -320,6 +320,12 @@ export const api = {
   batchCancel: () => invoke<void>('batch_cancel'),
   /** Shows the last run's results in the file manager. */
   batchReveal: () => invoke<void>('batch_reveal'),
+  /** What the file behind image `id` holds besides its pixels (DESIGN.md §6.10). */
+  scrubReport: (id: number) => invoke<ScrubReport>('scrub_report', { id }),
+  /** Writes the file behind image `id` without its metadata to `path`; `unsupportedFormat` for formats picos cannot rewrite. */
+  scrubCopy: (id: number, path: string, options: ScrubOptions) => invoke<void>('scrub_copy', { id, path, options }),
+  /** Replaces the file behind image `id` with itself without its metadata. */
+  scrubOriginal: (id: number, options: ScrubOptions) => invoke<void>('scrub_original', { id, options }),
   /** Every code in the image `id` as it shows (DESIGN.md §6.6). */
   qrScan: (id: number) => invoke<QrFound[]>('qr_scan', { id }),
   /** Every code in the image on the clipboard; none when it holds no image. */
@@ -585,6 +591,39 @@ export interface BatchSummary {
   /** Each file's outcome in order; null for files a cancel left unstarted. */
   outcomes: (BatchOutcome | null)[];
   cancelled: boolean;
+}
+
+/** What a copy without metadata keeps (`picos_core::scrub::ScrubOptions`). */
+export interface ScrubOptions {
+  keepColorProfile: boolean;
+  /** Only the EXIF orientation, when it turns or mirrors the image. */
+  keepOrientation: boolean;
+}
+
+/** A JPEG comment or a PNG text chunk. */
+export interface ScrubComment {
+  /** The PNG keyword, such as `Description`; null for a JPEG comment. */
+  keyword: string | null;
+  /** At most 200 characters; null when empty or compressed. */
+  text: string | null;
+}
+
+/** What a file holds besides its pixels (`picos_core::scrub::ScrubReport`). */
+export interface ScrubReport {
+  /** Whether picos can remove metadata from this format (JPEG, PNG, WebP); the rest is empty otherwise. */
+  supported: boolean;
+  /** EXIF data, unless it holds only the orientation `orientation` reports; its fields may all be absent. */
+  exif: ExifSummary | null;
+  xmp: boolean;
+  iptc: boolean;
+  comments: ScrubComment[];
+  /** Further images or other data after the image. */
+  trailer: boolean;
+  /** Other blocks picos does not name. */
+  other: number;
+  colorProfile: { description: string | null } | null;
+  /** The EXIF orientation, 2 to 8, when it turns or mirrors the image. */
+  orientation: number | null;
 }
 
 /** A window on a captured monitor, in pixels of its frame (`capture.rs`). */

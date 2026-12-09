@@ -278,7 +278,7 @@ fn read_byte<R: BufRead>(reader: &mut R) -> io::Result<u8> {
 }
 
 /// The fields of `exif` the info panel shows; `None` when it has none.
-fn summarize(exif: &Exif) -> Option<ExifSummary> {
+pub(crate) fn summarize(exif: &Exif) -> Option<ExifSummary> {
     let value_of = |tag| exif.get_field(tag, In::PRIMARY).map(|field| &field.value);
     let text_of = |tag| value_of(tag).and_then(text);
     let positive_of = |tag| value_of(tag).and_then(number).filter(|&value| value > 0.0);

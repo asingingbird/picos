@@ -1,3 +1,5 @@
+use crate::ImageFormat;
+
 /// Errors returned by `picos-core`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,6 +24,11 @@ pub enum Error {
     /// An editing operation that cannot apply to the image it is given.
     #[error("invalid edit: {0}")]
     InvalidEdit(&'static str),
+
+    /// Remove Metadata was asked of a format whose container picos does
+    /// not rewrite; it would have to encode the pixels again.
+    #[error("picos cannot remove metadata from {0:?} files")]
+    ScrubUnsupported(ImageFormat),
 }
 
 impl From<fast_image_resize::ResizeError> for Error {

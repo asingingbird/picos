@@ -60,9 +60,10 @@ impl Serialize for CommandError {
             message: String,
         }
         let kind = match self {
-            Self::Core(picos_core::Error::UnsupportedFormat) | Self::NotWritable(_) => {
-                "unsupportedFormat"
-            }
+            Self::Core(
+                picos_core::Error::UnsupportedFormat | picos_core::Error::ScrubUnsupported(_),
+            )
+            | Self::NotWritable(_) => "unsupportedFormat",
             // Read-only files and folders, and on Windows a file another
             // app holds open, which cannot be replaced.
             Self::Core(picos_core::Error::Io(error)) | Self::Io(error)

@@ -17,6 +17,7 @@ mod protocol;
 mod qr;
 mod recent;
 mod registry;
+mod scrub;
 mod settings;
 mod stitch;
 mod thumbnails;
@@ -87,6 +88,9 @@ fn main() {
             batch::batch_run,
             batch::batch_cancel,
             batch::batch_reveal,
+            scrub::scrub_report,
+            scrub::scrub_copy,
+            scrub::scrub_original,
             pdf::pdf_plan,
             pdf::pdf_export,
             pdf::pdf_reveal,

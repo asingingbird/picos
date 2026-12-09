@@ -437,7 +437,7 @@ impl Turn {
     }
 }
 
-const ORIENTATION_TAG: u16 = 0x0112;
+pub(crate) const ORIENTATION_TAG: u16 = 0x0112;
 
 /// Where the orientation value sits in `exif`, a TIFF structure, and
 /// whether it is big-endian: an entry of IFD0 holding one SHORT.
@@ -460,7 +460,7 @@ fn orientation_slot(exif: &[u8]) -> Option<(usize, bool)> {
     })
 }
 
-fn read_u16(bytes: &[u8], at: usize, big: bool) -> Option<u16> {
+pub(crate) fn read_u16(bytes: &[u8], at: usize, big: bool) -> Option<u16> {
     let pair = [*bytes.get(at)?, *bytes.get(at + 1)?];
     Some(if big {
         u16::from_be_bytes(pair)
@@ -469,7 +469,7 @@ fn read_u16(bytes: &[u8], at: usize, big: bool) -> Option<u16> {
     })
 }
 
-fn read_u32(bytes: &[u8], at: usize, big: bool) -> Option<u32> {
+pub(crate) fn read_u32(bytes: &[u8], at: usize, big: bool) -> Option<u32> {
     let quad: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
     Some(if big {
         u32::from_be_bytes(quad)
@@ -478,7 +478,8 @@ fn read_u32(bytes: &[u8], at: usize, big: bool) -> Option<u32> {
     })
 }
 
-fn exif_orientation(exif: &[u8]) -> Option<u16> {
+/// The orientation entry of IFD0 in `exif`, a TIFF structure.
+pub(crate) fn exif_orientation(exif: &[u8]) -> Option<u16> {
     let (at, big) = orientation_slot(exif)?;
     read_u16(exif, at, big)
 }
@@ -516,8 +517,9 @@ fn drop_exif_thumbnail(exif: &mut [u8]) {
     }
 }
 
-/// EXIF holding only an orientation, for a JPEG that had none.
-fn orientation_exif(orientation: u16) -> Vec<u8> {
+/// EXIF holding only an orientation, for a JPEG that had none and for
+/// copies without metadata that keep the orientation (`scrub`).
+pub(crate) fn orientation_exif(orientation: u16) -> Vec<u8> {
     let mut exif = b"II*\0".to_vec();
     // IFD0 follows the header and holds one entry: one SHORT, in place.
     exif.extend_from_slice(&8_u32.to_le_bytes());

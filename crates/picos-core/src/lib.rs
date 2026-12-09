@@ -19,6 +19,7 @@ pub mod pdf;
 pub mod probe;
 pub mod qr;
 pub mod render;
+pub mod scrub;
 pub mod stitch;
 pub mod tiles;
 
