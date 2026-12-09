@@ -5,6 +5,7 @@
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
   import { api, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
+  import PickLayer from '../color/PickLayer.svelte';
   import ScanSweep from '../ocr/ScanSweep.svelte';
   import TextLayer from '../ocr/TextLayer.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -73,6 +74,10 @@
     reading?: boolean;
     /** Copies text from the text layer, grouped by block. */
     oncopytext?: (blocks: string[][]) => void;
+    /** The eyedropper (DESIGN.md §6.10): a crosshair and loupe over the image, where clicks pick instead of panning. */
+    picking?: boolean;
+    /** A click or Return picked `pixel` of `image`, the image shown. */
+    onpick?: (image: OpenedImage, pixel: Point) => void;
   }
 
   let {
@@ -87,6 +92,8 @@
     text = null,
     reading = false,
     oncopytext = () => {},
+    picking = false,
+    onpick,
   }: Props = $props();
 
   /** The image to show. */
@@ -138,6 +145,9 @@
   let tiledImage: number | null = null;
   /** Tiles of the current image that have loaded, by key. */
   let loadedTiles = new Set<string>();
+  /** The image the pick loupe draws tiles of, whose decoded copy Rust drops once picking ends. */
+  let pickedImage: number | null = null;
+  let pickLayer = $state<ReturnType<typeof PickLayer>>();
   let hudTimer: ReturnType<typeof setTimeout> | undefined;
 
   const ready = $derived(viewport.width > 0 && viewport.height > 0);
@@ -326,6 +336,18 @@
     void api.releaseTiles(tiledImage);
     tiledImage = null;
   }
+
+  // The loupe's tiles and the picks share Rust's decoded copy of the image; it goes when
+  // picking ends, unless the viewer draws its own tiles from it.
+  $effect(() => {
+    const id = picking && shown ? shown.image.id : null;
+    untrack(() => {
+      if (pickedImage !== null && pickedImage !== id && pickedImage !== tiledImage) {
+        void api.releaseTiles(pickedImage);
+      }
+      pickedImage = id;
+    });
+  });
 
   /** Zooms around `anchor`, the viewport center by default. */
   function zoomTo(
@@ -565,6 +587,11 @@
   export function snapshot(): { view: View; viewport: Size; dpr: number } {
     return { view: $state.snapshot(view), viewport: $state.snapshot(viewport), dpr };
   }
+
+  /** Hands a key to the eyedropper while it is on; whether it took it (arrows and Return). */
+  export function pickKey(event: KeyboardEvent): boolean {
+    return pickLayer?.key(event) ?? false;
+  }
 </script>
 
 <div class="viewer">
@@ -624,6 +651,20 @@
         <TextLayer result={text} {transform} {matrix} {view} oncopy={oncopytext} />
       {:else if reading && onScreen}
         <ScanSweep rect={onScreen} />
+      {/if}
+      {#if picking && matrix}
+        {@const image = shown.image}
+        {#key image.id}
+          <PickLayer
+            bind:this={pickLayer}
+            {image}
+            url={shown.url}
+            {view}
+            {matrix}
+            {viewport}
+            onpick={(pixel) => onpick?.(image, pixel)}
+          />
+        {/key}
       {/if}
     {:else if !viewer.current}
       <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>

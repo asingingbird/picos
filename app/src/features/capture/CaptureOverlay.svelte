@@ -4,6 +4,10 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type CaptureOverlay, type CaptureWindow, type Point, type Rect } from '../../lib/ipc/api';
   import { fullUrl } from '../../lib/ipc/protocol';
+  import { chordLabel } from '../../lib/shortcuts';
+  import Loupe from '../color/Loupe.svelte';
+  import { framePixel, loupePlace, loupeTransform, stepPixel } from '../color/pick';
+  import { orientationMatrix, UPRIGHT } from '../viewer/orientation';
   import { isClick, region, windowAt } from './selection';
 
   /** The monitor's frozen frame and its windows; null until they arrive. */
@@ -17,6 +21,14 @@
 
   /** Frame pixels per CSS pixel: the monitor's scale, read from the frame itself. */
   const scale = $derived(overlay ? overlay.width / viewport.width : 1);
+
+  /** A color pick (DESIGN.md §6.10): a loupe follows the pointer, and a click takes one pixel. */
+  const picking = $derived(overlay?.purpose === 'pickColor');
+  const frameSize = $derived(overlay && { width: overlay.width, height: overlay.height });
+  /** The frame as the loupe draws it: upright, as it is. */
+  const upright = $derived(frameSize && orientationMatrix(UPRIGHT, frameSize));
+  /** The frame pixel a click or Return picks: the pointer's, or where the arrow keys moved it. */
+  let pixel = $state<Point | null>(null);
 
   /** What a click or Return would take now: the region dragged, the window under the pointer, or the screen. */
   const target = $derived.by((): { rect: Rect; window: CaptureWindow | null } | null => {
@@ -69,20 +81,36 @@
 
   function onpointermove(event: PointerEvent): void {
     pointer = toFrame(event);
+    if (picking && frameSize) pixel = framePixel({ x: event.clientX, y: event.clientY }, scale, frameSize);
   }
 
   function onpointerup(event: PointerEvent): void {
     if (!drag || event.pointerId !== drag.pointerId) return;
     pointer = toFrame(event);
+    const start = drag.start;
     const chosen = target;
     drag = null;
-    if (chosen) finish(chosen.rect);
+    if (picking && frameSize) {
+      pixel = framePixel({ x: event.clientX, y: event.clientY }, scale, frameSize);
+      // The selection is the one pixel clicked; a drag picks nothing.
+      if (isClick(start, pointer)) finish({ ...pixel, width: 1, height: 1 });
+    } else if (chosen) finish(chosen.rect);
   }
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault();
       void api.cancelCapture();
+    } else if (picking && frameSize && upright) {
+      const from = pixel ?? { x: Math.floor(frameSize.width / 2), y: Math.floor(frameSize.height / 2) };
+      const moved = stepPixel(from, event.key, event.shiftKey ? 10 : 1, upright, frameSize);
+      if (moved) {
+        event.preventDefault();
+        pixel = moved;
+      } else if (event.key === 'Enter' && pixel) {
+        event.preventDefault();
+        finish({ ...pixel, width: 1, height: 1 });
+      }
     } else if (event.key === 'Enter' && overlay) {
       event.preventDefault();
       finish(target?.rect ?? { x: 0, y: 0, width: overlay.width, height: overlay.height });
@@ -94,7 +122,8 @@
 
 <!-- One monitor's capture overlay (DESIGN.md §6.5): its frozen frame, dimmed
      but for what a click takes, which is a dragged region, the window under
-     the pointer, or the whole screen. -->
+     the pointer, or the whole screen; for a color pick (§6.10), the frame
+     as it is with a loupe at the pointer. -->
 <div
   bind:this={surface}
   class="overlay"
@@ -106,7 +135,7 @@
 >
   {#if overlay}
     <img class="frame" src={fullUrl(overlay.frame)} alt="" draggable="false" onload={() => void api.showOverlay()} />
-    {#if shown && target}
+    {#if shown && target && !picking}
       <div
         class="target"
         class:region={target.window === null && drag !== null}
@@ -119,8 +148,21 @@
         <span class="size tabular">{target.rect.width} × {target.rect.height}</span>
       </div>
     {/if}
+    {#if picking && pixel && upright}
+      <Loupe
+        {...loupePlace({ x: (pixel.x + 0.5) / scale, y: (pixel.y + 0.5) / scale }, viewport)}
+        layers={[
+          { key: 'frame', url: fullUrl(overlay.frame), left: 0, top: 0, width: overlay.width, height: overlay.height },
+        ]}
+        transform={loupeTransform(pixel, upright)}
+      />
+    {/if}
     {#if !drag}
-      <p class="hint">{t(overlay.purpose === 'scanQr' ? 'capture.scanHint' : 'capture.hint')}</p>
+      <p class="hint">
+        {overlay.purpose === 'pickColor'
+          ? t('color.screenHint', { enter: chordLabel('Enter') })
+          : t(overlay.purpose === 'scanQr' ? 'capture.scanHint' : 'capture.hint')}
+      </p>
     {/if}
   {/if}
 </div>

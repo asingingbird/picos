@@ -9,6 +9,7 @@ mod animation;
 pub mod annotate;
 mod avif;
 pub mod batch;
+pub mod color;
 pub mod edit;
 mod error;
 pub mod export;

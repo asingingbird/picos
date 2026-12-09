@@ -4170,6 +4170,7 @@ dependencies = [
  "jpeg-decoder",
  "kamadak-exif",
  "lopdf",
+ "moxcms",
  "natord",
  "printpdf",
  "qrcode",

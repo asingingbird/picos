@@ -48,6 +48,10 @@ kamadak-exif = "0.6.2"
 # I/O errors picos needs (DESIGN.md §6.10): printpdf's own version.
 lopdf = { version = "0.47", default-features = false }
 lru = "0.19"
+# Converts a picked color or a palette from the image's color profile to
+# sRGB (DESIGN.md §6.10). The version `image` itself depends on, so it adds
+# no crate.
+moxcms = "0.8.1"
 natord = "1.0.9"
 # Image→PDF pages (DESIGN.md §6.10). No HTML, text layout, or image
 # codecs: picos embeds its own image streams.

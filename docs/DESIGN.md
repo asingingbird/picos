@@ -808,13 +808,108 @@ sequenceDiagram
 
 | Feature | Design |
 |---|---|
-| Eyedropper and palette | Pick from the image or from the screen (frozen frame, §6.5); copy as HEX, RGB, HSL. Palette extraction by median cut, 5–12 swatches, exportable as text or an image strip. |
+| Eyedropper and palette | *Pick Color* reads pixels of the image as it shows, in sRGB as the viewer shows them; *Pick Color from Screen* reads a pixel of the frozen frame (§6.5). Either copies as HEX, RGB, or HSL. *Extract Palette…* reduces the image to 5–12 colors by median cut, copied as text or exported as an image strip (below). |
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
 | Batch | *Batch Convert…* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
 | Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
 | Image→PDF | *Make PDF…* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
 | Metadata scrub | *Remove Metadata…* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
 | Light adjustments | Exposure, contrast, saturation, temperature, and tint, previewed in Rust on a screen-sized proxy with the code export uses (below). |
+
+#### Eyedropper and palette
+
+*Pick Color* (`Shift+I`; the palette and the ⋯ menu's Tools group) and
+*Extract Palette…* (no default key) are available when an image is open,
+in edit mode too, and no edit tool or compare is; *Pick Color from
+Screen* (no default key) is available with or without an image. Photoshop
+and Figma pick colors with `I`, which is the info panel's key here;
+`Shift+I` is the key Photoshop steps through its eyedropper tools with.
+Colors are read in Rust (`picos_core::color`, `app/src-tauri/src/color.rs`)
+from the image as it shows, edits included; the UI is
+`app/src/features/color/`.
+
+- **Pick mode.** Pick Color turns the eyedropper on over the viewer: the
+  pointer becomes a crosshair, and a round loupe beside the point, above
+  and to its right, or across it near an edge of the canvas, shows the
+  15 × 15 image pixels around it, 8 CSS pixels each, turned and flipped as
+  the view is, the middle one outlined in a dark ring inside a light one.
+  The loupe draws the picture the viewer shows and, over it, the
+  full-resolution tiles around the point (`picos://…/tile`, level 0:
+  lossless PNG carrying the file's profile, §6.1 item 4), so once they
+  arrive it shows the image's own pixels at any zoom, its colors managed
+  by the webview as the viewer's are. A click (a press released within
+  4 CSS pixels of where it went down) picks the pixel under it; the arrow
+  keys move the point one image pixel the way they point on screen,
+  through the view's turn and flip (ten with Shift), and Return picks it.
+  Scrolling still pans and zooms; dragging does not pan. Several picks can
+  be made in one visit. Esc, Pick Color again, or the color card's close
+  button leaves; another image, a new edit, a tool, or compare ends it.
+- **What a pick reads.** `color_sample` reads the pixel at full
+  resolution from the decoded image the loupe's tiles are cut from
+  (`TileCache`), decoding it as the tile route does if the loupe has not
+  yet, so the loupe and the picks share one decode; the viewer releases it
+  when picking ends unless it draws its own tiles from it. The pixel is
+  converted to 8-bit sRGB from the file's color profile, when the file has
+  one that describes RGB pixels (§6.1, item 7), with `moxcms`: the
+  conversion the webview makes for the screen, so the value is the color
+  the viewer shows. For a matrix-and-curves profile this matches the
+  viewer: pure red under the end-to-end suite's profile that swaps red and
+  blue picks as `#0000FF` (`picked_pixels_take_the_profile_the_viewer_applies`),
+  and so does the screen **[verified on Windows]**. For a profile built on
+  lookup tables, moxcms uses its perceptual tables, which may differ from
+  the webviews' choice **[to verify]**. A profile moxcms cannot read
+  counts as none. Alpha is kept, straight. On a wide-gamut screen the
+  viewer shows colors outside sRGB, which a pick clips to sRGB.
+- **The color card** (at the top left of the canvas, raised like the HUD)
+  shows the swatch and three rows, each with a copy button that copies the
+  text and says so in a toast:
+  - HEX: `#RRGGBB`, or `#RRGGBBAA` when not opaque, in capitals;
+  - RGB: `rgb(r, g, b)`, or `rgba(r, g, b, a)`;
+  - HSL: `hsl(h, s%, l%)`, or `hsla(h, s%, l%, a)`, in whole degrees and
+    percent: a hue that rounds to 360° is 0°, and grays have hue and
+    saturation 0.
+
+  Alpha is written from 0 to 1 with up to three decimals, which tell all
+  256 values apart (`0.502`). Before the first pick the card says how to
+  pick; it stays after pick mode ends, until it is closed.
+- **From the screen.** Pick Color from Screen captures every monitor and
+  opens the overlays as Take Screenshot does (§6.5), in a color mode: the
+  frozen frame without dimming, the same loupe following the pointer, a
+  hint, a click or the arrow keys and Return to pick, Esc to cancel. The
+  loupe and the pick work in the frame's own pixels: the overlay's scale is
+  the frame's width over its own in CSS pixels, so on a HiDPI monitor each
+  physical pixel is reachable (`framePixel`). The overlay ends the capture
+  with a one-pixel selection; Rust reads that pixel from the frame in
+  memory and sends its color to the main window (`capture-picked`), whose
+  card shows it. Nothing is saved; the frames the overlays showed are
+  removed as after a screenshot. Screen pixels are taken as sRGB: the
+  capture carries no profile.
+- **Palette.** Extract Palette… opens a sheet with the image's main colors
+  as swatches, ordered by how much of the image each stands for, each with
+  its hex below and its share in its tooltip; a click copies the hex. A
+  slider sets the count, 5 to 12 (6 at first); an image with fewer
+  colors gives fewer swatches, and the sheet says so. Copy All copies one
+  `#RRGGBB` per line in the sheet's order. Export Strip… offers
+  `<name>-palette.png` (`<name>-调色板.png` in Chinese) beside the image
+  and writes the swatches side by side, 120 × 120 pixels each, as a PNG
+  (`write_image_file`, §6.2).
+- **Median cut** (`color::median_cut`, after Heckbert 1982). The image as
+  it shows is decoded, scaled down to at most 65,536 pixels by `Op::Resize`'s
+  code with the nearest pixel, so the copy holds only colors the image has
+  and flat colors come out exact, and converted to sRGB as a pick is; the
+  copy is kept while the sheet changes the count. Fully transparent pixels
+  are left out; any other pixel counts with its color, whatever its alpha.
+  One box starts with every distinct color and its pixel count. Each round
+  splits the box whose pixel count times widest channel spread is largest,
+  so a large box of near-identical colors stays whole while a smaller one
+  of distinct colors is split, along that channel at the median pixel:
+  values up to the median's go to one side, or, when the median holds the
+  highest value, only those below it. A box of one color is never split.
+  Each swatch is its box's average, weighted by pixels and rounded, and
+  swatches are ordered by pixel count, then by color. Ties are settled by
+  the boxes' order and by color, never by the pixels' order, so the same
+  image and count always give the same palette
+  (`palettes_depend_on_the_colors_alone`).
 
 #### Compare
 
@@ -1324,6 +1419,7 @@ dialog.
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
 | Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images; pin to screen, make pins clickable, close all pins | None by default (the ⋯ menu's Tools group and the palette) | P4 |
 | Compare two images; leave compare | None by default (the ⋯ menu's View group and the palette); `Esc` | P5 |
+| Pick color; leave it / pick color from the screen; extract palette | `Shift+I`; `Esc` / none by default (the ⋯ menu's Tools group and the palette) | P5 |
 
 ### 7.6 Accessibility
 
@@ -1593,7 +1689,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | AVIF decode | `avif-decode` over `rav1d` (a Rust port of dav1d) and `avif-parse` | 3.0.0, 1.1.0, 2.1.0 | BSD-3-Clause, BSD-2-Clause, **MPL-2.0** (file-level copyleft: its source, as published on crates.io, stays available; picos does not modify it) |
 | YUV to RGB (via `avif-decode`) | `yuv` | 0.8.21 | BSD-3-Clause OR Apache-2.0 |
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
-| Color management | `lcms2` | 6.3.0 | MIT (wraps Little CMS, MIT) |
+| Color management (the eyedropper and palettes, §6.10; display is the webview's, §6.1) | `moxcms`, the version `image` already depends on | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | Annotation rendering (§6.4) | `resvg` and `usvg`, over `tiny-skia`, `fontdb`, `harfrust`, and `skrifa` | 0.51.0, 0.51.0, 0.12.0, 0.24.0, 0.16.2, 0.50.0 | Apache-2.0 OR MIT; BSD-3-Clause; MIT; MIT; MIT OR Apache-2.0 |
 | Annotation font | Inter SemiBold TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |

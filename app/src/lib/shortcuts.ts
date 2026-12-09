@@ -54,6 +54,9 @@ export type ActionId =
   | 'scanScreenQr'
   | 'scanClipboardQr'
   | 'createQr'
+  | 'pickColor'
+  | 'pickScreenColor'
+  | 'extractPalette'
   | 'recognizeText'
   | 'upscale'
   | 'stitch'
@@ -119,6 +122,11 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'scanScreenQr', label: 'action.scanScreenQr', group: 'tools', keys: [] },
   { id: 'scanClipboardQr', label: 'action.scanClipboardQr', group: 'tools', keys: [] },
   { id: 'createQr', label: 'action.createQr', group: 'tools', keys: [] },
+  // Photoshop's and Figma's eyedropper key is I, the info panel's here; Shift+I
+  // is the key Photoshop steps through its eyedropper tools with.
+  { id: 'pickColor', label: 'action.pickColor', group: 'tools', keys: ['Shift+I'] },
+  { id: 'pickScreenColor', label: 'action.pickScreenColor', group: 'tools', keys: [] },
+  { id: 'extractPalette', label: 'action.extractPalette', group: 'tools', keys: [] },
   // Hidden where OCR cannot be downloaded (DESIGN.md §6.8).
   ...(offersOcr
     ? [{ id: 'recognizeText', label: 'action.recognizeText', group: 'tools', keys: ['Mod+Shift+T'] } as const]

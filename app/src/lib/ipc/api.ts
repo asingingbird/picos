@@ -308,15 +308,22 @@ export const api = {
     invoke<void>('export_image', { id, path, options }),
   /** Writes the edited version `id` over its file, in the file's format; `unsupportedFormat` when picos does not write it. */
   saveImage: (id: number) => invoke<void>('save_image', { id }),
-  /** Captures every monitor and covers each with an overlay window (DESIGN.md §6.5), to save a screenshot or scan for codes. */
+  /** Captures every monitor and covers each with an overlay window (DESIGN.md §6.5), to save a screenshot, scan for codes, or pick a color. */
   startCapture: (purpose: CapturePurpose) => invoke<void>('start_capture', { purpose }),
   /** What the overlay window calling it shows. */
   captureOverlay: () => invoke<CaptureOverlay>('capture_overlay'),
   /** Shows the overlay window calling it, once its frame is on screen. */
   showOverlay: () => invoke<void>('show_overlay'),
-  /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED` or `CAPTURE_SCANNED` follows. */
+  /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED`, `CAPTURE_SCANNED`, or `CAPTURE_PICKED` follows. */
   finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
   cancelCapture: () => invoke<void>('cancel_capture'),
+  /** The color of pixel `x`, `y` of the image `id` as it shows, in sRGB as the viewer shows it (DESIGN.md §6.10); null outside it. */
+  colorSample: (id: number, x: number, y: number) => invoke<PickedColor | null>('color_sample', { id, x, y }),
+  /** The image `id` as it shows reduced to `count` colors (5 to 12) by median cut, most-covering first; fewer when it has fewer. */
+  colorPalette: (id: number, count: number) => invoke<PaletteSwatch[]>('color_palette', { id, count }),
+  /** Writes `colors` side by side as a PNG strip to `path`, 120 pixels each. */
+  colorExportStrip: (colors: [number, number, number][], path: string) =>
+    invoke<void>('color_export_strip', { colors, path }),
   /** Where each image goes and the size of the whole, from the sizes alone (DESIGN.md §6.7). */
   stitchPlan: (paths: string[], options: StitchOptions) => invoke<StitchPlan>('stitch_plan', { paths, options }),
   /** Joins the images at `paths` and writes the result to `path`. */
@@ -710,14 +717,38 @@ export interface CaptureOverlay {
   purpose: CapturePurpose;
 }
 
-/** What a capture is for: a screenshot, or the codes in the area chosen (`capture::Purpose`). */
-export type CapturePurpose = 'screenshot' | 'scanQr';
+/** What a capture is for: a screenshot, the codes in the area chosen, or the color of the pixel clicked (`capture::Purpose`). */
+export type CapturePurpose = 'screenshot' | 'scanQr' | 'pickColor';
 
 /** Event from `capture.rs`, with the saved screenshot's path. */
 export const CAPTURE_SAVED = 'capture-saved';
 
 /** Event from `capture.rs`, with the codes a screen-area scan found (`QrFound[]`). */
 export const CAPTURE_SCANNED = 'capture-scanned';
+
+/** Event from `capture.rs`, with the color of the screen pixel picked (`PickedColor`). */
+export const CAPTURE_PICKED = 'capture-picked';
+
+/** A picked color (`color::PickedColor`) in the forms the color card copies. */
+export interface PickedColor {
+  /** 8-bit sRGB with straight alpha. */
+  rgba: [number, number, number, number];
+  /** `#RRGGBB`, or `#RRGGBBAA` when not opaque. */
+  hex: string;
+  /** `rgb(r, g, b)`, or `rgba(r, g, b, a)`. */
+  rgb: string;
+  /** `hsl(h, s%, l%)`, or `hsla(h, s%, l%, a)`. */
+  hsl: string;
+}
+
+/** One color of a palette (`color::PaletteSwatch`). */
+export interface PaletteSwatch {
+  rgb: [number, number, number];
+  /** `#RRGGBB`. */
+  hex: string;
+  /** The share of the image's pixels it stands for, 0 to 1, fully transparent ones left out. */
+  share: number;
+}
 
 /** What a pin window shows (`pin.rs`). */
 export interface PinInfo {

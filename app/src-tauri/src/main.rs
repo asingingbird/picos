@@ -5,6 +5,7 @@ mod ai;
 mod batch;
 mod bench;
 mod capture;
+mod color;
 mod commands;
 mod edits;
 mod export;
@@ -50,6 +51,7 @@ fn main() {
         .manage(edits::Edits::default())
         .manage(batch::Batch::default())
         .manage(pdf::MadePdf::default())
+        .manage(color::Palettes::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -84,6 +86,9 @@ fn main() {
             capture::show_overlay,
             capture::finish_capture,
             capture::cancel_capture,
+            color::color_sample,
+            color::color_palette,
+            color::color_export_strip,
             stitch::stitch_plan,
             stitch::stitch_export,
             batch::batch_plan,

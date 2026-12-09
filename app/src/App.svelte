@@ -9,6 +9,8 @@
 
   import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
+  import ColorCard from './features/color/ColorCard.svelte';
+  import PaletteSheet from './features/color/PaletteSheet.svelte';
   import { otherIndex } from './features/compare/compare';
   import CompareView from './features/compare/CompareView.svelte';
   import { trailingAdjustment } from './features/edit/adjust';
@@ -53,6 +55,7 @@
   import { t, type MessageKey } from './lib/i18n/index.svelte';
   import {
     api,
+    CAPTURE_PICKED,
     CAPTURE_SAVED,
     CAPTURE_SCANNED,
     errorKind,
@@ -63,7 +66,9 @@
     type EditState,
     type OcrDocument,
     type OpenedImage,
+    type PickedColor,
     type PinsState,
+    type Point,
     type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
@@ -138,6 +143,14 @@
   /** Compare mode while it is on (DESIGN.md §6.10): the viewer's image, and the one it starts beside. */
   let comparing = $state.raw<{ base: OpenedImage; other: OpenedImage } | null>(null);
   let compareView = $state<ReturnType<typeof CompareView>>();
+  /** The eyedropper (DESIGN.md §6.10) while it is on, over the viewer. */
+  let picking = $state(false);
+  /** The ID of the image the eyedropper picks from; another image ends it. */
+  let pickingFrom: number | null = null;
+  /** The color card while it shows: the color picked last, or null before the first pick. */
+  let colorCard = $state.raw<{ color: PickedColor | null } | null>(null);
+  /** The Extract Palette sheet (DESIGN.md §6.10). */
+  let extractingPalette = $state(false);
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
   const slideshow = new Slideshow({
@@ -230,6 +243,8 @@
       case 'pin':
       case 'recognizeText':
       case 'upscale':
+      case 'pickColor':
+      case 'extractPalette':
       case 'makePdf':
         return image !== null;
       case 'compare':
@@ -336,6 +351,13 @@
         return;
       case 'createQr':
         creatingQr = true;
+        return;
+      case 'pickColor':
+        return setPicking(!picking);
+      case 'pickScreenColor':
+        return void startCapture('pickColor');
+      case 'extractPalette':
+        extractingPalette = true;
         return;
       case 'stitch':
         stitching = true;
@@ -532,6 +554,15 @@
     });
   });
 
+  // The eyedropper picks from one image; another image, an edit, a tool, or compare ends it.
+  $effect(() => {
+    const shownId = (edit?.image ?? image)?.id ?? null;
+    const blocked = tool !== null || comparing !== null;
+    untrack(() => {
+      if (picking && (blocked || shownId !== pickingFrom)) setPicking(false);
+    });
+  });
+
   function openSettings(tab: SettingsTab): void {
     settingsTab = tab;
     settingsOpen = true;
@@ -576,6 +607,9 @@
     'scanScreenQr',
     'scanClipboardQr',
     'createQr',
+    'pickColor',
+    'pickScreenColor',
+    'extractPalette',
     'recognizeText',
     'upscale',
     'stitch',
@@ -733,6 +767,37 @@
     }
   }
 
+  /**
+   * Turns the eyedropper on, showing the color card with how to pick, or off, keeping the card
+   * only when it holds a color.
+   */
+  function setPicking(on: boolean): void {
+    picking = on;
+    pickingFrom = on ? ((edit?.image ?? image)?.id ?? null) : null;
+    if (on) colorCard ??= { color: null };
+    else if (colorCard && !colorCard.color) colorCard = null;
+  }
+
+  /** Reads `pixel` of `target`, the image shown, as the viewer shows it, into the color card. */
+  async function pickAt(target: OpenedImage, pixel: Point): Promise<void> {
+    try {
+      const color = await api.colorSample(target.id, pixel.x, pixel.y);
+      if (color) colorCard = { color };
+    } catch {
+      showToast(t('color.pickFailed'));
+    }
+  }
+
+  /** Copies a color or a palette, then says so with `message`. */
+  async function copyColor(text: string, message: string): Promise<void> {
+    try {
+      await api.copyText(text);
+      showToast(message);
+    } catch {
+      showToast(t('toast.copyFailed'));
+    }
+  }
+
   /** Opens the screenshot saved at `path` in the annotate tool, leaving any edit in progress. */
   async function annotateCapture(path: string): Promise<void> {
     if (edit) finishEditing();
@@ -851,6 +916,20 @@
       return;
     }
     if (ownsKeys(event.target)) return;
+    // The eyedropper's keys come first: Escape stops picking, the arrows move the point, and
+    // Return picks, except on a button, which it presses.
+    if (picking) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPicking(false);
+        return;
+      }
+      const onButton = event.target instanceof Element && event.target.closest('button') !== null;
+      if (!(event.key === 'Enter' && onButton) && viewerView?.pickKey(event)) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (event.key === 'Escape' && (slideshow.playing || fullscreen)) {
       event.preventDefault();
       void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
@@ -946,6 +1025,7 @@
     // A saved screenshot opens straight into the annotate tool (DESIGN.md §6.5).
     const unlistenCapture = listen<string>(CAPTURE_SAVED, ({ payload }) => void annotateCapture(payload));
     const unlistenScan = listen<QrFound[]>(CAPTURE_SCANNED, ({ payload }) => showScan(payload, 'qr.noneOnScreen'));
+    const unlistenPicked = listen<PickedColor>(CAPTURE_PICKED, ({ payload }) => (colorCard = { color: payload }));
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
     // Pins outlive a reload of this window (Rust keeps them), so ask once.
     void api.pinsState().then((state) => (pins = state));
@@ -998,6 +1078,7 @@
       void unlistenOpen.then((stop) => stop());
       void unlistenCapture.then((stop) => stop());
       void unlistenScan.then((stop) => stop());
+      void unlistenPicked.then((stop) => stop());
       void unlistenPins.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
     };
@@ -1071,6 +1152,8 @@
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
             oncopytext={(blocks) => void copyText(blocks)}
+            picking={picking && !tool && !comparing}
+            onpick={(target, pixel) => void pickAt(target, pixel)}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
           {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}
@@ -1082,6 +1165,16 @@
                 if (result) void copyText(allText(result));
               }}
               ondone={closeText}
+            />
+          {/if}
+          {#if colorCard}
+            <ColorCard
+              color={colorCard.color}
+              oncopy={(value) => void copyColor(value, t('color.copied', { value }))}
+              onclose={() => {
+                setPicking(false);
+                colorCard = null;
+              }}
             />
           {/if}
           {#if comparing}
@@ -1233,6 +1326,18 @@
       bind:open={creatingQr}
       imageId={(edit?.image ?? image)?.id ?? null}
       onexported={() => void viewer.refreshFolder()}
+    />
+  {/if}
+  {#if extractingPalette && image}
+    <PaletteSheet
+      bind:open={extractingPalette}
+      image={edit?.image ?? image}
+      oncopy={(text, message) => void copyColor(text, message)}
+      onexported={(path) => {
+        showToast(t('toast.exported', { name: fileName(path) }));
+        void viewer.refreshFolder();
+      }}
+      onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'))}
     />
   {/if}
   {#if showingScan}

@@ -319,7 +319,14 @@ pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
     Ok(image)
 }
 
-fn resize(image: &DynamicImage, width: u32, height: u32, filter: Filter) -> Result<DynamicImage> {
+/// `image` scaled to exactly `width` × `height` with `filter`, keeping its
+/// color type; palettes scale their proxy with it too (`color`).
+pub(crate) fn resize(
+    image: &DynamicImage,
+    width: u32,
+    height: u32,
+    filter: Filter,
+) -> Result<DynamicImage> {
     let algorithm = match filter {
         Filter::Lanczos3 => ResizeAlg::Convolution(FilterType::Lanczos3),
         Filter::CatmullRom => ResizeAlg::Convolution(FilterType::CatmullRom),

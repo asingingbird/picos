@@ -51,6 +51,18 @@ impl Pyramid {
         self.full_bytes / 3 * 4
     }
 
+    /// The full-resolution image as 8-bit pixels, which level 0's tiles
+    /// show and the eyedropper reads (`color::sample`).
+    pub fn full(&self) -> Arc<DynamicImage> {
+        let levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&levels[0])
+    }
+
+    /// The profile the pixels are in; `None` is sRGB.
+    pub fn icc_profile(&self) -> Option<&[u8]> {
+        self.icc_profile.as_deref()
+    }
+
     /// The tile in column `x` and row `y` of `level`, in `encoding`; the
     /// viewer asks for lossless PNG. `None` when the level has no such tile.
     pub fn tile(&self, level: u32, x: u32, y: u32, encoding: Encoding) -> Result<Option<Encoded>> {

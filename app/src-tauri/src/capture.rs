@@ -5,7 +5,8 @@
 //! the frame's pixels, which is cut from the frame kept in memory. A
 //! screenshot is saved as a PNG in the Screenshots folder and the main
 //! window opens it in the annotate tool; a QR scan (§6.6) reads the codes in
-//! the rectangle and sends them to the main window, saving nothing.
+//! the rectangle and sends them to the main window, saving nothing; a color
+//! pick (§6.10) reads the one pixel clicked and sends its color the same way.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use image::{DynamicImage, RgbImage};
 use picos_capture::{Area, Units};
+use picos_core::color::Color;
 use picos_core::export::{self, Embedded, ExportFormat, ExportOptions};
 use picos_core::qr::{self, Found};
 use picos_core::render::{self, Encoding};
@@ -23,6 +25,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::color::PickedColor;
 use crate::commands::CommandError;
 use crate::profile::Profile;
 use crate::registry::Registry;
@@ -36,6 +39,9 @@ pub const CAPTURED: &str = "capture-saved";
 
 /// Event giving the main window the codes a screen-area scan found.
 pub const SCANNED: &str = "capture-scanned";
+
+/// Event giving the main window the color of the screen pixel picked.
+pub const PICKED: &str = "capture-picked";
 
 /// How long the main window gets to disappear before the screen is
 /// captured, so a screenshot taken from picos does not show picos.
@@ -67,12 +73,15 @@ pub enum Purpose {
     Screenshot,
     /// The codes in the area chosen, read and nothing saved.
     ScanQr,
+    /// The color of the pixel clicked, read and nothing saved.
+    PickColor,
 }
 
 /// How a capture ended, for the main window.
 enum Outcome {
     Saved(PathBuf),
     Scanned(Vec<Found>),
+    Picked(PickedColor),
 }
 
 struct Screen {
@@ -343,7 +352,8 @@ fn focus_overlays<R: Runtime>(app: &AppHandle<R>) {
 /// Ends the capture with `selection` of the frame the overlay `window`
 /// shows: a screenshot is saved as a PNG in the Screenshots folder and the
 /// main window told to open it for annotating; a scan reads the codes in it
-/// and gives them to the main window.
+/// and gives them to the main window; a color pick, whose selection is the
+/// pixel clicked, gives the main window that pixel's color.
 #[tauri::command]
 pub async fn finish_capture<R: Runtime>(
     app: AppHandle<R>,
@@ -374,6 +384,11 @@ pub async fn finish_capture<R: Runtime>(
             })
             .await?,
         ),
+        // The frame holds the screen's values as the OS gave them, with no
+        // profile, so they are taken as sRGB.
+        Purpose::PickColor => {
+            Outcome::Picked(PickedColor::from(Color::opaque(image.get_pixel(0, 0).0)))
+        }
     };
     end(&app, Some(outcome));
     Ok(())
@@ -468,6 +483,7 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
     let _ = match outcome {
         Some(Outcome::Saved(path)) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
         Some(Outcome::Scanned(found)) => app.emit_to(MAIN, SCANNED, found),
+        Some(Outcome::Picked(color)) => app.emit_to(MAIN, PICKED, color),
         None => Ok(()),
     };
 }
