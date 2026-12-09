@@ -4340,6 +4340,7 @@ dependencies = [
  "avif-decode",
  "avif-parse",
  "base64 0.23.1",
+ "blake3",
  "bytemuck",
  "chrono",
  "fast_image_resize",

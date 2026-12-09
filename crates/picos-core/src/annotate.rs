@@ -386,14 +386,26 @@ fn parse(svg: &str, fonts: Option<&dyn FontResolver>) -> Result<usvg::Tree> {
         .map_err(|_| Error::InvalidEdit("the annotation's SVG does not parse"))
 }
 
+/// Parses `svg` as [`render`] does, its text laid out with the fonts
+/// annotations use, for other operations that draw text (watermarks).
+pub(crate) fn parse_with_fonts(svg: &str) -> Result<usvg::Tree> {
+    parse(svg, Some(&FONTS))
+}
+
 /// Inter 4.1 SemiBold (OFL), the annotate tool's typeface; the webview
 /// loads the same file under the same name.
 static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+/// Inter 4.1 Regular (OFL), a watermark's regular weight. Text names it as
+/// [`INTER_REGULAR_FAMILY`], so text naming "Inter" keeps SemiBold at any
+/// weight, as the webview draws it. Its character map is SemiBold's.
+static INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 const INTER_FAMILY: &str = "Inter";
+pub(crate) const INTER_REGULAR_FAMILY: &str = "Inter Regular";
 
 /// A face's key is its place in [`System::ids`]. Inter is loaded first, so
-/// its key is known before the system's fonts are.
+/// its keys are known before the system's fonts are.
 const INTER_KEY: usvg::FontKey = usvg::FontKey(0);
+const INTER_REGULAR_KEY: usvg::FontKey = usvg::FontKey(1);
 
 /// Set in the key of a face as text falling back from Inter sees it:
 /// without the characters Inter has (see [`without_inter`]).
@@ -420,6 +432,11 @@ impl FontResolver for Fonts {
     fn select_font(&self, font: &usvg::Font) -> Option<usvg::FontKey> {
         match font.families().first() {
             Some(usvg::FontFamily::Named(name)) if is_inter(name) => Some(INTER_KEY),
+            Some(usvg::FontFamily::Named(name))
+                if name.eq_ignore_ascii_case(INTER_REGULAR_FAMILY) =>
+            {
+                Some(INTER_REGULAR_KEY)
+            }
             _ => self.system.select_font(font),
         }
     }
@@ -442,7 +459,7 @@ impl FontResolver for Fonts {
         used: &[usvg::FontKey],
     ) -> Option<usvg::FontKey> {
         let system = &*self.system;
-        let trim = if used.first() == Some(&INTER_KEY) {
+        let trim = if matches!(used.first(), Some(&(INTER_KEY | INTER_REGULAR_KEY))) {
             TRIMMED
         } else {
             0
@@ -453,7 +470,11 @@ impl FontResolver for Fonts {
             .families()
             .iter()
             .filter_map(|family| match family {
-                usvg::FontFamily::Named(name) if !is_inter(name) => system.find(name, font),
+                usvg::FontFamily::Named(name)
+                    if !is_inter(name) && !name.eq_ignore_ascii_case(INTER_REGULAR_FAMILY) =>
+                {
+                    system.find(name, font)
+                }
                 _ => None,
             })
             .find(|&index| usable(index));
@@ -472,8 +493,10 @@ impl FontResolver for Fonts {
     }
 
     fn load(&self, key: usvg::FontKey) -> Option<usvg::FontData> {
-        if key == INTER_KEY {
-            return Some(usvg::FontData::new(INTER, 0));
+        match key {
+            INTER_KEY => return Some(usvg::FontData::new(INTER, 0)),
+            INTER_REGULAR_KEY => return Some(usvg::FontData::new(INTER_REGULAR, 0)),
+            _ => {}
         }
         let index = usize::try_from(key.0 & !TRIMMED).ok()?;
         if key.0 & TRIMMED == 0 {
@@ -510,7 +533,9 @@ struct System {
 impl System {
     fn new() -> Self {
         let mut database = fontdb::Database::new();
+        // In the order of their keys.
         database.load_font_source(fontdb::Source::Binary(Arc::new(INTER)));
+        database.load_font_source(fontdb::Source::Binary(Arc::new(INTER_REGULAR)));
         database.load_system_fonts();
         let ids = database.faces().map(|face| face.id).collect();
         Self { database, ids }
@@ -730,8 +755,32 @@ where
 }
 
 /// The channel value meaning full intensity: 255, 65,535, or 1.0.
-fn full<S: Channel>() -> f32 {
+pub(crate) fn full<S: Channel>() -> f32 {
     S::DEFAULT_MAX_VALUE.to_f32()
+}
+
+/// Puts paint over a pixel's `values`, in the image's own sample type:
+/// `drawn` holds one value per color channel of the pixel (gray, or red,
+/// green, and blue), as fractions of full intensity premultiplied by
+/// `alpha`. With `has_alpha`, the last value is the pixel's alpha, which
+/// grows as paint over a translucent pixel makes it.
+pub(crate) fn over<S: Channel>(values: &mut [S], drawn: &[f32], alpha: f32, has_alpha: bool) {
+    let full = full::<S>();
+    let clear = 1.0 - alpha;
+    if has_alpha {
+        let last = values.len() - 1;
+        let beneath = values[last].to_f32() / full * clear;
+        let total = alpha + beneath;
+        for (value, drawn) in values[..last].iter_mut().zip(drawn) {
+            let mixed = drawn + value.to_f32() / full * beneath;
+            *value = S::from_f32(mixed / total * full);
+        }
+        values[last] = S::from_f32(total * full);
+    } else {
+        for (value, drawn) in values.iter_mut().zip(drawn) {
+            *value = S::from_f32(drawn * full + value.to_f32() * clear);
+        }
+    }
 }
 
 /// Replaces the pixels `rect` covers, widened to whole pixels and kept
@@ -941,7 +990,6 @@ where
 
     // Composited in the image's own pixel type, so deep images keep every
     // bit beneath translucent and antialiased edges.
-    let full = full::<P::Subpixel>();
     let columns = (right - left) as usize;
     for (index, color) in pixmap.pixels().iter().enumerate() {
         if color.alpha() == 0 {
@@ -950,25 +998,16 @@ where
         // tiny-skia's colors are premultiplied by their alpha.
         let drawn =
             [color.red(), color.green(), color.blue()].map(|value| f32::from(value) / 255.0);
-        let clear = 1.0 - f32::from(color.alpha()) / 255.0;
         let (x, y) = (
             left + (index % columns) as u32,
             top + (index / columns) as u32,
         );
-        let values = image.get_pixel_mut(x, y).channels_mut();
-        if P::HAS_ALPHA {
-            let beneath = values[3].to_f32() / full * clear;
-            let alpha = f32::from(color.alpha()) / 255.0 + beneath;
-            for (value, drawn) in values.iter_mut().zip(drawn) {
-                let mixed = drawn + value.to_f32() / full * beneath;
-                *value = P::Subpixel::from_f32(mixed / alpha * full);
-            }
-            values[3] = P::Subpixel::from_f32(alpha * full);
-        } else {
-            for (value, drawn) in values.iter_mut().zip(drawn) {
-                *value = P::Subpixel::from_f32(drawn * full + value.to_f32() * clear);
-            }
-        }
+        over(
+            image.get_pixel_mut(x, y).channels_mut(),
+            &drawn,
+            f32::from(color.alpha()) / 255.0,
+            P::HAS_ALPHA,
+        );
     }
     Ok(())
 }

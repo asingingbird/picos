@@ -167,6 +167,33 @@ export interface Adjustments {
   tint: number;
 }
 
+export type WatermarkCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+
+/**
+ * A watermark (`picos_core::watermark::Watermark`, DESIGN.md §6.10): its size in thousandths of
+ * the image's width (20 to 1,000), its opacity in percent (1 to 100). A margin and the spacing of
+ * tiles are thousandths of the image's shorter side (0 to 200, 0 to 500); the angle of tiles is in
+ * degrees counterclockwise, −45 to 45.
+ */
+export interface Watermark {
+  mark:
+    | { kind: 'text'; text: string; weight: 'regular' | 'bold'; color: string; shadow: boolean }
+    /** An image kept in memory by `watermarkImage`; `name` is its file's. */
+    | { kind: 'image'; key: string; name: string };
+  placement:
+    | { kind: 'corner'; corner: WatermarkCorner; margin: number }
+    | { kind: 'center' }
+    | { kind: 'tiled'; angle: number; spacing: number };
+  size: number;
+  opacity: number;
+}
+
+/** An image read to use as a watermark: the key the operation names it by, and its file's name. */
+export interface WatermarkImage {
+  key: string;
+  name: string;
+}
+
 /** One editing step (`picos_core::edit::Op`), applied to what the steps before it produce. */
 export type EditOp =
   /** Quarter turns clockwise, 1 to 3. */
@@ -180,7 +207,9 @@ export type EditOp =
   /** Shapes drawn over the image, and the SVG of all but the redactions and magnifier discs. */
   | { kind: 'annotate'; shapes: Shape[]; svg: string }
   /** Light and color; at least one setting is not 0. */
-  | ({ kind: 'adjust' } & Adjustments);
+  | ({ kind: 'adjust' } & Adjustments)
+  /** A line of text or an image drawn over the image. */
+  | ({ kind: 'watermark' } & Watermark);
 
 /** A rectangle as fractions of an image's width and height (`picos_core::edit::Area`). */
 export interface Area {
@@ -299,6 +328,11 @@ export const api = {
    */
   editPreview: (id: number, op: EditOp, maxSide: number) =>
     invoke<OpenedImage>('edit_preview', { id, op, maxSide }),
+  /**
+   * Reads the image at `path` once to use as a watermark and keeps it in memory, so the preview
+   * and the export draw the same pixels whatever happens to the file.
+   */
+  watermarkImage: (path: string) => invoke<WatermarkImage>('watermark_image', { path }),
   /**
    * The crop tool's result: straightens by `tenths`, then keeps `area` of the straightened
    * image, held to `aspect` (width, height) when one is chosen. Steps that change nothing are left out.

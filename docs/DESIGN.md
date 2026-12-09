@@ -401,9 +401,9 @@ sequenceDiagram
   `edits.rs`) with the operations applied; the viewer shows renditions
   and tiles of that, and export encodes it. So the preview is what export
   writes, which `exported_copies_show_as_the_preview_did` checks by
-  reopening copies. While the adjust tool is open, it previews on a copy
-  fitted to the screen instead, with the same code (§6.10, "Light
-  adjustments").
+  reopening copies. While the adjust or watermark tool is open, it
+  previews on a copy fitted to the screen instead, with the same code
+  (§6.10, "Light adjustments").
 - **Save semantics.** Export (`Mod+Shift+S`) writes a new file and is the
   default: a sheet picks the format (JPEG, PNG, lossless WebP, TIFF), the
   JPEG quality (92 to start), and whether to keep metadata, then the
@@ -811,7 +811,7 @@ sequenceDiagram
 | Eyedropper and palette | *Pick Color* reads pixels of the image as it shows, in sRGB as the viewer shows them; *Pick Color from Screen* reads a pixel of the frozen frame (§6.5). Either copies as HEX, RGB, or HSL. *Extract Palette…* reduces the image to 5–12 colors by median cut, copied as text or exported as an image strip (below). |
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
 | Batch | *Batch Convert…* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
-| Watermark | Text or image; corner, center, or tiled; opacity and scale. Stored as an `Op`, so it stays adjustable until export. |
+| Watermark | *Add Watermark* draws a line of text or an image in a corner, in the center, or tiled across the image, at an opacity and a size relative to the image. Stored as an `Op` whose every length is a share of the image, so it stays adjustable until export and previews on a screen-sized copy (below). |
 | Image→PDF | *Make PDF…* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
 | Metadata scrub | *Remove Metadata…* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
 | Light adjustments | Exposure, contrast, saturation, temperature, and tint, previewed in Rust on a screen-sized proxy with the code export uses (below). |
@@ -1045,6 +1045,108 @@ applied, which the sheet says. The plan is `picos_core::batch`; the job is
   (with the reason, and the error in English as its tooltip), and files
   not converted, and Show in Finder (File Explorer, Folder) selects the
   first result.
+
+#### Watermark
+
+*Add Watermark* (`W`, as `C` crops and `A` annotates; the edit inspector,
+the ⋯ menu, and the palette) opens the watermark tool on the image as
+edited so far, entering edit mode first if needed.
+
+- **Settings.** `Op::Watermark` (`picos_core::watermark`) holds a mark, a
+  placement, and whole numbers, each a share of the image the operation
+  applies to, so it draws the same picture on an image of any size:
+
+  | Setting | Unit | Range | Default |
+  |---|---|---|---|
+  | `size` | The mark's width, in thousandths of the image's width; its height follows its proportions | 20–1,000 | 250 |
+  | `opacity` | Percent | 1–100 | 70 |
+  | `margin` (a corner) | Thousandths of the image's shorter side, from both edges | 0–200 | 30 |
+  | `angle` (tiled) | Degrees counterclockwise, so text rises to the right | −45–45 | 30 |
+  | `spacing` (tiled) | The gap between marks and between rows, in thousandths of the image's shorter side | 0–500 | 120 |
+
+  The mark is text (`text`, one line of 1 to 500 characters that is not
+  blank and holds no control characters; `weight`, `regular` or `bold`;
+  `color`, `#rrggbb` as sRGB; `shadow`) or an image (`key`, `name`). The
+  placement is a corner (`topLeft`, `topRight`, `bottomLeft`,
+  `bottomRight`, with its margin), the center, or tiled. For example
+  `{"kind":"watermark","mark":{"kind":"text","text":"© 2026 Ada",
+  "weight":"regular","color":"#ffffff","shadow":true},"placement":
+  {"kind":"corner","corner":"bottomRight","margin":30},"size":250,
+  "opacity":70}`.
+- **Text** is laid out by `usvg` and drawn by `resvg` with the fonts of
+  annotations (§6.4): the bundled Inter, then, for characters Inter lacks,
+  the families the annotate tool's text names, in order (PingFang SC,
+  Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC), then any installed
+  face that has them. Regular is Inter Regular, bundled for this
+  (`Inter-Regular.ttf`, Inter 4.1, OFL) and named "Inter Regular", so
+  text naming "Inter" stays SemiBold at any weight, as the webview draws
+  annotations; Bold is Inter SemiBold, the annotate tool's face, so picos
+  carries two faces of Inter rather than three. Chinese falls back at the
+  weight asked for (400, or 600, which picks Microsoft YaHei Bold on
+  Windows). The text is laid out once at
+  100 units and scaled so that its ink, the outlines of its glyphs rather
+  than its line box, is the mark's width; a margin is measured from the
+  letters themselves. The shadow is an SVG `feDropShadow` 0.03 em down,
+  blurred with a standard deviation of 0.04 em, 50 % opaque: black under
+  text whose luma is at least half, white under darker text.
+- **Image marks: read once, kept in memory.** Choose Image… opens the
+  open dialog, and `watermark_image` decodes the file as the viewer does
+  (orientation applied), as 8-bit RGBA scaled down to fit 4,096 × 4,096
+  if larger, and keeps it in memory under a BLAKE3 hash of its size and
+  pixels (128 bits), which the operation holds as `key`; `name` is the
+  file's name, for the history. The preview and the export draw from that
+  copy, so editing, moving, or deleting the file after choosing it changes
+  nothing, and choosing the same pixels again shares one copy. Copies stay
+  until picos quits, since a document may name them until then, and
+  documents are not kept across runs, so a key always finds its image; an
+  operation naming a key that is not in memory is refused ("the
+  watermark's image is no longer in memory; choose it again"). A path with
+  a size and modification-time check was the alternative: it would make
+  an export fail once the file moved, and miss a file rewritten within
+  the time stamp's resolution. The image's color profile is not applied:
+  its values are drawn as sRGB, as annotation colors are.
+- **Drawing.** The mark is drawn once into an 8-bit premultiplied
+  `tiny-skia` pixmap: text through `resvg`; an image scaled to the mark's
+  size in pixels with Lanczos3 (`Op::Resize`'s code), then copied pixel
+  for pixel, or resampled bicubically when tiles turn it. In a corner or
+  the center the mark goes at its exact place, text to a fraction of a
+  pixel, and only its part on the image is drawn. Tiles are rows turned
+  by the angle about the image's center, where one mark is centered, with
+  marks a width and a gap apart along a row and rows a height and a gap
+  apart, every other row shifted half a step along; each tile is placed
+  at the nearest whole pixel. More than 100,000 tiles are refused. The
+  pixmap then goes over the image `opacity` times as opaque, in the
+  image's own sample type, with the annotate tool's compositing, in bands
+  of 64 rows on `rayon`: the size stays, 16-bit and floating-point images
+  keep every bit beneath translucent edges, alpha grows under the mark,
+  and gray stays gray unless the mark has color (a text color that is not
+  a gray, or an image with a pixel that is not), when it becomes RGB of
+  the same depth.
+- **The tool** takes over the edit panel: Text or Image; for text, the
+  field, the weight (Regular, Bold), the color (white, black, or any color
+  from the system's color picker), and Shadow; for an image, its name and
+  Choose Image…; Opacity; a position picker (a small frame with a spot at
+  each corner and the center, and Tiled); Size; and Margin for a corner,
+  or Angle and Spacing for tiles. It opens with "© " and the year in
+  white with a shadow, bottom right, previewed at once. Text that is
+  blank, or Image with none chosen, says what is missing and turns Apply
+  off. Enter or Apply adds one `Op::Watermark`, from the text field too,
+  which keeps every other key to itself; `Esc` or Cancel adds nothing.
+  Opening the tool right after a watermark takes it back and shows its
+  settings, so it is changed rather than stacked; Cancel puts it back.
+  The history names it by its text, cut at 32 characters ("Watermark
+  “© 2026 Ada”"), or by the image's file name.
+- **Preview.** As the adjust tool's (below, "Light adjustments"):
+  `edit_preview` applies the operation to the screen-sized proxy, one
+  request at a time, the newest waiting (`LatestLoader`), so typing and
+  dragging never queue stale previews. Every length being a share of the
+  image, the same operation on a copy twice the size draws a mark twice
+  the size (`the_same_watermark_on_a_copy_twice_the_size_is_twice_the_size`
+  in `watermark.rs`); the preview differs from the export only where the
+  proxy was resampled and where tiles round to whole pixels.
+- **Export** writes the mark into the pixels, as every operation is: the
+  file holds no separate layer and no record of the watermark, and its
+  metadata is kept or stripped as the export sheet says.
 
 #### Image→PDF
 
@@ -1414,6 +1516,7 @@ dialog.
 | Settings / keyboard shortcuts | `Mod+,` / `?` | P1 |
 | Crop / annotate | `C` / `A` | P2, P3 |
 | Adjust light and color | `Mod+Alt+C` | P5 |
+| Add watermark | `W` | P5 |
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
@@ -1691,7 +1794,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
 | Color management (the eyedropper and palettes, §6.10; display is the webview's, §6.1) | `moxcms`, the version `image` already depends on | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | Annotation rendering (§6.4) | `resvg` and `usvg`, over `tiny-skia`, `fontdb`, `harfrust`, and `skrifa` | 0.51.0, 0.51.0, 0.12.0, 0.24.0, 0.16.2, 0.50.0 | Apache-2.0 OR MIT; BSD-3-Clause; MIT; MIT; MIT OR Apache-2.0 |
-| Annotation font | Inter SemiBold TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
+| Annotation and watermark fonts | Inter SemiBold and Inter Regular TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
 | Screen capture | `xcap` (a copy without the Wayland video recorder, `vendor/xcap`) | 0.9.11 | Apache-2.0 |

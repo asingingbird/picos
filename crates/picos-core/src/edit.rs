@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adjust::{self, Adjustments};
 use crate::annotate::{self, Shape};
+use crate::watermark::{self, Watermark};
 use crate::{Error, Result};
 
 /// Longest side an operation may produce: JPEG's limit, and far past any
@@ -70,6 +71,10 @@ pub enum Op {
     /// "temperature":0,"tint":0}`. Keeps the size; a gray image becomes
     /// RGB only when the white balance changes.
     Adjust(Adjustments),
+    /// Draws a line of text or an image over the image (DESIGN.md §6.10,
+    /// "Watermark"), every length a share of this image's size. Keeps the
+    /// size; a gray image becomes RGB when the mark has color.
+    Watermark(Watermark),
 }
 
 impl Op {
@@ -125,6 +130,7 @@ impl Op {
                 ref svg,
             } => annotate::validate(shapes, svg).map(|()| (width, height)),
             Op::Adjust(adjustments) => adjustments.validate().map(|()| (width, height)),
+            Op::Watermark(ref watermark) => watermark.validate().map(|()| (width, height)),
         }
     }
 }
@@ -280,15 +286,15 @@ impl Document {
 }
 
 /// Applies `ops` to `image` in order. Pixels keep their color type, so a
-/// 16-bit image stays 16-bit, except that an annotation, or an adjustment
-/// of the white balance, turns gray into RGB. Fails when an operation does
-/// not fit the image it receives.
+/// 16-bit image stays 16-bit, except that an annotation, an adjustment of
+/// the white balance, or a watermark with color turns gray into RGB. Fails
+/// when an operation does not fit the image it receives.
 pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
     for op in ops {
         let size = match op {
             // Drawing checks all that `output_size` would, so the SVG is
             // parsed once rather than twice.
-            Op::Annotate { .. } => (image.width(), image.height()),
+            Op::Annotate { .. } | Op::Watermark(_) => (image.width(), image.height()),
             _ => op.output_size((image.width(), image.height()))?,
         };
         image = match *op {
@@ -314,6 +320,7 @@ pub fn apply(mut image: DynamicImage, ops: &[Op]) -> Result<DynamicImage> {
                 ref svg,
             } => annotate::render(image, shapes, svg)?,
             Op::Adjust(adjustments) => adjust::apply(image, adjustments),
+            Op::Watermark(ref watermark) => watermark::apply(image, watermark)?,
         };
     }
     Ok(image)

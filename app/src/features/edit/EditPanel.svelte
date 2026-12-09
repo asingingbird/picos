@@ -9,6 +9,7 @@
     RotateCw,
     Scaling,
     SlidersHorizontal,
+    Stamp,
     Undo2,
   } from '@lucide/svelte';
 
@@ -23,6 +24,7 @@
   import { opLabel } from './ops';
   import ResizeControls from './ResizeControls.svelte';
   import type { EditTool } from './tools';
+  import WatermarkControls from './WatermarkControls.svelte';
 
   interface Props {
     state: EditState;
@@ -55,6 +57,8 @@
     <AnnotateControls tool={tool.annotate} titleId="{uid}-title" {shortcut} {onapply} {oncancel} />
   {:else if tool?.kind === 'adjust'}
     <AdjustControls tool={tool.adjust} titleId="{uid}-title" {onapply} {oncancel} />
+  {:else if tool?.kind === 'watermark'}
+    <WatermarkControls tool={tool.watermark} titleId="{uid}-title" {onapply} {oncancel} />
   {:else}
     <header>
       <h2 id="{uid}-title">{t('edit.label')}</h2>
@@ -96,6 +100,10 @@
         <Button onclick={() => onaction('adjust')}>
           <SlidersHorizontal {...icon} />
           {t('action.adjust')}
+        </Button>
+        <Button onclick={() => onaction('watermark')}>
+          <Stamp {...icon} />
+          {t('action.watermark')}
         </Button>
       </div>
       <div class="tools turns">

@@ -26,6 +26,8 @@
   import { opForAction } from './features/edit/ops';
   import { ResizeTool } from './features/edit/resize-tool.svelte';
   import type { EditTool } from './features/edit/tools';
+  import { trailingWatermark } from './features/edit/watermark';
+  import { WatermarkTool } from './features/edit/watermark-tool.svelte';
   import Filmstrip from './features/filmstrip/Filmstrip.svelte';
   import Inspector from './features/inspector/Inspector.svelte';
   import { ocrModels } from './features/ocr/ocr-models.svelte';
@@ -238,6 +240,7 @@
       case 'annotate':
       case 'resize':
       case 'adjust':
+      case 'watermark':
       case 'export':
       case 'scanQr':
       case 'pin':
@@ -327,6 +330,7 @@
       case 'annotate':
       case 'resize':
       case 'adjust':
+      case 'watermark':
         return void openTool(id);
       case 'export':
         exporting = true;
@@ -422,8 +426,8 @@
 
   /**
    * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop,
-   * annotate, and adjust tools open on what their own last steps started from, so those steps
-   * are edited, not stacked.
+   * annotate, adjust, and watermark tools open on what their own last steps started from, so
+   * those steps are edited, not stacked.
    */
   async function openTool(kind: EditTool['kind']): Promise<void> {
     if (!edit) await startEditing();
@@ -436,7 +440,8 @@
     const crop = kind === 'crop' ? trailingCropSteps(edit.ops) : null;
     const annotation = kind === 'annotate' ? trailingAnnotation(edit.ops) : null;
     const adjustment = kind === 'adjust' ? trailingAdjustment(edit.ops) : null;
-    const steps = crop?.count ?? (annotation || adjustment ? 1 : 0);
+    const watermark = kind === 'watermark' ? trailingWatermark(edit.ops) : null;
+    const steps = crop?.count ?? (annotation || adjustment || watermark ? 1 : 0);
     const before = edit.image;
     let state = edit;
     try {
@@ -452,6 +457,12 @@
       // Until the first preview arrives, the reopened step shows as it was.
       const earlier = adjustment && { settings: adjustment, shown: before };
       tool = { kind, adjust: new AdjustTool(image, (op) => previewOn(image, op), earlier) };
+      return;
+    }
+    if (kind === 'watermark') {
+      const { image } = state;
+      const earlier = watermark && { settings: watermark, shown: before };
+      tool = { kind, watermark: new WatermarkTool(image, (op) => previewOn(image, op), earlier) };
       return;
     }
     tool = crop
@@ -480,7 +491,9 @@
           ? open.annotate.reopened
           : open?.kind === 'adjust'
             ? open.adjust.reopened
-            : 0;
+            : open?.kind === 'watermark'
+              ? open.watermark.reopened
+              : 0;
     let state: EditState | null = null;
     for (let step = 0; step < steps; step++) state = await api.editRedo(id);
     return state;
@@ -515,6 +528,10 @@
       // Applied with every setting at 0, a reopened adjustment is left out.
       const op = open.adjust.op;
       if (open.adjust.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+    } else if (open.kind === 'watermark') {
+      // Nothing to draw (no text, no image) keeps the tool open; Apply is off then.
+      const op = open.watermark.op;
+      if (!op || !(await changeEdit((id) => api.editPush(id, op)))) return;
     } else {
       const op = open.resize.op;
       if (open.resize.target === null) return;
@@ -600,6 +617,7 @@
     'compare',
     'edit',
     'adjust',
+    'watermark',
     'export',
     'save',
     'removeMetadata',
@@ -1147,7 +1165,13 @@
             {ondisplay}
             {dropping}
             immersive={fullscreen}
-            edited={(tool?.kind === 'adjust' ? tool.adjust.preview : null) ?? edit?.image ?? null}
+            edited={(tool?.kind === 'adjust'
+              ? tool.adjust.preview
+              : tool?.kind === 'watermark'
+                ? tool.watermark.preview
+                : null) ??
+              edit?.image ??
+              null}
             onturn={edit ? () => run('rotateRight') : undefined}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}

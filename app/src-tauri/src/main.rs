@@ -24,6 +24,7 @@ mod stitch;
 mod thumbnails;
 mod tiles;
 mod upscale;
+mod watermark;
 mod window;
 
 use std::time::Instant;
@@ -126,6 +127,7 @@ fn main() {
             upscale::upscale_delete,
             upscale::upscale_run,
             upscale::upscale_cancel,
+            watermark::watermark_image,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;

@@ -26,6 +26,7 @@ pub mod render;
 pub mod scrub;
 pub mod stitch;
 pub mod tiles;
+pub mod watermark;
 
 pub use error::{Error, Result};
 pub use format::{ImageFormat, RawFormat};

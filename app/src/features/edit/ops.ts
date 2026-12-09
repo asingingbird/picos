@@ -7,6 +7,7 @@ import type { Params } from '../../lib/i18n/format';
 import type { EditOp } from '../../lib/ipc/api';
 import type { ActionId } from '../../lib/shortcuts';
 import { SETTINGS } from './adjust';
+import { watermarkLabel } from './watermark';
 
 /** The operation an action adds in edit mode, where turning and flipping change the image itself. */
 export function opForAction(id: ActionId): EditOp | null {
@@ -43,6 +44,8 @@ export function opLabel(op: EditOp, t: (key: MessageKey, params?: Params) => str
       const changed = SETTINGS.filter((setting) => op[setting] !== 0).map((setting) => t(`adjust.${setting}`));
       return t('adjust.op', { settings: changed.join(t('adjust.separator')) });
     }
+    case 'watermark':
+      return watermarkLabel(op, t);
   }
 }
 

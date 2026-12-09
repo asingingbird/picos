@@ -46,6 +46,7 @@ export type ActionId =
   | 'resize'
   | 'annotate'
   | 'adjust'
+  | 'watermark'
   | 'export'
   | 'save'
   | 'removeMetadata'
@@ -114,6 +115,8 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'annotate', label: 'action.annotate', group: 'edit', keys: ['A'] },
   // Preview's Adjust Color… key, as resize takes its Adjust Size… key.
   { id: 'adjust', label: 'action.adjust', group: 'edit', keys: ['Mod+Alt+C'] },
+  // W for watermark, as C crops and A annotates.
+  { id: 'watermark', label: 'action.watermark', group: 'edit', keys: ['W'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
   { id: 'removeMetadata', label: 'action.removeMetadata', group: 'file', keys: [] },
