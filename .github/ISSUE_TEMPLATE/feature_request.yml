@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest something picos could do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        picos is an image viewer with a small set of focused tools around it, deliberately not a Photoshop-class editor: every feature must serve looking at, tidying up, or sharing images. The [design document](https://github.com/asingingbird/picos/blob/main/docs/DESIGN.md#2-goals-and-non-goals) lists its goals and non-goals, and the [roadmap](https://github.com/asingingbird/picos/blob/main/docs/ROADMAP.md) what is planned.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The task or situation, and what makes it hard in picos today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like picos to do
+      description: How it would work for you. Another app that does it well is a useful reference.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have tried
+      description: Other apps, settings, or workarounds, and why they fall short.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the open issues and the roadmap and found no request for this.
+          required: true

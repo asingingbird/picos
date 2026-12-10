@@ -64,3 +64,16 @@ jobs:
 
       - name: Build the app (debug, without installers)
         run: bun tauri build --debug --no-bundle
+
+  # Security advisories (RustSec), licenses, banned crates, and crate sources
+  # for every target picos is released for (deny.toml). Action v2.1.5 runs
+  # cargo-deny 0.22.2, the version CONTRIBUTING.md installs locally.
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          arguments: --all-features --locked

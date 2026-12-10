@@ -66,6 +66,13 @@ bun run test     # Rust and frontend tests
 bun run build    # release build and installers for the current OS
 ```
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setting up on each OS, the checks
+and tests, and the conventions. Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md). Please report security problems
+privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## License
 
 Licensed under either of

@@ -1794,12 +1794,36 @@ can produce releases the updater accepts.
 
 ### 10.5 Open-source project files
 
-`LICENSE`, `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
-`SECURITY.md` (GitHub private vulnerability reporting), issue and pull
-request templates, and Dependabot for Cargo, npm, and Actions updates.
+`LICENSE-MIT` and `LICENSE-APACHE`, `README.md`, `CONTRIBUTING.md`,
+`CODE_OF_CONDUCT.md`, `SECURITY.md` (GitHub private vulnerability
+reporting), issue and pull request templates, and Dependabot for Cargo,
+Bun, and Actions updates.
 `cargo-deny` checks licenses and security advisories on every pull request,
 and a generated third-party notices file (including the Inter font's OFL
 notice) ships inside the app's About window.
+
+- **Community files.** `CONTRIBUTING.md` covers setup on each OS, the
+  checks and tests, the conventions, and the commit format.
+  `CODE_OF_CONDUCT.md` is the Contributor Covenant 3.0 (CC BY-SA 4.0); it
+  has no private contact address yet **[to verify: the owner adds one]**.
+  `SECURITY.md` takes reports through private vulnerability reporting and
+  names what counts (§8.2). `.github/ISSUE_TEMPLATE` has issue forms for
+  bugs and feature requests, and its `config.yml` points security reports
+  to `SECURITY.md`; `.github/pull_request_template.md` holds a checklist.
+- **Dependabot** (`.github/dependabot.yml`) looks weekly at Cargo, Bun
+  (`bun.lock`), and GitHub Actions. Minor and patch updates come as one
+  pull request per ecosystem, majors one by one. It leaves `xcap` alone
+  (the patched copy in `vendor/xcap`) and TypeScript majors (§10.1).
+- **cargo-deny** (`deny.toml`, the `cargo-deny` job in `ci.yml`, cargo-deny
+  0.22.2 through `EmbarkStudios/cargo-deny-action` v2.1.5) checks the
+  graph of the four release targets with all features. Vulnerabilities,
+  unsound and yanked crates, and unmaintained direct dependencies fail;
+  RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability) is ignored.
+  Licenses must be on the permissive list; MPL-2.0 is allowed only for
+  `avif-parse` and five crates under Tauri (`cssparser`,
+  `cssparser-macros`, `dtoa-short`, `selectors`, `option-ext`).
+  `openssl-sys` and `aws-lc-sys` are banned (picos uses rustls on ring),
+  and crates come from crates.io only.
 
 ## 11. Dependencies
 
