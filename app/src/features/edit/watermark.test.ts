@@ -102,9 +102,9 @@ describe('watermark settings', () => {
   });
 
   it('show shares as percents and the angle with a true minus sign', () => {
-    expect(formatSetting('size', 250, t)).toBe('25 %');
-    expect(formatSetting('margin', 35, t)).toBe('3.5 %');
-    expect(formatSetting('opacity', 70, t)).toBe('70 %');
+    expect(formatSetting('size', 250, t)).toBe('25%');
+    expect(formatSetting('margin', 35, t)).toBe('3.5%');
+    expect(formatSetting('opacity', 70, t)).toBe('70%');
     expect(formatSetting('angle', -30, t)).toBe('−30°');
     expect(formatSetting('angle', 15, t)).toBe('15°');
   });

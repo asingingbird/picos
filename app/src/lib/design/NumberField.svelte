@@ -53,12 +53,12 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     background: var(--bg);
-    transition: border-color var(--duration-fast) var(--ease);
   }
 
+  /* The ring every control shows (base.css), drawn around the field and its unit. */
   .field:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 
   input {

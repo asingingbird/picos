@@ -60,8 +60,9 @@
     background: var(--fill-hover);
   }
 
+  /* The outline marks the chosen segment at 3:1 (WCAG 1.4.11); the raised fill alone would not. */
   :global(.picos-segment[data-state='checked']) {
-    border-color: var(--border);
+    border-color: var(--border-control);
     background: var(--surface-raised);
   }
 </style>

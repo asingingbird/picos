@@ -110,13 +110,16 @@
     box-shadow: var(--shadow-floating);
     opacity: 0;
     pointer-events: none;
-    transform: translate(-50%, 6px);
+    transform: translate(-50%, calc(6px * var(--motion)));
     transition:
       opacity var(--duration-medium) var(--ease),
       transform var(--duration-medium) var(--ease);
   }
 
-  .visible {
+  /* Keyboard focus inside shows it too, so a focused control is never
+     invisible. The buttons belong to IconButton, hence `:global`. */
+  .visible,
+  .hud:has(:global(:focus-visible)) {
     opacity: 1;
     pointer-events: auto;
     transform: translate(-50%, 0);

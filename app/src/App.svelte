@@ -1167,7 +1167,7 @@
       </div>
     {/if}
 
-    <div class="body">
+    <main class="body">
       <div class="stage">
         <div class="canvas-area">
           <Viewer
@@ -1255,7 +1255,7 @@
           }}
         />
       {/if}
-    </div>
+    </main>
 
     {#if dropping}
       <div class="drop" class:fullscreen>
@@ -1444,7 +1444,7 @@
 
   @keyframes bar-in {
     from {
-      transform: translateY(-100%);
+      transform: translateY(calc(-100% * var(--motion)));
     }
   }
 
@@ -1459,7 +1459,7 @@
     border: 2px dashed var(--accent);
     border-radius: var(--radius-sheet);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-callout);
     pointer-events: none;
   }

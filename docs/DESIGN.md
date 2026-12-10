@@ -1434,7 +1434,12 @@ components never hard-code values.
 | `--text-tertiary` | `#A1A1A6` | `#636366` |
 | `--accent` (Settings: blue, purple, pink, red, orange, yellow, green, graphite — Apple's system colors, each with a light and a dark value) | `#007AFF` | `#0A84FF` |
 | `--success` / `--warning` / `--danger` | `#34C759` / `#FF9F0A` / `#FF3B30` | `#30D158` / `#FF9F0A` / `#FF453A` |
-| `--on-accent` (text on the accent: white, or black where white falls below 3:1, e.g. on yellow) | `#FFFFFF` | `#FFFFFF` |
+| `--success-text` / `--warning-text` / `--danger-text` (the status colors as text: 4.5:1 on every surface) | `#217F39` / `#9C6106` / `#D13027` | `#30D158` / `#FF9F0A` / `#FF7B73` |
+| `--danger-fill` (behind `--on-danger` text: 4.5:1) | `#DE332A` | `#D93B31` |
+| `--accent-text` (the accent as text, focus rings, and thin marks: darkened in light, lightened in dark, only until it reads at 4.5:1 on a hover fill over a raised surface, `#F2F2F2` / `#3A3A3C`; computed for each accent in `settings.svelte.ts`) | `#006ADE` | `#51A8FF` |
+| `--accent-fill` (the accent behind `--on-accent` text: darkened, or lightened under black text, until that text reads at 4.5:1) | `#0071ED` | `#0975E3` |
+| `--on-accent` (text on the accent: white, or black where white falls below 3:1 on the accent itself, e.g. on yellow) | `#FFFFFF` | `#FFFFFF` |
+| `--border-control` (the outline that alone shows a control: an empty check box, a switch that is off, the chosen segment; 3:1 on the window) | `rgba(0,0,0,0.45)` | `rgba(255,255,255,0.40)` |
 | `--canvas` (behind the image; a `background` value, since one choice is a pattern; Settings: auto, black, dark gray `#1C1C1E`, light gray `#F5F5F7`, an 8 px checkerboard) | `#F5F5F7` | `#000000` |
 
 **Theme** — Settings → Appearance: system, light, or dark. `<html
@@ -1527,12 +1532,75 @@ dialog.
 
 ### 7.6 Accessibility
 
-- Text meets WCAG 2.2 AA contrast in both themes.
+- Text meets WCAG 2.2 AA contrast (4.5:1) in both themes, and the marks
+  that alone show a control or its state (focus rings, check boxes, a
+  switch that is off, the chosen segment) meet 3:1. Text in the accent or
+  a status color uses the `-text` tokens, text on a filled button or a
+  highlighted row sits on `--accent-fill` or `--danger-fill` (§7.3); hover
+  and press darken those fills rather than lighten them. `--text-tertiary`
+  (below 4.5:1) is kept for disabled text and decoration such as drag
+  grips and placeholder icons, which WCAG exempts.
 - Every control is reachable by keyboard and shows a visible focus ring
-  (2 px accent, 2 px offset).
+  (2 px `--accent-text`, 2 px offset), number fields included. The HUD
+  shows itself while a control in it has keyboard focus, so Tab never
+  lands on an invisible button. Composite widgets take one Tab stop and
+  arrow keys (the filmstrip, segmented controls, menus, the palette's
+  list).
 - Every control has an accessible name; icon-only buttons have tooltips.
-- The OS "reduce motion" setting is honored (§7.3).
+  A shortcut in Settings ▸ Shortcuts is named by its action and the keys
+  it shows (WCAG 2.5.3), with the footer's hint as its description.
+- The OS "reduce motion" setting is honored (§7.3): durations shrink to
+  0–80 ms and `--motion` becomes 0, which removes the slide of sheets,
+  the palette, the title bar, the update prompt, the HUD, and toasts and
+  the scale of alerts, leaving a fade. Panning glides, the filmstrip's
+  scroll, and the OCR sweep check the setting when they run.
 - A UI scale setting (90–130 %) is offered in addition to the OS scale.
+
+**How it was checked (P6, Windows 11, WebView2 158).** axe-core 4.14.1
+(MPL-2.0, injected through WebDriver from a temporary folder; it is not a
+dependency of picos), tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
+`wcag22aa`, and `best-practice`, ran on each surface in the light and the
+dark theme: the empty state, the viewer with the HUD and filmstrip, the
+info panel, the command palette, the ⋯ menu, each Settings tab, the
+Export, Batch, PDF, Stitch, QR (create and scan), Palette, Remove
+Metadata, Upscale, and OCR download sheets, edit mode and its five tools,
+compare, the OCR text layer and bar, the color card, a toast, and the
+trash alert. Before the pass it reported 1 to 3 failing rules on every
+surface except the info panel, the color card, the toast, and the Resize
+and Annotate tools (the primary button's
+white text at 4.01:1 on `#007AFF` and 3.64:1 on `#0A84FF` everywhere;
+accent, red, and tertiary text; a duplicate banner landmark in every
+sheet; Settings ▸ Shortcuts' names). After it, every surface reports 0 in
+both themes but two best-practice notes left as they are: the palette's
+list is a scroll region without a Tab stop (the arrow keys in the search
+field move through it), and compare has no level-one heading. Tab and
+Shift+Tab walks, Escape, and the arrow keys in segmented controls were
+driven through WebDriver; every stop showed the ring. Reduced motion was
+emulated by making the webview's `prefers-reduced-motion: reduce` queries
+match. At 130 % every sheet, Settings tab, edit tool, and the ⋯ menu was
+checked for clipped text in English and Simplified Chinese; none clipped.
+
+Left as they are, on purpose:
+
+- With the yellow, orange, or green accent in the light theme, the accent
+  fills that carry no text (a switch that is on, a slider's range, a
+  checked box) are below 3:1 against the window. The state still shows in
+  the knob's place, the check mark, or the value beside the slider, and
+  the default blue passes.
+- Text fields, selects, and slider tracks keep their hairline borders
+  (below 3:1): each sits beside its label and shows its value or
+  placeholder.
+- The palette's search field has no ring: it is the dialog's only field
+  and always holds focus while the palette is open.
+- In full screen the title bar leaves the Tab order with the bar; Esc,
+  the shortcuts, and the palette still work.
+- The update prompt on a first launch can cover the middle of a narrow
+  window's compare and OCR bars until it is answered.
+- The screenshot overlay and pins are separate windows over the whole
+  screen and were read in code, not audited live.
+
+Screen readers (Narrator, VoiceOver, Orca) were not run; the names, roles,
+and states they read were checked in the DOM.
 
 ### 7.7 Localization
 

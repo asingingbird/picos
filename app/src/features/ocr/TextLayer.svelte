@@ -320,6 +320,6 @@
   }
 
   .copy:hover {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 </style>

@@ -100,7 +100,7 @@
   @keyframes palette-in {
     from {
       opacity: 0;
-      transform: translate(-50%, -4px);
+      transform: translate(-50%, calc(-4px * var(--motion)));
     }
   }
 
@@ -140,7 +140,7 @@
   }
 
   :global(.palette-input::placeholder) {
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
   }
 
   :global(.palette-list) {
@@ -167,7 +167,7 @@
   }
 
   :global(.palette-item[data-selected]) {
-    background: var(--accent);
+    background: var(--accent-fill);
     color: var(--on-accent);
   }
 
@@ -182,7 +182,7 @@
   .palette-detail {
     min-width: 0;
     overflow: hidden;
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
     font: var(--text-footnote);
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -191,7 +191,6 @@
   :global(.palette-item[data-selected]) .palette-detail,
   :global(.palette-item[data-selected]) kbd {
     color: inherit;
-    opacity: 0.8;
   }
 
   kbd {

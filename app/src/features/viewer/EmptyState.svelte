@@ -115,7 +115,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-footnote);
   }
 
@@ -158,7 +158,7 @@
   }
 
   .folder {
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
     font: var(--text-footnote);
   }
 </style>

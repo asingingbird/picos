@@ -197,7 +197,7 @@
               step={1}
               onValueChange={(percent) => (logoArea = percent / 100)}
               labelledby="{uid}-area"
-              valuetext="{Math.round(logoArea * 100)} %"
+              valuetext="{Math.round(logoArea * 100)}%"
             />
           </div>
         {/if}
@@ -339,7 +339,7 @@
   }
 
   .warning {
-    color: var(--warning);
+    color: var(--warning-text);
   }
 
   footer {
@@ -361,6 +361,6 @@
   }
 
   .status.failed {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 </style>

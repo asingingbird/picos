@@ -23,35 +23,35 @@
     border: 1px solid transparent;
     border-radius: var(--radius-control);
     font: var(--text-headline);
-    transition:
-      background-color var(--duration-fast) var(--ease),
-      filter var(--duration-fast) var(--ease);
+    transition: background-color var(--duration-fast) var(--ease);
   }
 
   .primary {
-    background: var(--accent);
+    background: var(--accent-fill);
     color: var(--on-accent);
   }
 
+  /* Hover and press darken the fill, never the text: lightening the fill
+     would take white text below 4.5:1. */
   .primary:hover:not(:disabled) {
-    filter: brightness(1.08);
+    background: color-mix(in srgb, var(--accent-fill), #000000 6%);
   }
 
   .primary:active:not(:disabled) {
-    filter: brightness(0.94);
+    background: color-mix(in srgb, var(--accent-fill), #000000 12%);
   }
 
   .destructive {
-    background: var(--danger);
+    background: var(--danger-fill);
     color: var(--on-danger);
   }
 
   .destructive:hover:not(:disabled) {
-    filter: brightness(1.08);
+    background: color-mix(in srgb, var(--danger-fill), #000000 6%);
   }
 
   .destructive:active:not(:disabled) {
-    filter: brightness(0.94);
+    background: color-mix(in srgb, var(--danger-fill), #000000 12%);
   }
 
   .secondary {
@@ -62,7 +62,7 @@
 
   .plain {
     background: transparent;
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .secondary:hover:not(:disabled),

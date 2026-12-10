@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Settings } from './ipc/api';
 import {
   ACCENT_COLORS,
+  accentFillColor,
+  accentTextColor,
   appearanceVars,
   canvasBackground,
   contrastRatio,
@@ -179,6 +181,33 @@ describe('appearance', () => {
     }
   });
 
+  it('gives every accent text and focus rings that read at 4.5:1 on every surface', () => {
+    // --bg, --surface, --surface-raised, and a hover fill over the last (tokens.css).
+    const surfaces = { light: ['#ffffff', '#f5f5f7', '#f2f2f2'], dark: ['#1c1c1e', '#232325', '#2c2c2e', '#3a3a3c'] };
+    for (const colors of Object.values(ACCENT_COLORS)) {
+      for (const scheme of ['light', 'dark'] as const) {
+        const text = accentTextColor(colors[scheme], scheme);
+        for (const surface of surfaces[scheme]) expect(contrastRatio(text, surface)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('keeps an accent that already reads as it is', () => {
+    expect(accentTextColor(ACCENT_COLORS.yellow.dark, 'dark')).toBe(ACCENT_COLORS.yellow.dark);
+    expect(accentFillColor(ACCENT_COLORS.yellow.light)).toBe(ACCENT_COLORS.yellow.light);
+  });
+
+  it('adjusts every accent fill until its text reads at 4.5:1', () => {
+    for (const colors of Object.values(ACCENT_COLORS)) {
+      for (const color of [colors.light, colors.dark]) {
+        const fill = accentFillColor(color);
+        expect(contrastRatio(fill, onAccentColor(color))).toBeGreaterThanOrEqual(4.5);
+        // A fill changes only for an accent whose text fell short.
+        if (fill !== color) expect(contrastRatio(color, onAccentColor(color))).toBeLessThan(4.5);
+      }
+    }
+  });
+
   it('maps the canvas setting per scheme', () => {
     expect(canvasBackground('auto', 'light')).toBe('#f5f5f7');
     expect(canvasBackground('auto', 'dark')).toBe('#000000');
@@ -193,6 +222,10 @@ describe('appearance', () => {
     expect(appearanceVars({ accent: 'purple', canvas: 'auto', uiScale: 1.3 })).toEqual({
       '--accent-light': '#af52de',
       '--accent-dark': '#bf5af2',
+      '--accent-text-light': '#9a48c3',
+      '--accent-text-dark': '#d085f5',
+      '--accent-fill-light': '#a64ed3',
+      '--accent-fill-dark': '#a64ed3',
       '--on-accent-light': '#ffffff',
       '--on-accent-dark': '#ffffff',
       '--canvas-light': '#f5f5f7',

@@ -134,7 +134,7 @@
   }
 
   .status {
-    color: var(--danger);
+    color: var(--danger-text);
     font: var(--text-footnote);
   }
 </style>

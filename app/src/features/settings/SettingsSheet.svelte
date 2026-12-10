@@ -119,7 +119,7 @@
 
   :global(.settings-tab[data-state='active']) {
     background: var(--fill-hover);
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   /* ShortcutsTab's sticky footer bleeds over this padding. */

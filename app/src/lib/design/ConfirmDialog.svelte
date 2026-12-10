@@ -146,7 +146,7 @@
   @keyframes picos-alert-in {
     from {
       opacity: 0;
-      scale: 0.96;
+      scale: calc(1 - 0.04 * var(--motion));
     }
   }
 </style>

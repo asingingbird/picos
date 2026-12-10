@@ -99,7 +99,7 @@
   }
 
   :global(.picos-select-item[data-highlighted]) {
-    background: var(--accent);
+    background: var(--accent-fill);
     color: var(--on-accent);
   }
 </style>

@@ -31,7 +31,9 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  /* --accent-text, not --accent: it keeps the ring at 3:1 or more against
+     the window in every accent color (WCAG 1.4.11). */
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 

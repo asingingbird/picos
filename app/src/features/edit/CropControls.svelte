@@ -117,8 +117,8 @@
   }
 
   :global(.presets .preset[data-state='checked']) {
-    border-color: var(--accent);
-    background: var(--accent);
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
     color: var(--on-accent);
   }
 

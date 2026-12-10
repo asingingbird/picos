@@ -159,6 +159,21 @@ item's code was only type-checked for `aarch64-apple-darwin` on Windows.
 | The About sheet on Apple Silicon with macOS 14 or later, then on the Intel build | The note about ONNX Runtime and the models shows on Apple Silicon only, where OCR and AI upscale are offered | DESIGN.md §10.5, "About sheet" |
 | "Source Code on GitHub" | Safari (or the default browser) opens github.com/asingingbird/picos | DESIGN.md §10.5, "About sheet" |
 
+## Accessibility (P6, built 2026-12-10 on Windows)
+
+Any build from `main` (`make run`), with a throwaway profile and a folder
+of a few JPEGs. Windows checked the contrast, focus, names, and scaling in
+WebView2 (DESIGN.md §7.6); these need WKWebView, VoiceOver, and macOS's
+own settings.
+
+| Check | Expected | Record in |
+|---|---|---|
+| VoiceOver on (⌘F5). Tab from the title bar through the HUD and the filmstrip (VO+→ inside it); ⌘K, type `crop`, ↓; ⌘, → Shortcuts, Tab to Rotate Right's keys; Esc; Delete on an image, then Esc | VoiceOver reads each title-bar and HUD button by its name ("Open Image", "Zoom In"), the filmstrip as a list with the selected image, the palette's highlighted action, "Rotate Right R, button" with the hint "Click a shortcut, then press the new keys. Esc cancels.", and the trash alert's title, text, and buttons; nothing is read as "button" alone | DESIGN.md §7.6 (remove "Screen readers … were not run" for VoiceOver) |
+| VoiceOver: Settings → Appearance, VO+→ through Theme, Accent color, and Interface size; open the Batch sheet and move to a check box and a switch | The segmented controls read as radio buttons with the chosen one marked, the switch and check box read their label and state, and the toast after ⌘⇧C is announced once | DESIGN.md §7.6 |
+| System Settings → Accessibility → Display → Reduce motion on, picos running: open a sheet, ⌘K, a toast (S starts a slideshow), full screen and the pointer at the top edge; then Reduce motion off | With it on, sheets, the palette, the title bar, and toasts fade without sliding, and the change applies without restarting picos; with it off they slide again | DESIGN.md §7.6, §7.3 "Motion" |
+| System Settings → Accessibility → Display → Increase contrast on; then the Purple and Yellow accents (Settings → Appearance) in light and dark | Record how WKWebView draws the focus ring and the hairlines (picos does not follow Increase contrast); with Yellow the buttons' text is black and readable, and links and the focus ring are a darker gold | DESIGN.md §7.6 |
+| Keyboard navigation (System Settings → Keyboard → Keyboard navigation) on, then off: Tab through a sheet | With it on, Tab reaches every button and field with the ring showing; with it off, record what Tab skips (WebKit may tab only to fields then **[to verify]**) | DESIGN.md §7.6 |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

@@ -209,14 +209,9 @@
     font: var(--text-body);
     white-space: pre-wrap;
     resize: none;
-    outline: none;
     scrollbar-width: thin;
     cursor: text;
     user-select: text;
     -webkit-user-select: text;
-  }
-
-  .text:focus-visible {
-    border-color: var(--accent);
   }
 </style>

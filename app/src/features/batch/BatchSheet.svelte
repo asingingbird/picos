@@ -555,7 +555,7 @@
     place-items: center;
     width: calc(16px * var(--ui-scale));
     height: calc(16px * var(--ui-scale));
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 50%;
     background: var(--bg);
     color: var(--on-accent);
@@ -773,22 +773,22 @@
   }
 
   .tag.exists {
-    color: var(--warning);
+    color: var(--warning-text);
   }
 
   .tag.issue,
   .error,
   .danger,
   .failed {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .warning {
-    color: var(--warning);
+    color: var(--warning-text);
   }
 
   tr.issue .name {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .error {
@@ -856,7 +856,7 @@
   }
 
   .status.failed {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .track {

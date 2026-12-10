@@ -271,6 +271,6 @@
 
   /* The newest change in effect. */
   .history li:last-child {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 </style>

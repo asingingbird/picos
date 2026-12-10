@@ -5,9 +5,10 @@
  * `lib/settings.svelte.ts` drives them from the user's settings on the root
  * element: `data-theme` (`system`, `light`, `dark`), `--ui-scale`, and the
  * accent and canvas values for each scheme (`--accent-light`,
- * `--accent-dark`, `--on-accent-light`, `--on-accent-dark`, `--canvas-light`,
- * `--canvas-dark`). The fallbacks below are the defaults, in effect until
- * the settings load.
+ * `--accent-dark`, `--accent-text-light`, `--accent-text-dark`,
+ * `--accent-fill-light`, `--accent-fill-dark`, `--on-accent-light`,
+ * `--on-accent-dark`, `--canvas-light`, `--canvas-dark`). The fallbacks
+ * below are the defaults, in effect until the settings load.
  */
 :root {
   color-scheme: light dark;
@@ -46,6 +47,8 @@
   --duration-medium: 200ms;
   --duration-slow: 300ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* The share of a movement that plays: 0 with reduced motion, which keeps only the fade. */
+  --motion: 1;
 
   /* Layout. The title bar does not scale: macOS centers its traffic lights on it. */
   --titlebar-height: 44px;
@@ -59,15 +62,30 @@
   --surface: #f5f5f7;
   --surface-raised: #ffffff;
   --border: rgba(0, 0, 0, 0.08);
+  /* The outline that alone shows where a control is (an empty check box, a
+     switch that is off): 3:1 against the window (WCAG 1.4.11). */
+  --border-control: rgba(0, 0, 0, 0.45);
   --text: #1d1d1f;
   --text-secondary: #6e6e73;
+  /* Below 4.5:1: disabled text and decoration only, never text to read. */
   --text-tertiary: #a1a1a6;
   --accent: var(--accent-light, #007aff);
+  /* The accent as text, focus rings, and thin marks, darkened or lightened
+     until it reads at 4.5:1 on the window's surfaces (settings.svelte.ts). */
+  --accent-text: var(--accent-text-light, #006ade);
+  /* The accent behind --on-accent text, adjusted until that text reads at 4.5:1. */
+  --accent-fill: var(--accent-fill-light, #0071ed);
   --on-accent: var(--on-accent-light, #ffffff);
   --success: #34c759;
   --warning: #ff9f0a;
   --danger: #ff3b30;
-  /* Text on --danger, in both themes. */
+  /* The status colors as text: 4.5:1 on the window's surfaces. */
+  --success-text: #217f39;
+  --warning-text: #9c6106;
+  --danger-text: #d13027;
+  /* --danger behind --on-danger text: 4.5:1. */
+  --danger-fill: #de332a;
+  /* Text on --danger-fill, in both themes. */
   --on-danger: #ffffff;
   /* A `background` value: a color, or a pattern for the checkerboard. */
   --canvas: var(--canvas-light, #f5f5f7);
@@ -92,14 +110,21 @@
   --surface: #232325;
   --surface-raised: #2c2c2e;
   --border: rgba(255, 255, 255, 0.1);
+  --border-control: rgba(255, 255, 255, 0.4);
   --text: #f5f5f7;
   --text-secondary: #98989d;
   --text-tertiary: #636366;
   --accent: var(--accent-dark, #0a84ff);
+  --accent-text: var(--accent-text-dark, #51a8ff);
+  --accent-fill: var(--accent-fill-dark, #0975e3);
   --on-accent: var(--on-accent-dark, #ffffff);
   --success: #30d158;
   --warning: #ff9f0a;
   --danger: #ff453a;
+  --success-text: #30d158;
+  --warning-text: #ff9f0a;
+  --danger-text: #ff7b73;
+  --danger-fill: #d93b31;
   --canvas: var(--canvas-dark, #000000);
   --fill-hover: rgba(255, 255, 255, 0.07);
   --fill-pressed: rgba(255, 255, 255, 0.12);
@@ -114,14 +139,21 @@
     --surface: #232325;
     --surface-raised: #2c2c2e;
     --border: rgba(255, 255, 255, 0.1);
+    --border-control: rgba(255, 255, 255, 0.4);
     --text: #f5f5f7;
     --text-secondary: #98989d;
     --text-tertiary: #636366;
     --accent: var(--accent-dark, #0a84ff);
+    --accent-text: var(--accent-text-dark, #51a8ff);
+    --accent-fill: var(--accent-fill-dark, #0975e3);
     --on-accent: var(--on-accent-dark, #ffffff);
     --success: #30d158;
     --warning: #ff9f0a;
     --danger: #ff453a;
+    --success-text: #30d158;
+    --warning-text: #ff9f0a;
+    --danger-text: #ff7b73;
+    --danger-fill: #d93b31;
     --canvas: var(--canvas-dark, #000000);
     --fill-hover: rgba(255, 255, 255, 0.07);
     --fill-pressed: rgba(255, 255, 255, 0.12);
@@ -136,5 +168,6 @@
     --duration-fast: 0ms;
     --duration-medium: 80ms;
     --duration-slow: 80ms;
+    --motion: 0;
   }
 }

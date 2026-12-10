@@ -28,8 +28,9 @@ describe('changing a shortcut', () => {
     await expectShowing(first);
     await browser.keys([Key.Ctrl, ',']);
     await $('[role="dialog"] [role="tab"][data-value="shortcuts"]').click();
-    const label = await message('settings.shortcuts.change', { action: await message('action.rotateRight') });
-    const keys = $(`[role="dialog"] button[aria-label="${label}"]`);
+    // The keys button follows its row's label, which names it with the keys it shows.
+    const action = await message('action.rotateRight');
+    const keys = $(`//*[@role="dialog"]//span[normalize-space()="${action}"]/following-sibling::button[1]`);
     await expect(keys).toHaveText('R');
     await keys.click();
     await expect(keys).toHaveText(await message('settings.shortcuts.recording'));

@@ -37,11 +37,14 @@
     border: 0;
     border-radius: var(--radius-pill);
     background: var(--fill-pressed);
+    /* The outline shows where a switch that is off sits (WCAG 1.4.11). */
+    box-shadow: inset 0 0 0 1px var(--border-control);
     transition: background-color var(--duration-medium) var(--ease);
   }
 
   :global(.picos-switch[data-state='checked']) {
     background: var(--accent);
+    box-shadow: none;
   }
 
   :global(.picos-switch:disabled) {

@@ -69,7 +69,7 @@
   .pressed,
   .pressed:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .pressed:active:not(:disabled) {

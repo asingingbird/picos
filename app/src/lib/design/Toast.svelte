@@ -1,19 +1,30 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
+  import { fly, type FlyParams } from 'svelte/transition';
 
   import { toasts } from '../toast.svelte';
 
-  /** Fly distance; reduced motion turns the movement into a fade (tokens.css). */
+  /** Fly distance, scaled by `--motion`. */
   const OFFSET_PX = -8;
 
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /**
+   * The fly, read from the motion tokens each time it plays, so the OS
+   * "reduce motion" setting (tokens.css) leaves only a short fade, even when
+   * it changes while picos runs.
+   */
+  function motion(): FlyParams {
+    const root = getComputedStyle(document.documentElement);
+    return {
+      y: OFFSET_PX * Number(root.getPropertyValue('--motion')),
+      duration: parseFloat(root.getPropertyValue('--duration-medium')),
+    };
+  }
 </script>
 
 <div class="region" role="status" aria-live="polite">
   {#if toasts.current}
     {@const toast = toasts.current}
     {#key toast.id}
-      <div class="toast" transition:fly={{ y: reduced ? 0 : OFFSET_PX, duration: 200 }}>
+      <div class="toast" transition:fly={motion()}>
         <span>{toast.message}</span>
         {#if toast.action}
           <button
@@ -69,7 +80,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-headline);
   }
 </style>

@@ -271,7 +271,7 @@
   }
 
   .status.kept {
-    color: var(--success);
+    color: var(--success-text);
   }
 
   .note {

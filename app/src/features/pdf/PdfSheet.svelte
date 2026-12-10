@@ -408,7 +408,7 @@
   }
 
   .add summary {
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-footnote);
     cursor: default;
   }
@@ -418,7 +418,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-footnote);
   }
 

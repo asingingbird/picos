@@ -58,10 +58,55 @@ export function contrastRatio(a: string, b: string): number {
 
 /**
  * Text on an accent fill: white, as Apple draws it, unless white falls below
- * 3:1 (WCAG's minimum for controls and bold labels); then black.
+ * 3:1 on the accent itself; then black. `accentFillColor` then adjusts the
+ * fill until that text reads at 4.5:1.
  */
 export function onAccentColor(accent: string): string {
   return contrastRatio(accent, '#ffffff') >= 3 ? '#ffffff' : '#000000';
+}
+
+/** `from` moved a share `amount` (0 to 1) of the way to `to`, in sRGB. */
+function mix(from: string, to: string, amount: number): string {
+  const channel = (hex: string, offset: number) => parseInt(hex.slice(offset, offset + 2), 16);
+  return `#${[1, 3, 5]
+    .map((offset) => {
+      const value = channel(from, offset) + (channel(to, offset) - channel(from, offset)) * amount;
+      return Math.round(value).toString(16).padStart(2, '0');
+    })
+    .join('')}`;
+}
+
+/** `color`, moved toward `toward` in 1 % steps until it has `ratio` contrast with `background`. */
+function readableOn(color: string, background: string, ratio: number, toward: string): string {
+  for (let step = 0; step < 100; step++) {
+    const candidate = mix(color, toward, step / 100);
+    if (contrastRatio(candidate, background) >= ratio) return candidate;
+  }
+  return toward;
+}
+
+/** WCAG AA for body text. */
+const TEXT_CONTRAST = 4.5;
+
+/**
+ * The darkest surface accent text sits on in each scheme: a hover fill over
+ * a raised surface (tokens.css), such as Settings' selected tab.
+ */
+const TEXT_SURFACE: Record<ColorScheme, string> = { light: '#f2f2f2', dark: '#3a3a3c' };
+
+/**
+ * The accent as text, focus rings, and thin marks in `scheme`
+ * (`--accent-text`): darkened in the light scheme, lightened in the dark
+ * one, only as far as 4.5:1 on every surface needs.
+ */
+export function accentTextColor(accent: string, scheme: ColorScheme): string {
+  return readableOn(accent, TEXT_SURFACE[scheme], TEXT_CONTRAST, scheme === 'light' ? '#000000' : '#ffffff');
+}
+
+/** The accent behind `onAccentColor` text (`--accent-fill`), adjusted until that text reads at 4.5:1. */
+export function accentFillColor(accent: string): string {
+  const text = onAccentColor(accent);
+  return readableOn(accent, text, TEXT_CONTRAST, text === '#ffffff' ? '#000000' : '#ffffff');
 }
 
 /** Checkerboard squares behind transparent pixels, in screen pixels. */
@@ -101,6 +146,10 @@ export function appearanceVars(
   return {
     '--accent-light': accent.light,
     '--accent-dark': accent.dark,
+    '--accent-text-light': accentTextColor(accent.light, 'light'),
+    '--accent-text-dark': accentTextColor(accent.dark, 'dark'),
+    '--accent-fill-light': accentFillColor(accent.light),
+    '--accent-fill-dark': accentFillColor(accent.dark),
     '--on-accent-light': onAccentColor(accent.light),
     '--on-accent-dark': onAccentColor(accent.dark),
     '--canvas-light': canvasBackground(settings.canvas, 'light'),

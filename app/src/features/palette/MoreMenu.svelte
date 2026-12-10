@@ -109,7 +109,7 @@
   }
 
   :global(.menu-item[data-highlighted]) {
-    background: var(--accent);
+    background: var(--accent-fill);
     color: var(--on-accent);
   }
 
@@ -124,7 +124,6 @@
 
   :global(.menu-item[data-highlighted] kbd) {
     color: inherit;
-    opacity: 0.8;
   }
 
   :global(.menu-separator) {

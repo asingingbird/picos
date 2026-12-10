@@ -321,7 +321,7 @@
   }
 
   .add summary {
-    color: var(--accent);
+    color: var(--accent-text);
     font: var(--text-footnote);
     cursor: default;
   }
@@ -412,7 +412,7 @@
 
   .warning {
     margin-left: var(--space-2);
-    color: var(--warning);
+    color: var(--warning-text);
   }
 
   footer {

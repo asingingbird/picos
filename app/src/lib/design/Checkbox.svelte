@@ -37,7 +37,7 @@
     width: calc(16px * var(--ui-scale));
     height: calc(16px * var(--ui-scale));
     padding: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: calc(4px * var(--ui-scale));
     background: var(--bg);
     color: var(--on-accent);

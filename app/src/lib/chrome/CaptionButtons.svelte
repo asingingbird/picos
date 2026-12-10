@@ -82,6 +82,6 @@
   .close:hover,
   .close:active {
     background: var(--danger);
-    color: var(--on-accent);
+    color: var(--on-danger);
   }
 </style>

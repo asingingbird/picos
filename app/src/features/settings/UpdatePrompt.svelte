@@ -55,7 +55,7 @@
     height: var(--control-height);
     border-radius: 50%;
     background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .icon :global(svg) {
@@ -93,7 +93,7 @@
   @keyframes prompt-in {
     from {
       opacity: 0;
-      translate: var(--space-3) 0;
+      translate: calc(var(--space-3) * var(--motion)) 0;
     }
   }
 </style>

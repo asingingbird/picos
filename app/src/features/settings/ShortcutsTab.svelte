@@ -31,6 +31,7 @@
   /** The action whose new chord the next key press sets. */
   let recording = $state<ActionId | null>(null);
   let pending = $state<Pending | null>(null);
+  const uid = $props.id();
 
   function commit(id: ActionId, binding: Binding): void {
     settings.update({ shortcuts: assign(overrides, id, binding) });
@@ -83,13 +84,18 @@
       {#each ACTIONS.filter((action) => action.group === group) as action (action.id)}
         {@const chords = bindings(action.id, overrides)}
         {@const name = t(action.label)}
+        {@const id = `${uid}-${action.id}`}
         <div class="row">
-          <span class="label">{name}</span>
+          <span class="label" id="{id}-label">{name}</span>
+          <!-- Named by its row and the keys it shows, so the name holds the
+               visible text (WCAG 2.5.3); the footer says what pressing it does. -->
           <button
             type="button"
+            id="{id}-keys"
             class="keys"
             class:recording={recording === action.id}
-            aria-label={t('settings.shortcuts.change', { action: name })}
+            aria-labelledby="{id}-label {id}-keys"
+            aria-describedby="{uid}-hint"
             onclick={() => record(action.id)}
             onblur={() => {
               if (recording === action.id) recording = null;
@@ -100,7 +106,8 @@
             {:else if chords.length === 0}
               <span class="placeholder">{t('settings.shortcuts.none')}</span>
             {:else}
-              {#each chords as chord (chord)}<kbd>{chordLabel(chord)}</kbd>{/each}
+              <!-- The space keeps two chords apart when read aloud; flex layout ignores it. -->
+              {#each chords as chord, index (chord)}{#if index > 0}{' '}{/if}<kbd>{chordLabel(chord)}</kbd>{/each}
             {/if}
           </button>
           <span class="tool" class:hidden={!isCustomized(overrides, action.id)}>
@@ -142,7 +149,7 @@
 </div>
 
 <footer>
-  <span class="hint">{t('settings.shortcuts.hint')}</span>
+  <span class="hint" id="{uid}-hint">{t('settings.shortcuts.hint')}</span>
   <Button
     disabled={Object.keys(overrides).length === 0}
     onclick={() => {
@@ -205,15 +212,15 @@
 
   .keys.recording {
     background: var(--bg);
-    box-shadow: 0 0 0 2px var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-text);
   }
 
   .keys.recording .placeholder {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .placeholder {
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
     font: var(--text-footnote);
   }
 
@@ -244,7 +251,7 @@
 
   .warning {
     display: flex;
-    color: var(--warning);
+    color: var(--warning-text);
   }
 
   .warning :global(svg) {

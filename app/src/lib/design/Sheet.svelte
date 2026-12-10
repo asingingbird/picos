@@ -56,14 +56,14 @@
   <Dialog.Portal>
     <Dialog.Overlay class="picos-sheet-overlay" />
     <Dialog.Content class="picos-sheet" style={size} bind:ref={content} onOpenAutoFocus={autofocus}>
-      <header class="header">
+      <div class="header">
         <Dialog.Title level={2} class="picos-sheet-title">{title}</Dialog.Title>
         <span class="close">
           <IconButton label={closeLabel} onclick={() => (open = false)}>
             <X size={16} strokeWidth={1.5} />
           </IconButton>
         </span>
-      </header>
+      </div>
       {@render children()}
     </Dialog.Content>
   </Dialog.Portal>
@@ -150,14 +150,14 @@
   @keyframes picos-sheet-in {
     from {
       opacity: 0;
-      translate: 0 calc(-1 * var(--space-3));
+      translate: 0 calc(-1 * var(--space-3) * var(--motion));
     }
   }
 
   @keyframes picos-sheet-out {
     to {
       opacity: 0;
-      translate: 0 calc(-1 * var(--space-3));
+      translate: 0 calc(-1 * var(--space-3) * var(--motion));
     }
   }
 </style>

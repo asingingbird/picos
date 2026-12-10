@@ -417,7 +417,7 @@
   }
 
   .form :global(.tiled[data-state='checked']) {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--accent-text);
+    color: var(--accent-text);
   }
 </style>
