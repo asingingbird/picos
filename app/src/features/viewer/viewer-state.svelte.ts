@@ -12,7 +12,7 @@ export type ViewerError =
   | 'internal'
   | 'noImages';
 
-/** Why opening failed; kinds only downloads, OCR and AI upscale fail with read as `internal`. */
+/** Why opening failed; kinds only downloads, OCR, AI upscale, and updates fail with read as `internal`. */
 function openError(error: unknown): ViewerError {
   const kind = errorKind(error);
   switch (kind) {
@@ -22,6 +22,7 @@ function openError(error: unknown): ViewerError {
     case 'cancelled':
     case 'ocr':
     case 'upscale':
+    case 'update':
       return 'internal';
     default:
       return kind;

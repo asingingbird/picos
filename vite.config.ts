@@ -1,4 +1,6 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from 'node:url';
+
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 
@@ -28,6 +30,8 @@ export default defineConfig({
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
   },
   test: {
-    include: ['**/*.test.ts'],
+    // The repository, not the UI's root: tool/ has tests of its own.
+    dir: fileURLToPath(new URL('.', import.meta.url)),
+    include: ['app/src/**/*.test.ts', 'tool/**/*.test.ts'],
   },
 });

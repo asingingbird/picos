@@ -14,17 +14,23 @@
       "csp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
-        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost https://api.github.com",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       },
       "devCsp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
-        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost https://api.github.com ws://localhost:1420 http://localhost:1420",
+        "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost ws://localhost:1420 http://localhost:1420",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGQjYyNDQ2QTZCNDIzMkEKUldRcUk3U21SaVMyMytIQlVDaDhhMENqTmNJb0E1RXdlQmw3cHFXV1NGZEtnSDJFMG9WNDFNTmsK",
+      "endpoints": ["https://github.com/asingingbird/picos/releases/latest/download/latest.json"]
     }
   },
   "bundle": {

@@ -25,6 +25,7 @@ mod settings;
 mod stitch;
 mod thumbnails;
 mod tiles;
+mod update;
 mod upscale;
 mod watermark;
 mod window;
@@ -40,7 +41,10 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(open::second_instance))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        // Its config, the public key and `latest.json`'s address, is in
+        // tauri.conf.json; picos calls it from `update.rs` only.
+        .plugin(tauri_plugin_updater::Builder::new().build());
     // End-to-end test builds (`--features e2e`) embed a WebDriver server. It
     // listens only when the test runner sets `TAURI_WEBDRIVER_PORT`.
     #[cfg(feature = "e2e")]
@@ -59,6 +63,7 @@ fn main() {
         .manage(batch::Batch::default())
         .manage(pdf::MadePdf::default())
         .manage(color::Palettes::default())
+        .manage(update::Download::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -134,6 +139,9 @@ fn main() {
             upscale::upscale_run,
             upscale::upscale_cancel,
             watermark::watermark_image,
+            update::update_check,
+            update::update_install,
+            update::update_cancel,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;

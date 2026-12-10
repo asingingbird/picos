@@ -1672,9 +1672,9 @@ is still to be measured.
 
 - **Least privilege.** Tauri capabilities grant each window only the commands
   it needs; capture overlays and pin windows cannot touch the file system.
-- **Content Security Policy** forbids remote content and `eval`. Its one
-  remote origin is `https://api.github.com` in `connect-src`, for the
-  update check.
+- **Content Security Policy** forbids remote content and `eval`, and
+  `connect-src` names no remote origin: the update check and downloads run
+  in Rust (§10.4).
 - **The `picos://` protocol** serves only resource IDs registered for files
   the user opened, and thumbnail IDs for the files `list_folder` listed next
   to them; it never accepts a path. File actions (copy, reveal, trash) take
@@ -1706,13 +1706,14 @@ is still to be measured.
 ### 8.3 Privacy
 
 - No telemetry or analytics.
-- Network requests: the update check and model downloads (only after the
-  user confirms). Nothing else. The update check asks once, on the first
+- Network requests: the update check, and downloads the user confirms
+  (models, updates). Nothing else. The update check asks once, on the first
   launch (a card, "Check for updates automatically?"); when allowed, each
-  launch fetches `api.github.com/repos/asingingbird/picos/releases/latest`
-  4 s after start (10 s timeout, failures silent) and, if its tag is newer,
-  shows a toast that opens the release page. Settings → General turns it on
-  or off. Installing updates is P6's updater.
+  launch fetches the latest release's `latest.json` from GitHub 4 s after
+  start (10 s timeout, failures silent) and, if its version is newer, shows
+  a toast. Settings → General turns it on or off; ⌘K → "Check for Updates…"
+  checks at once and says when picos is up to date or GitHub could not be
+  reached.
 - Logs stay on the local disk; the user can attach them to a GitHub issue.
 
 ### 8.4 Reliability
@@ -1790,7 +1791,7 @@ scripts:
 | `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, a `notices` job regenerates the third-party notices and fails when the committed file differs, and a `lockfile` job fails when `bun.lock` records a download URL (§10.5). |
 | `e2e.yml` | Push to `main`, pull requests, nightly (03:17 UTC), manual | WebdriverIO end-to-end tests on the three OSes (Linux under Xvfb); uploads `target/e2e/logs` on failure |
 | `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
-| `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
+| `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`, in the `release` environment, so each run waits for the owner's approval: every bundle plus a signature for each one the updater installs, in a **draft** GitHub Release **[verified, tauri-action README]**. A `manifest` job then writes `latest.json` from the draft's assets (`tool/release/updater-manifest.ts`) and fails if any platform lacks its bundle or signature. A maintainer reviews the draft and publishes it. |
 | `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
 
 Secrets exist only in the `release` environment (created 2026-12-10), never
@@ -1839,12 +1840,44 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
   Tauri's NSIS uninstaller keeps `HKCU\Software\<publisher>\picos`, the
   install folder, unless the user also deletes the app's data, and a later
   MSI installs into that folder **[verified]**.
-- **Updates:** `tauri-plugin-updater` 2.14.1 reads
-  `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
-  The updater signing key was generated on 2026-12-10 with `tauri signer
-  generate`, password-protected. The private key and its password are the
-  `release` environment's secrets (§10.3) and are kept by the owner
-  offline; the public key goes into `tauri.conf.json` with the updater.
+- **Updates:** `tauri-plugin-updater` 2.14.1, called from
+  `app/src-tauri/src/update.rs` only. It reads
+  `https://github.com/asingingbird/picos/releases/latest/download/latest.json`,
+  which names, for each system, the bundle that system installed from:
+  `darwin-aarch64-app` and `darwin-x86_64-app` the `.app.tar.gz`,
+  `linux-x86_64-appimage`, `-deb`, and `-rpm` those packages,
+  `windows-x86_64-nsis` the setup `.exe` and `windows-x86_64-msi` the
+  `.msi`. `latest` skips drafts and pre-releases, so publishing the draft
+  is what offers the update.
+  - **The toast** says "picos 0.2.0 is available" with **Update**, which
+    opens a sheet: what happens, a warning when an edit is unsaved, the
+    download's progress with Cancel, then the install. The bundle is
+    checked against the public key in `tauri.conf.json` before anything
+    is replaced. On Windows the installer runs (NSIS in passive mode with
+    `/UPDATE`, which skips the uninstall-first page and keeps shortcuts;
+    the file-association hooks run as on a normal install) and picos
+    exits, and the installer opens it again; on macOS and Linux picos
+    replaces itself and restarts. Linux `.deb` and `.rpm` installs ask for
+    the administrator password (`pkexec`). **[verified on Windows,
+    2026-12-10]**: a signed 0.1.0 NSIS install on the development PC found
+    0.1.1 through a local `latest.json` (the palette and the toast),
+    downloaded it, and the installer replaced it and opened 0.1.1; the
+    file associations (`OpenWithProgids`, the `picos.*` classes) and the
+    Start-menu shortcut were as before. A 0.1.2 whose signature belonged to
+    another file was refused ("The download didn't match its signature")
+    and nothing was installed. Up to date and server down gave their
+    messages. **[to verify on a Mac and on Linux]**: see the check lists.
+  - **A copy not installed from a bundle** (`tauri dev`, `cargo run`, the
+    binary of `--no-bundle`) carries no bundle type, so the toast offers
+    **View**, which opens the release page, and picos never replaces it.
+    On macOS picos requires its binary to be inside a `.app`, since the
+    updater replaces the folder above `Contents/MacOS`.
+  - **Signing:** the updater signing key was generated on 2026-12-10 with
+    `tauri signer generate`, password-protected. The private key and its
+    password are the `release` environment's secrets (§10.3) and are kept
+    by the owner offline. `release.yml` turns on
+    `bundle.createUpdaterArtifacts` for its builds only, so local builds
+    need no key.
 - **Code signing:** none (decided 2026-12-09, §13). Developer ID signing and
   notarization need a paid Apple Developer membership, and Windows signing
   a certificate or a signing service. Instead:
@@ -1911,7 +1944,7 @@ notice) ships inside the app's About window.
   and crates come from crates.io only.
 - **Third-party notices.** `bun run notices` runs `tool/notices/generate.ts`,
   which writes `app/src/features/about/third-party-notices.json`: on
-  2026-12-09, 579 components and 289 distinct license texts (566 KB). It
+  2026-12-10, 610 components and 303 distinct license texts (584 KB). It
   takes three sources:
   - *Rust crates:* cargo-about 0.9.3 (MIT OR Apache-2.0) with
     `tool/notices/about.toml`: the crates of the workspace for the four
@@ -1994,7 +2027,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Purpose | Package | Version | License |
 |---|---|---|---|
 | App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
-| Plugins | `tauri-plugin-dialog`, `-fs`, `-clipboard-manager`, `-updater`, `-window-state`, `-single-instance`, `-opener` | 2.4–2.14 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-opener`, `-single-instance`, `-updater` | 2.5–2.14.1 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |

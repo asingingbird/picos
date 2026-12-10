@@ -40,6 +40,7 @@ export type ActionId =
   | 'settings'
   | 'shortcuts'
   | 'about'
+  | 'checkUpdates'
   | 'edit'
   | 'undo'
   | 'redo'
@@ -149,6 +150,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'settings', label: 'action.settings', group: 'window', keys: ['Mod+,'] },
   { id: 'shortcuts', label: 'action.shortcuts', group: 'window', keys: ['?'] },
   { id: 'about', label: 'action.about', group: 'window', keys: [] },
+  { id: 'checkUpdates', label: 'action.checkUpdates', group: 'window', keys: [] },
 ];
 
 export type ShortcutOverrides = Readonly<Record<string, string | null>>;

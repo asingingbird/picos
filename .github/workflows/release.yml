@@ -5,6 +5,12 @@ name: Release
 # and publishes it. Releases are not code-signed (decided 2026-12-09,
 # docs/DESIGN.md §10.4): the macOS app is signed ad hoc so that Gatekeeper
 # offers Open Anyway instead of calling it damaged.
+#
+# Every bundle the updater installs is signed with the updater key, which
+# lives only in the `release` environment (DESIGN.md §10.3): a job reads it
+# only for a `v*` tag and after the owner approves the run. Once every build
+# has finished, the `manifest` job writes latest.json, which installed
+# copies read to find the update.
 
 on:
   push:
@@ -13,6 +19,7 @@ on:
 jobs:
   build:
     name: ${{ matrix.name }}
+    environment: release
     permissions:
       contents: write
     strategy:
@@ -90,6 +97,10 @@ jobs:
           # The ad hoc identity: Tauri signs the whole bundle with it. Only
           # macOS reads it.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+          # Signs the updater bundles (.app.tar.gz, .AppImage, .deb, .rpm,
+          # setup .exe, .msi); the build fails without the key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: picos v__VERSION__
@@ -101,4 +112,35 @@ jobs:
             - **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage` executable (`chmod +x`) and run it.
           releaseDraft: true
           prerelease: false
-          args: --target ${{ matrix.target }}
+          # Updater bundles are made here only, so local builds need no key.
+          # Each build would also rewrite latest.json, losing a platform
+          # when two finish together (tauri-apps/tauri-action#1270): the
+          # `manifest` job writes it once instead.
+          args: --target ${{ matrix.target }} --config {"bundle":{"createUpdaterArtifacts":true}}
+          uploadUpdaterJson: false
+
+  # latest.json from the draft's assets once all four builds are in. It
+  # needs no key: the signatures are the `.sig` files the builds uploaded.
+  manifest:
+    name: Updater manifest
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Write latest.json and attach it to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          work="$RUNNER_TEMP/manifest"
+          mkdir -p "$work/sig"
+          # `gh release` finds a draft by the tag it will get.
+          gh release view "$TAG" --json assets --jq '.assets[].name' > "$work/assets.txt"
+          gh release download "$TAG" --pattern '*.sig' --dir "$work/sig"
+          bun tool/release/updater-manifest.ts "$TAG" "$work/assets.txt" "$work/sig" "$work/latest.json"
+          gh release upload "$TAG" "$work/latest.json" --clobber

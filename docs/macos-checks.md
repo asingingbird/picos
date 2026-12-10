@@ -174,6 +174,20 @@ own settings.
 | System Settings → Accessibility → Display → Increase contrast on; then the Purple and Yellow accents (Settings → Appearance) in light and dark | Record how WKWebView draws the focus ring and the hairlines (picos does not follow Increase contrast); with Yellow the buttons' text is black and readable, and links and the focus ring are a darker gold | DESIGN.md §7.6 |
 | Keyboard navigation (System Settings → Keyboard → Keyboard navigation) on, then off: Tab through a sheet | With it on, Tab reaches every button and field with the ring showing; with it off, record what Tab skips (WebKit may tab only to fields then **[to verify]**) | DESIGN.md §7.6 |
 
+## Updater (P6, built 2026-12-10 on Windows)
+
+Needs two published releases from `release.yml`, an older and a newer one
+(a pair of test tags works: publish the older, install its DMG from Safari,
+then publish the newer). Windows checked the whole update on the
+development PC with a local `latest.json` (DESIGN.md §10.4).
+
+| Check | Expected | Record in |
+|---|---|---|
+| The older release installed in Applications and opened once through Open Anyway; launch it (update checks on), wait for the toast, click Update, then Install Update | The sheet shows the download's progress, then "Installing…"; picos closes and opens again as the newer version (⌘K → About picos shows it). Record whether macOS asks for Open Anyway again for the replaced, ad hoc signed app | DESIGN.md §10.4, "Updates" (remove its **[to verify on a Mac]**) |
+| The same with picos in a folder the user cannot write (`/Applications` owned by root, picos dragged there by an administrator, running as a standard user) | macOS asks for an administrator's password (`osascript … with administrator privileges`); after it the update installs; refusing shows "picos isn't allowed to replace itself" | DESIGN.md §10.4, "Updates" |
+| ⌘K → "Check for Updates…" with the newest release installed; then with Wi-Fi off | "picos is up to date."; then "Couldn't reach GitHub to check for updates." | DESIGN.md §8.3 |
+| A build from `make run` while a newer release is published: ⌘K → "Check for Updates…" | The toast offers View, which opens the release page; picos does not offer to install | DESIGN.md §10.4, "Updates" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

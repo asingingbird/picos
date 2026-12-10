@@ -92,6 +92,7 @@ tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
+tauri-plugin-updater = "2.14.1"
 # Test builds only (the app's `e2e` feature). 2.x is the first line that
 # builds against tauri 2.13: 1.5.1 links gtk 0.18, tauri links gtk 0.19.
 tauri-plugin-wdio-webdriver = "=2.0.0-next.1"

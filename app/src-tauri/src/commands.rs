@@ -52,6 +52,14 @@ pub enum CommandError {
     Ocr(#[from] picos_ai::ocr::OcrError),
     #[error(transparent)]
     Upscale(#[from] UpscaleError),
+    #[error(transparent)]
+    Update(#[from] tauri_plugin_updater::Error),
+    /// Install was asked for, but the server has no newer release.
+    #[error("no newer release")]
+    NoUpdate,
+    /// The user stopped a download that is not a model's.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message;
@@ -98,7 +106,8 @@ impl Serialize for CommandError {
             Self::Model(ModelError::Io(_)) => "io",
             Self::Model(ModelError::Cancelled)
             | Self::Ocr(OcrError::Cancelled)
-            | Self::Upscale(UpscaleError::Cancelled) => "cancelled",
+            | Self::Upscale(UpscaleError::Cancelled)
+            | Self::Cancelled => "cancelled",
             // ONNX Runtime or a model would not load or run: a damaged
             // install, or a library this system cannot load.
             Self::Runtime(_) | Self::Ocr(_) => "ocr",
@@ -110,6 +119,9 @@ impl Serialize for CommandError {
                 | UpscaleError::Output { .. }
                 | UpscaleError::Resize(_),
             ) => "upscale",
+            // Updating picos (DESIGN.md §10.4): the release could not be
+            // reached, or it did not pass its checks or would not install.
+            Self::Update(error) => crate::update::error_kind(error),
             // The UI builds operations from the document's size, so one that
             // does not fit is a bug, not something the user can fix.
             Self::Task(_)
@@ -119,6 +131,7 @@ impl Serialize for CommandError {
             | Self::NoCapture
             | Self::NotWebAddress
             | Self::NoPin
+            | Self::NoUpdate
             | Self::Core(picos_core::Error::InvalidEdit(_) | picos_core::Error::Encode(_))
             // The UI refuses sizes past the limits before it asks.
             | Self::Upscale(UpscaleError::TooLarge { .. })

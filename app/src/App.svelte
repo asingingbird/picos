@@ -43,7 +43,8 @@
   import QrScanSheet from './features/qr/QrScanSheet.svelte';
   import ScrubSheet from './features/scrub/ScrubSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
-  import { startUpdateChecks } from './features/settings/updates';
+  import { checkNow, onInstallRequested, startUpdateChecks } from './features/settings/updates';
+  import UpdateSheet from './features/settings/UpdateSheet.svelte';
   import StitchSheet from './features/stitch/StitchSheet.svelte';
   import UpscaleSheet from './features/upscale/UpscaleSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
@@ -65,6 +66,7 @@
     errorKind,
     OPEN_REQUESTED,
     PINS_CHANGED,
+    type AvailableUpdate,
     type CapturePurpose,
     type EditOp,
     type EditState,
@@ -161,6 +163,13 @@
     const stop = listen(ABOUT_REQUESTED, () => (showingAbout = true));
     return () => void stop.then((unlisten) => unlisten());
   });
+  /** The release the update sheet installs (DESIGN.md §10.4) while it shows. */
+  let installingUpdate = $state.raw<AvailableUpdate | null>(null);
+  let showingUpdate = $state(false);
+  onInstallRequested((update) => {
+    installingUpdate = update;
+    showingUpdate = true;
+  });
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
   const slideshow = new Slideshow({
@@ -207,6 +216,7 @@
     'settings',
     'shortcuts',
     'about',
+    'checkUpdates',
   ];
 
   function available(id: ActionId): boolean {
@@ -332,6 +342,8 @@
       case 'about':
         showingAbout = true;
         return;
+      case 'checkUpdates':
+        return void checkNow();
       case 'edit':
         return void (edit ? finishEditing() : startEditing());
       case 'undo':
@@ -658,6 +670,7 @@
     'settings',
     'shortcuts',
     'about',
+    'checkUpdates',
   ];
   /** Shown in the ⋯ menu only while there are pins to act on. */
   const WHILE_PINNED: readonly ActionId[] = ['releasePins', 'closePins'];
@@ -1386,6 +1399,13 @@
   {/if}
   {#if showingAbout}
     <AboutSheet bind:open={showingAbout} />
+  {/if}
+  {#if installingUpdate}
+    <UpdateSheet
+      bind:open={showingUpdate}
+      update={installingUpdate}
+      unsaved={edit !== null && edit.ops.length > 0}
+    />
   {/if}
   {#if viewer.current}
     <ConfirmDialog

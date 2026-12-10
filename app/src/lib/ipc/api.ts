@@ -243,9 +243,11 @@ export interface ExportOptions {
 /**
  * `denied`: picos may not read or write the file (read-only, or on Windows held open by another app).
  * `capture`: the OS gave no screen to capture (macOS without the Screen Recording permission).
- * `offline`: neither model mirror site could be reached. `damaged`: a download arrived with the wrong bytes.
+ * `offline`: neither model mirror site could be reached, or for an update GitHub could not.
+ * `damaged`: a download arrived with the wrong bytes (for an update: not matching its signature).
  * `diskFull`: no room for the download. `cancelled`: the user stopped it.
  * `ocr`: ONNX Runtime or an OCR model would not load or run. `upscale`: the same for an AI upscale model.
+ * `update`: the release has no bundle for this system, or it would not install.
  * `noPreview`: a RAW file without a preview picos can show (picos does not decode sensor data).
  * `codecMissing`: an HEIC file this system has no decoder for; `hint` says what to install.
  */
@@ -263,6 +265,7 @@ export type CommandErrorKind =
   | 'upscale'
   | 'noPreview'
   | 'codecMissing'
+  | 'update'
   | 'internal';
 
 const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
@@ -279,6 +282,7 @@ const KINDS: ReadonlySet<string> = new Set<CommandErrorKind>([
   'upscale',
   'noPreview',
   'codecMissing',
+  'update',
 ]);
 
 /**
@@ -480,6 +484,15 @@ export const api = {
   upscaleRun: (id: number, model: UpscaleModel, scale: UpscaleScale, path: string, onProgress: Channel<UpscaleProgress>) =>
     invoke<void>('upscale_run', { id, model, scale, path, onProgress }),
   upscaleCancel: () => invoke<void>('upscale_cancel'),
+  /** The newest release if it is newer than this picos (DESIGN.md §10.4); null when it is not. */
+  updateCheck: () => invoke<AvailableUpdate | null>('update_check'),
+  /**
+   * Downloads the newest release, checks its signature, and installs it. On Windows the installer
+   * takes over and picos exits; elsewhere picos restarts, so this never resolves when it succeeds.
+   */
+  updateInstall: (onProgress: Channel<DownloadProgress>) => invoke<void>('update_install', { onProgress }),
+  /** Stops the download; it fails with `cancelled`. Once the install starts it cannot be stopped. */
+  updateCancel: () => invoke<void>('update_cancel'),
 };
 
 /** `ai::OcrStatus`: bytes on disk of everything OCR needs. */
@@ -489,10 +502,19 @@ export interface OcrStatus {
   total: number;
 }
 
-/** `picos_ai::models::Progress`, over every file of a download; bytes already on disk count as done. */
+/** How far a download is in bytes: a model's over every file, bytes already on disk counting as done; an update's. */
 export interface DownloadProgress {
   done: number;
+  /** 0 while an update's size is unknown. */
   total: number;
+}
+
+/** `update::Available`: a release newer than this picos. */
+export interface AvailableUpdate {
+  /** Without the tag's `v`, e.g. `0.2.0`. */
+  version: string;
+  /** Whether picos can install it: only a copy installed from a release bundle can. */
+  installable: boolean;
 }
 
 /** `picos_ai::upscale::UpscaleModel`: `realesr-general-x4v3` and `RealESRGAN_x4plus`. */
