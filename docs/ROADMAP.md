@@ -147,7 +147,10 @@ Viewer:
       tiles under a turned view, and the slideshow timer; the end-to-end
       suite turns, mirrors, and moves on to an upright next image on
       Windows. Full screen and the slideshow were checked by hand only in
-      Chromium with the IPC faked; on macOS, full screen is on the Mac list.
+      Chromium with the IPC faked; on macOS 27.2 (2026-12-10) full screen,
+      the green button, and the slideshow (4 s, Space pauses, Esc) work,
+      but leaving full screen leaves keyboard focus off the page until a
+      click (DESIGN.md §7.6).
 - [x] Filmstrip backed by the disk thumbnail cache (§5.7, §6.1 item 11).
       Thumbnails: 0.66 s cold and 2–9 ms warm for 20 of the 24 MP JPEGs
       ([p1.md](perf/p1.md)); a folder of 5,000 entries mounts at most 30
@@ -176,14 +179,16 @@ Viewer:
       the file), and the end-to-end suite checks both answers on a
       throwaway file. On macOS picos asks Finder to move the file, so
       Finder's Put Back works (decided over `NSFileManager`, DESIGN.md
-      §8.4); macOS asks once for permission to control Finder: on the Mac
-      list.
+      §8.4). On macOS 27.2 it asks once for permission to control Finder:
+      allowed, the file goes to the Trash and Put Back restores it;
+      refused, picos says it couldn't move the file and the file stays.
 - [x] Settings: theme, accent, canvas color, UI scale, update-check choice
       (§7.3, §8.3). The store, the appearance mapping, and the semver
       compare are unit-tested; the sheet was checked in Chromium in both
       themes at 90–130 %; the end-to-end suite saves the Dark theme to
-      `settings.json` on Windows. The native window theme on macOS is on
-      the Mac list.
+      `settings.json` on Windows. On macOS 27.2 the native window follows
+      picos's theme both ways, traffic-light area included, and a setting
+      changed right before ⌘Q is kept.
 - [x] Command palette and the shortcut table (§7.5), with every shortcut
       rebindable in Settings → Shortcuts (`?` opens it). Unit tests for
       chords and labels on both platforms and for bindings and conflicts;
@@ -206,9 +211,9 @@ Viewer:
       the raised 1,000 MB target at 931–942 MB for the exit criterion's 50
       JPEGs with the filmstrip (865–868 MB for 24 before it), almost all in
       the WebView2 GPU process, whose cache does not shrink on its own
-      ([p1.md](perf/p1.md)). macOS met it at 410–500 MB for 24 JPEGs before
-      the filmstrip; the 50-image run is on the Mac list. Linux is not
-      measured yet.
+      ([p1.md](perf/p1.md)). macOS meets it at 460–573 MB for the 50 JPEGs
+      with the filmstrip (2026-12-10), 410–500 MB for 24 before it. Linux
+      is not measured yet.
 - [x] Evaluate faster display renditions, such as reduced-scale JPEG
       decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
       the current path, so display renditions do not use it
@@ -256,6 +261,13 @@ EXIF-rotated JPEG and compares them with the preview, and the `edit`
 end-to-end launch checks the file's hash through editing, leaving edit
 mode, a cancelled Save, and a confirmed one.
 
+On macOS 27.2 (2026-12-10, release bundle) edit mode, crop by its
+presets and straighten slider, resize, export, the lossless re-tag of an
+iPhone JPEG, and Save's keeping of Finder tags, comments, and the creation
+date passed, and a locked file gets its own message. Dragging the crop
+frame's corner, edge, and middle and the straighten slider kept 9:16, with
+posted pointer events.
+
 **Exit criteria:** export matches the preview within the golden-image
 tolerance; a test proves the original file is never modified without
 confirmation.
@@ -287,6 +299,15 @@ cell: on Windows the mean difference is 0.9–2.4 per channel and at most
 pixels inside a cell change but its mean does not, a solid redaction is
 black throughout, and a magnifier over a redaction shows the redaction.
 
+On macOS 27.2 (2026-12-10, posted pointer and key events, WeType Pinyin):
+arrow, rectangle, pen, and redaction follow the pointer; the select tool
+moves the arrow and a rectangle corner; ⌘Z and ⇧⌘Z step through the
+drawing, not the document. In a text box the first Esc closes the Pinyin
+candidates and keeps the box, the second ends typing, and 你好 shows in a
+CJK face beside Hello in Inter. The PNG export matches the preview (mean
+difference 2 per channel, 0.5 % of pixels over 64) and the redacted area
+is solid black. The ⇧ square was not tried.
+
 **Exit criteria:** pixel-diff between preview and export stays under the
 threshold for every tool; a test proves redacted areas contain no original
 pixels.
@@ -303,7 +324,12 @@ pixels.
       image as shown in a transparent, always-on-top window; scroll zooms
       around the pointer, Ctrl or ⌘ + scroll and the right-click menu fade
       it, and Make Pins Clickable undoes click-through. Pins close with the
-      main window. Checked on Windows; macOS and Linux in the check lists.
+      main window. Checked on Windows; on macOS 27.2 (2026-12-10) the pin
+      floats, zooms with scroll, fades to 40 % with what is behind showing
+      through, and closes with picos; dragging it, ⌘ + scroll, a click
+      passing through to the window behind, and Make Pins Clickable work
+      too. A pin does not follow to a full-screen app's Space (§6.5);
+      Linux is on its own list.
 - [x] QR decode from image, screen region, and clipboard; QR generator.
       Scanning reads the image as shown, an area chosen with the
       screenshot overlay (started for scanning, so nothing is saved), or an
@@ -317,6 +343,15 @@ pixels.
       adds and orders images of its folder, and previews the plan from the
       sizes alone; on Windows a three-image Same Height export came out
       2680 × 800 with the 20 px gap the preview showed.
+
+On macOS 27.2 (2026-12-10): the Screen Recording onboarding (macOS's
+prompt, picos's message, the overlay after allowing and reopening; macOS
+27 then asks a second time to bypass its own picker), a full-screen
+capture at the display's pixels opening in annotate, QR from the screen
+and the clipboard (also by dragging around a code), a region drag saving
+exactly the area at the display's pixels, and Stitch keeping Display P3
+all passed. Picking a window does not work: no highlight, and a click
+keeps the whole screen (§6.5). A second display is on the Mac list.
 
 **Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
 and Wayland; QR encode-then-decode round trips pass for every content type;
@@ -357,7 +392,8 @@ first (decided 2026-12-08):
        and added to the mirror; the model manager; tiled inference with
        progress and cancel; execution providers measured
        ([p5.md](perf/p5.md), R6): Windows runs on the CPU (Microsoft's
-       library has no DirectML), CoreML on Apple Silicon is on the Mac list.
+       library has no DirectML), Core ML on Apple Silicon runs both models
+       on the GPU, about 15× faster (measured 2026-12-10).
        On Windows, a first use in a fresh profile (22.5 MB download) and
        its save dialog were checked (2026-12-09).
 4. [x] Formats (built 2026-12-09): JPEG XL; RAW through the full-size
@@ -371,6 +407,26 @@ first (decided 2026-12-08):
        undoes it (§6.1). ImageIO and libheif are in the Mac and Linux
        check lists.
 
+On macOS 27.2 on Apple Silicon (2026-12-10): OCR (download, recognition,
+Copy All, the text panel, Delete), compare's modes, Remove Metadata, light
+adjustments, Make PDF, Batch, AI upscale (Core ML on the GPU, about 15×
+the Windows CPU, [p5.md](perf/p5.md)), the eyedropper, the text and image
+watermarks, and every format (JPEG XL, CR3, NEF, DNG, HEIC through
+ImageIO) passed; an iPhone 12 Pro DNG shows its embedded preview, and CR3
+and NEF copies tagged as portrait show upright, as Quick Look turns them.
+Batch on a case-sensitive volume still marks `img_1.jpg` as existing
+beside `img_1.JPG` and asks once. With posted pointer and key events:
+drag-selecting tilted OCR lines pastes them line by line, a block's copy
+button and the bar's drag work (pushed against the canvas's right edge the
+bar narrows and its labels wrap, "显示文/字"), compare's divider never pans
+the images, light-adjustment and watermark sliders keep the preview within
+a frame or two of the thumb, the watermark takes Pinyin and (before
+`27c07a3` brought picos's own picker) the macOS color picker without
+firing picos's keys, and Make PDF's grip shows where the row lands. Pick
+Color from Screen returns the display's native values, not sRGB (§6.10),
+and a P3 JPEG XL from `cjxl` shows duller than in Preview (§6.1). Pinch
+and scroll on a trackpad and the Intel build are on the Mac list.
+
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
 in `docs/perf/`.
@@ -381,7 +437,10 @@ in `docs/perf/`.
       2026-12-09). `release.yml` signs the macOS bundle ad hoc, with the
       hardened runtime off, so Gatekeeper offers Open Anyway; the README and
       each release's notes give every system's first-open steps (§10.4).
-      Opening a downloaded DMG is on the Mac list.
+      On macOS 27.2 (2026-12-10) the Safari-downloaded Apple Silicon DMG
+      gave the README's steps exactly: could not verify, Done, Open Anyway
+      with the password, then no more questions; the Intel DMG under
+      Rosetta is on the Mac list.
 - [x] Updater: signing key generated, stored as a secret, backed up offline;
       `latest.json` published by `release.yml`. Built 2026-12-10 (§10.4):
       the key is in the `release` environment and backed up offline by the
@@ -389,14 +448,18 @@ in `docs/perf/`.
       job writes `latest.json`; picos offers the update in a toast and
       installs it from a sheet. On Windows the published v0.1.1 updated
       itself to the published v0.1.2 through GitHub, and a wrongly signed
-      download was refused. The Mac and Linux updates are on the check
-      lists.
+      download was refused. On macOS 27.2 (2026-12-10) the published
+      v0.1.1 from its DMG updated itself to v0.1.2 the same way, also from
+      a root-owned copy after the administrator password (§10.4); the
+      Intel update and Linux are on the check lists. Screen Recording has
+      to be granted again after an update (§10.4).
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the components the app ships
       (Rust crates, UI packages, Inter, the WebView2 loader) and CI fails
-      when they are stale. Checked on Windows; the macOS menu item and the
-      AppImage's bundled libraries are on the check lists.
+      when they are stale. Checked on Windows, and on macOS 27.2: the app
+      menu's About item opens picos's sheet (2026-12-10). The AppImage's
+      bundled libraries are on the Linux list.
 - [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and pull
       request templates, Dependabot, `cargo-deny` (built 2026-12-09): the
       check passes on all four release targets. Left to the owner:
@@ -406,13 +469,17 @@ in `docs/perf/`.
       (2026-12-09): axe-core finds no failing rule on any surface in either
       theme but two recorded exceptions; contrast, focus, names, reduced
       motion, and the 130 % scale were fixed where they fell short; both
-      catalogs reviewed. VoiceOver and Orca are on the check lists.
+      catalogs reviewed. On macOS 27.2 VoiceOver was run (2026-12-10,
+      DESIGN.md §7.6): names, states, the palette row, the trash alert, and
+      toasts are read; Orca is on the Linux list.
 - [x] Any color wherever one is chosen (built 2026-12-10, §7.4): annotate,
       watermark, and stitch keep their presets and add a color wheel; the
       QR sheet's two colors are wells. Each opens picos's own picker (area,
       hue, hex, recent colors). Checked on Windows in every surface,
       including a pick undone as one step and Escape closing only the
-      picker; WebKit on macOS and Linux is on the check lists.
+      picker; WebKit on macOS and Linux is on the check lists. On macOS
+      27.2 every surface passed the same steps (DESIGN.md §7.4); Linux is
+      on its list.
 - [x] Optional title bar buttons (built 2026-12-10, §7.2): Scan QR Code,
       Recognize Text, Copy Image, and Move to Trash by default; Pick
       Color, Pin to Screen, Compare, Slideshow, and Full Screen besides,

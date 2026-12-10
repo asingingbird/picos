@@ -400,7 +400,7 @@ sequenceDiagram
 | JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO | Webview (Rust for thumbnails and edits) | P1 |
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
-| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes | P5 |
+| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes. A lossy file from `cjxl -d 1` with P3 primaries and no ICC profile showed its saturated patches up to 89 levels duller than Preview on macOS 27.2, though the info panel says Display P3; Preview matched the source JPEG within 1 (n = 1, 2026-12-10) | P5 |
 | HEIC / HEIF | The OS's own decoder through `picos-oscodec`, the one picos crate that allows `unsafe` (its FFI); none ships in picos (decided 2026-12-09). Files are told apart by their `ftyp` brands: an HEVC major brand (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `hevm`, `hevs`), or `mif1`/`msf1` with an HEVC brand or `avif` among the compatible ones; a major brand of `avif` stays AVIF, and other ISO base media files are refused. picos reads the container itself (`heif.rs`, sharing AVIF's item properties): the primary picture's size after its `clap` crop, `irot`/`imir` as the orientation (the EXIF orientation is ignored, as HEIF requires), the `colr` ICC profile, `pixi` depth, alpha from `auxC`, and the codec from the item types (a grid's from its tiles); EXIF from the `Exif` item through `kamadak-exif`, also into exported copies; no XMP. Only `ftyp` and `meta` are read to probe, never the pictures. **Windows:** WIC's HEIF decoder (Microsoft's HEIF Image Extensions), which decodes HEVC with the HEVC Video Extensions, applies `clap`, `irot`, and `imir` itself, and leaves pixels in the color space of the file's ICC profile without reporting it (picos applies the container's); a wide-gamut `nclx` (P3, BT.2020) it converts into sRGB itself. It reports every HEIC as 32bpp BGR, 10-bit ones included, so pictures come as RGB/RGBA8 (deeper integer formats would come as 16 bits). At 8 bits it turns HEVC YCbCr into RGB with the BT.709 matrix whatever the file signals, for most color descriptions: a BT.601 file whose `nclx` primaries are BT.709 or unspecified, whose ICC profile is sRGB, moxcms's Display P3, or the red–blue swap test profile, or that has no `colr` box, shows pure red as (255, 25, 0), as Windows Photos does ([libheif#1554](https://github.com/strukturag/libheif/issues/1554)); libheif writes such files by default (`nclx` 1/13/6). Apple's Display P3 profile, which iPhones embed (three photos checked, 45–49 dB from libheif's decode), and a P3 or BT.2020 `nclx` get the signaled matrix, as do 10-bit pictures: the choice follows the profile itself, not only its gamut, and the bitstream's VUI does not count. WIC offers no YCbCr planes and clips even its float output to 0–1, so picos undoes the conversion afterwards (decided 2026-12-09): for an 8-bit HEVC picture whose `nclx`, else whose VUI (`hevc.rs`), names the BT.601 matrix, it asks WIC which matrix it uses for the file's `colr` properties, by decoding the embedded sample below (coded with BT.601, in known colors) with those properties in place of its own, once per distinct set; if the answer is BT.709, it turns the pixels back into YCbCr with BT.709 and out with BT.601, one 3 × 3 matrix on RGB in steps of 2⁻¹⁴. Colors WIC did not clip come back within 1; clipped ones only partly (pure red comes back (235, 3, 3)). A 12-megapixel libheif file then comes out 52.8 dB from libheif's decode instead of 28.0, in a few milliseconds more; iPhone photos are left as WIC gives them (all checked 2026-12-09). Whether the HEVC decoder is installed is learned by decoding a 64 × 48 HEIC embedded in picos, as WIC opens and sizes an HEIC without it and fails only for its pixels (`0xC00D5212`). **macOS:** ImageIO, drawn into a bitmap context in the picture's own color space, whose ICC profile goes with the pixels; the orientation ImageIO reports is applied by picos **[to verify on a Mac]**. **Linux:** `libheif.so.1` loaded with `libloading` when installed (`heif_init` when present, decode to interleaved RGB/RGBA, 8 or 16 bits, transformations applied by libheif, the raw ICC profile). Without a decoder, opening the file shows what to install (`codecMissing`: the HEIF Image or HEVC Video Extensions from the Microsoft Store; `libheif1`, or `libheif-plugin-libde265` when libheif lacks HEVC) instead of a decode error. On Windows the message has a Get from Microsoft Store button that opens that extension's page in the Store app (decided 2026-12-09: the HEVC Video Extensions cost $0.99 there, free when the PC's maker licensed them); a failed check is not kept, so opening the image again once it is installed decodes it (with the extensions installed, picos decodes HEVC; reopening without a restart is checked only in the code). **AV1 pictures** in HEIF are decoded by `avif-decode`, as AVIF files are, on every OS: WIC's HEIF decoder turns AV1 YCbCr into RGB with the BT.709 matrix whatever the file signals (pure red coded with BT.601, as libavif writes by default, comes out (255, 26, 0); blue (0, 15, 255); lime (0, 215, 0)) and offers no YCbCr planes (`IWICPlanarBitmapSourceTransform`) to convert correctly. HEIF exports but is never saved over, Remove Metadata refuses it, and Batch and PDF read it through the same decoder | P5 |
 | RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over | P5 |
 
@@ -581,7 +581,12 @@ sequenceDiagram
   **[verified]** (decided 2026-12-09).
 - **Coordinates.** Each monitor has its own scale factor. The overlay works
   in logical pixels and converts the selection to physical pixels per
-  monitor before cropping.
+  monitor before cropping. On macOS 27.2 (2026-12-10) a 400 × 300 pt drag
+  saved exactly 800 × 600 px of that area, without picos. Picking a window
+  did not work there: hovering a Finder or terminal window drew no
+  highlight, the size label stayed at the whole screen, and a click saved
+  the whole screen (n = 2). Twice the first click or drag in a fresh
+  overlay only brought it forward.
 - **The screen eyedropper** reuses the frozen frame, so picking a color from
   anywhere on screen works the same way on every OS.
 - **Permissions.** macOS requires the Screen Recording permission; picos
@@ -608,7 +613,10 @@ sequenceDiagram
   none outlives picos (G2). Pins are created by an async command: on
   Windows, building a window in a synchronous one deadlocks (WebView2).
   Transparency, opacity, and click-through work on Windows **[verified]**;
-  macOS and Linux are in the check lists.
+  transparency, opacity, ⌘ + scroll, click-through, and Make Pins Clickable
+  also on macOS 27.2 **[verified]**; Linux is in its check list. On macOS
+  a pin stays on its own Space: with TextEdit in full screen it was not
+  shown there (n = 1).
 
 ### 6.6 QR
 
@@ -765,8 +773,11 @@ sequenceDiagram
   neither `DirectML.dll` nor D3D12), and Microsoft's separate DirectML
   package stops at 1.24.4, older than the 1.31 `ort` needs **[verified]**,
   so Windows runs on the CPU. The Apple Silicon library links
-  `CoreML.framework` **[verified]**; whether Core ML takes these models and
-  how fast it is are **[to verify]** on a Mac. On the CPU (Core i9-13900K,
+  `CoreML.framework` **[verified]**, and on an Apple M5 Pro (macOS 27.2)
+  Core ML takes both models and runs them on the GPU: Quality 4× on a
+  4 MP image took about 26 s with the GPU at 98 % (median) and picos's CPU
+  at most 152 %, against 384 s on the Windows CPU; whether the Neural
+  Engine shares the work was not measured. On the CPU (Core i9-13900K,
   8 threads), a 512 × 512 image takes 2.8 s to 4× with Fast and 42 s with
   Quality; 1 MP and 4 MP times are in [p5.md](perf/p5.md).
 
@@ -907,7 +918,11 @@ from the image as it shows, edits included; the UI is
   memory and sends its color to the main window (`capture-picked`), whose
   card shows it. Nothing is saved; the frames the overlays showed are
   removed as after a screenshot. Screen pixels are taken as sRGB: the
-  capture carries no profile.
+  capture carries no profile. On macOS 27.2 with a wide-gamut monitor, a
+  flat sRGB (200, 60, 40) in Preview was picked as (165, 67, 41), which is
+  what Digital Color Meter shows as the display's native values; in sRGB
+  it reads (200, 61, 40). On a display that is not sRGB the picked values
+  are the display's own, 35 levels off in red for that sample (n = 1).
 - **Palette.** Extract Palette… opens a sheet with the image's main colors
   as swatches, ordered by how much of the image each stands for, each with
   its hex below and its share in its tooltip; a click copies the hex. A
@@ -1434,15 +1449,22 @@ Right-click does nothing in picos for now (owner, 2026-12-09), leaving it
 free for a use of its own later. The webview's page menu (Back, Reload,
 Save As, Print, Inspect) never shows, in any window, read-only text such as
 OCR's text panel included; editable text fields keep the system's Cut,
-Copy, and Paste, and a pin keeps its own menu (§6.5).
+Copy, and Paste, and a pin keeps its own menu (§6.5). In the macOS
+release build a right-click on the image, OCR text, OCR's text panel, and
+the title bar opened nothing, and the palette's field showed WKWebView's
+text menu **[verified on macOS 27.2 with posted right-clicks]**.
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
   native traffic lights at the left; picos draws everything else. On macOS
   27.2 dragging the bar, double-clicking it to zoom, and the three buttons
-  work, the buttons are centered on the 44 pt bar **[verified in P0]**. In
-  full screen picos's bar is hidden and slides in at the top edge, over
-  which macOS shows the traffic lights itself **[to verify on a Mac]**.
+  work, the buttons are centered on the 44 pt bar **[verified in P0]**, also
+  at 130 % (P1). In full screen picos's bar is hidden and slides in at the
+  top edge **[verified on macOS 27.2]**. But with the pointer at the top
+  edge macOS also shows its menu bar (0–30 pt) and a title strip with the
+  traffic lights (30–62 pt), and picos's buttons, at 7–36 pt, sit
+  underneath both, so they cannot be seen or clicked there (green button,
+  posted pointer events, 2026-12-10).
 - **Windows:** the native title bar, with the system's minimize, maximize,
   and close buttons, sits above picos's bar. picos's own buttons lost
   Windows 11's Snap Layouts flyout: Windows shows it only when the window
@@ -1540,7 +1562,16 @@ draws it rather than opening the system's picker, which looks different on
 each system. The area moves 1 % per arrow key, 10 % with Shift; the hex
 field applies six digits as they are typed and takes CSS's three on Return
 or on leaving it. Colors stay sRGB `#rrggbb`. The accent color in Settings
-keeps Apple's eight, as macOS does.
+keeps Apple's eight, as macOS does. On macOS 27.2 (`27c07a3`, 2026-12-10,
+posted pointer events) the picker opens beside its wheel or well, the
+annotate one in both themes and the others in dark. The arrow follows the
+area and hue drags while they are held, and the watermark and the QR code
+take each drag and recent color; `0a8` and Return give `00AA88`; Esc
+closes only the picker (in the QR sheet a second Esc closes the sheet);
+one ⌘Z undoes the whole pick. In the Stitch and QR sheets the picker sits
+above the sheet, and clicks in the part of it outside the sheet leave the
+sheet open. Recent gains the color each picker closes with, not the ones
+passed on the way.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 
@@ -1636,6 +1667,36 @@ emulated by making the webview's `prefers-reduced-motion: reduce` queries
 match. At 130 % every sheet, Settings tab, edit tool, and the ⋯ menu was
 checked for clipped text in English and Simplified Chinese; none clipped.
 
+**On macOS (P6, macOS 27.2, WKWebView).** VoiceOver was run on
+2026-12-10, its caption panel read after each key. It reads each HUD and
+title-bar button by name with its key ("上一张 ←, button"; the name is
+spoken twice), the filmstrip's image with "selected" and its position
+("photo-1.jpg, 已选择, 2/6"), the palette as a web dialog and the row ↓
+moves to, Rotate Right's key as "向右旋转 R" with its hint, the trash alert
+(opened with ⌘⌫) as "移到废纸篓, button" followed by its title, its text,
+and "web alert dialog", the Appearance segments as radio buttons with the
+chosen one and its place ("蓝色, 已选择, radio button, 1/8, 强调色"), the
+update switch with its state, a Batch check box with "已勾选", and the
+toast after ⇧⌘C once ("已拷贝路径"). Found:
+
+- Reduce motion is read when a webview starts: a WKWebView already open
+  did not see the setting change, either way, within 8 s, so picos applies
+  it only from the next launch on macOS. Started with it on, the Export
+  sheet and the palette fade in within 30–60 ms with no movement; with it
+  off the sheet slides about 7 pt over about 250 ms and the palette 2 pt
+  over about 150 ms (screen video at about 51 fps; sheet n = 2 each way,
+  palette n = 1). The full-screen title bar slides in over about 170 ms
+  with it off and appears in one frame with it on, and OCR's sweep runs
+  with it off and is skipped with it on, the outlines appearing at once
+  (n = 1 to 2 each).
+- A toast appears in one frame whether Reduce motion is on or off (n = 3):
+  its fly-in does not play on macOS.
+- After leaving full screen, keyboard focus is on the window rather than
+  the page until a click: `F` and the arrows do nothing (2 of 2).
+- Increase contrast changes nothing in picos, as intended; with the
+  Yellow accent the primary button's text is black. Tab reaches the same
+  controls with macOS keyboard navigation on and off.
+
 Left as they are, on purpose:
 
 - With the yellow, orange, or green accent in the light theme, the accent
@@ -1655,8 +1716,8 @@ Left as they are, on purpose:
 - The screenshot overlay and pins are separate windows over the whole
   screen and were read in code, not audited live.
 
-Screen readers (Narrator, VoiceOver, Orca) were not run; the names, roles,
-and states they read were checked in the DOM.
+Narrator and Orca were not run; the names, roles, and states they read
+were checked in the DOM. VoiceOver was run on macOS (above).
 
 ### 7.7 Localization
 
@@ -1675,16 +1736,16 @@ webview setup, §12). Windows and macOS results from P0 are in
 the physical footprint, which is not the same measure as Windows private
 bytes.
 
-| Metric | Target | Windows (P0 unless noted) | macOS (P0) |
+| Metric | Target | Windows (P0 unless noted) | macOS (P0 unless noted) |
 |---|---|---|---|
 | Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF; 5.73 MiB in P3, +1.30 MiB for annotation rendering ([p3.md](perf/p3.md)) | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
-| Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback |
-| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms |
-| Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms |
-| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan |
-| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept |
-| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 410–500 MB in P1 (24 JPEGs, before the filmstrip), met; most in WebContent, 99 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
+| Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback; 352–368 ms in P1 |
+| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms; 120–141 ms in P1 |
+| Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms; 4–5 ms in P1, one of eight 22 ms |
+| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan; 78–80 fps, p95 14 ms in P1 on a 160 Hz display, the same first-frame stall |
+| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept; 33 MB in P1 at rest, 36–39 MB while thumbnails generate |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it; 308–309 MB in P1 with the filmstrip |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 460–573 MB in P1 for 50 JPEGs with the filmstrip, met (410–500 MB for 24 before it); most in WebContent, 107–112 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
 | CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
@@ -1922,13 +1983,38 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     from its setup `.exe`, found the published v0.1.2 at launch; Update and
     Install Update replaced it, and picos reopened as 0.1.2 (About says
     0.1.2) with the uninstall entry, file associations and Start-menu
-    shortcut as before, and then reported itself up to date. **[to verify
-    on a Mac and on Linux]**: see the check lists.
+    shortcut as before, and then reported itself up to date. **[verified on
+    macOS 27.2, 2026-12-10]**: the published v0.1.1 from its DMG found
+    v0.1.2 at launch (about 5 s); Install Update downloaded 11.1 MB and
+    picos reopened as 0.1.2 within 2 s, with no new Gatekeeper prompt; the
+    replaced app is ad hoc signed, passes `codesign --verify --deep
+    --strict`, and has no quarantine mark. A copy owned by `root:wheel` (not
+    writable by the user) made macOS ask "要允许“picos”作为管理员访问吗？"
+    for the user's password; refusing showed "picos isn't allowed to
+    replace itself…" and left 0.1.1, and allowing installed 0.1.2, now
+    owned by the user who updated (`cb:staff`), no longer by root. That ran
+    as an administrator; a standard user was not tried. Check for Updates
+    in the updated app said "picos is up to date.", and through an
+    unreachable proxy "Couldn't reach GitHub to check for updates."
+    Screen Recording does not survive the update: a 0.1.1 allowed to
+    capture asked again as 0.1.2 (macOS treats a differently signed ad hoc
+    app as a new one, as seen, not confirmed in Apple's documentation),
+    while System Settings still showed picos switched on. Turning the
+    switch off and on did not help; removing picos from the list and
+    allowing it again did (n = 1, 2026-12-10). **[to verify on Linux]**:
+    see its check list.
   - **A copy not installed from a bundle** (`tauri dev`, `cargo run`, the
     binary of `--no-bundle`) carries no bundle type, so the toast offers
     **View**, which opens the release page, and picos never replaces it.
     On macOS picos requires its binary to be inside a `.app`, since the
-    updater replaces the folder above `Contents/MacOS`.
+    updater replaces the folder above `Contents/MacOS`. **[verified on
+    macOS 27.2]**: the v0.1.1 binary run outside its bundle showed "picos
+    0.1.2 is available" with View, which opened the v0.1.2 release page.
+    Run from a path through a symlink (`/tmp/…` instead of
+    `/private/tmp/…`, bundled or not), every check said "Couldn't reach
+    GitHub to check for updates" (5 of 5) while the same files at the real
+    path worked (2 of 2): Tauri refuses an executable path with a symlink
+    on macOS, and picos shows any failed check as offline.
   - **Signing:** the updater signing key was generated on 2026-12-10 with
     `tauri signer generate`, password-protected. The private key and its
     password are the `release` environment's secrets (§10.3) and are kept
@@ -1945,7 +2031,14 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     says it could not verify the app, and Privacy & Security offers Open
     Anyway (measured with Tauri on macOS 26 by
     [another project](https://github.com/yw0nam/YUI/issues/1691);
-    **[to verify]** for picos's own DMG). The hardened runtime is off
+    **[verified for picos 0.1.1 on macOS 27.2, 2026-12-10]**: the
+    Safari-downloaded DMGs are `Signature=adhoc` with no hardened runtime
+    and pass `codesign --verify --deep --strict`; the app copied to
+    Applications said "未打开“picos”. Apple 无法验证“picos”是否包含可能危害
+    Mac 安全或泄漏隐私的恶意软件。" with Done, then Privacy & Security showed
+    "已阻止“picos”以保护 Mac。" with Open Anyway, which asked once more and
+    for the password; afterwards picos opened without asking, and
+    downloaded ONNX Runtime loaded for OCR). The hardened runtime is off
     (`bundle.macOS.hardenedRuntime`): its library validation loads only
     libraries signed by Apple or by the app's team, and an ad hoc app has
     none, so ONNX Runtime, which picos downloads and loads (§6.8), would be
@@ -2058,7 +2151,8 @@ notice) ships inside the app's About window.
   standard About panel (name, version, copyright, but no license or
   notices); `menu.rs` replaces that item with one of the same label that
   emits `about-requested`, on which the main window opens the sheet
-  **[to verify on a Mac]**. Windows and Linux have no menu bar. The sheet
+  (**[verified on macOS 27.2]**, also while the window is minimized: the
+  sheet waits in it). Windows and Linux have no menu bar. The sheet
   shows the app icon (`app/icon.svg`), the name, the version Tauri reports
   (`getVersion()`, the workspace `Cargo.toml` version), "Licensed under
   MIT OR Apache-2.0", the copyright line (a test keeps both equal to
