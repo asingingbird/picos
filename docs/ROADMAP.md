@@ -377,13 +377,29 @@ in `docs/perf/`.
 
 ## P6 — Release 1.0 (§10.4, §10.5)
 
-- [ ] Code signing and notarization, as decided in §13.
+- [x] Code signing and notarization, as decided in §13: none (decided
+      2026-12-09). `release.yml` signs the macOS bundle ad hoc, with the
+      hardened runtime off, so Gatekeeper offers Open Anyway; the README and
+      each release's notes give every system's first-open steps (§10.4).
+      Opening a downloaded DMG is on the Mac list.
 - [ ] Updater: signing key generated, stored as a secret, backed up offline;
       `latest.json` published by `release.yml`.
-- [ ] About window with third-party notices.
-- [ ] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and pull
-      request templates, Dependabot, `cargo-deny`.
-- [ ] Accessibility pass (§7.6) and launch translations (§13).
+- [x] About window with third-party notices (built 2026-12-09, §10.5): the
+      ⋯ menu, the palette, and on macOS the app menu open it; `bun run
+      notices` regenerates the notices of the 579 components the app ships
+      (Rust crates, UI packages, Inter, the WebView2 loader) and CI fails
+      when they are stale. Checked on Windows; the macOS menu item and the
+      AppImage's bundled libraries are on the check lists.
+- [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and pull
+      request templates, Dependabot, `cargo-deny` (built 2026-12-09): the
+      check passes on all four release targets. Left to the owner:
+      enabling private vulnerability reporting and Dependabot alerts, and
+      a private contact for the code of conduct.
+- [x] Accessibility pass (§7.6) and launch translations (§13), on Windows
+      (2026-12-09): axe-core finds no failing rule on any surface in either
+      theme but two recorded exceptions; contrast, focus, names, reduced
+      motion, and the 130 % scale were fixed where they fell short; both
+      catalogs reviewed. VoiceOver and Orca are on the check lists.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through
@@ -397,5 +413,5 @@ the updater.
 | Minimum macOS version | End of P0 | Decided: macOS 11 |
 | Languages at launch | P1 | Decided: English and Simplified Chinese |
 | HEIC and RAW support | P5, step 4 | Decided: the OS's HEIC decoder; RAW's embedded preview |
-| Code signing | P6 | Open |
+| Code signing | P6 | Decided: none; the macOS bundle signed ad hoc |
 | arm64 builds | After 1.0 | Open |
