@@ -350,6 +350,8 @@ impl ImplWindow {
         Ok(is_maximized)
     }
 
+    // picos: see PICOS.md; activeApplication is deprecated from macOS 14.
+    #[allow(deprecated)]
     pub fn is_focused(&self) -> XCapResult<bool> {
         let pid_key = NSString::from_str("NSApplicationProcessIdentifier");
 

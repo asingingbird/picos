@@ -1,3 +1,8 @@
+// picos: CGWindowListCreateImage is deprecated from macOS 14, and its
+// replacement, ScreenCaptureKit's screenshot API, needs macOS 14; picos
+// supports macOS 11 (PICOS.md).
+#![allow(deprecated)]
+
 use image::RgbaImage;
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::{

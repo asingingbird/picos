@@ -28,6 +28,12 @@ export default defineConfig({
     // to Safari 16.6; WebKitGTK releases track the same engine.
     target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome110' : 'safari16',
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
+    // Vite's 500 kB warning is for pages fetched over a network. picos loads
+    // its bundle from disk: the main chunk (about 710 kB, a third of it
+    // bits-ui) starts in under 500 ms (DESIGN.md §8.1), and the
+    // third-party notices (about 600 kB) already load only when the About
+    // sheet asks. 1 MB still flags a chunk that doubles.
+    chunkSizeWarningLimit: 1024,
   },
   test: {
     // The repository, not the UI's root: tool/ has tests of its own.

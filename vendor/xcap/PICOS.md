@@ -22,6 +22,11 @@ recorder, picos neither builds against nor loads libpipewire.
 - `src/linux/impl_video_recorder.rs`: recording on Wayland returns
   `XCapError::NotSupported`; X11 recording is unchanged.
 - `src/error.rs`: no `PipewireError` variant.
+- `src/macos/capture.rs` and `src/macos/impl_window.rs`: `#[allow(deprecated)]`
+  on `CGWindowListCreateImage` and `NSWorkspace::activeApplication`, which
+  macOS 14 deprecates. picos supports macOS 11, where ScreenCaptureKit's
+  screenshot API (macOS 14) does not exist, so the calls are kept and the
+  build has no warnings.
 
 Everything else is as published. To update xcap, copy the new release's
 `src`, `Cargo.toml`, `LICENSE`, `README.md`, and `build.rs` here and make
