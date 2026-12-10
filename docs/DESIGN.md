@@ -84,9 +84,9 @@ must serve looking at, tidying up, or sharing images.
 | **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
 | **Extras** | AI upscale (2×, 4×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
 
-Only two features need a machine-learning model: **AI upscale** (downloaded on
-every OS) and **OCR** (built into macOS and Windows, downloaded on Linux).
-Neither model ships in the installer.
+Only two features need a machine-learning model, **AI upscale** and **OCR**.
+Both download their models and ONNX Runtime from the model mirror on first
+use, where they are offered (§6.8); neither ships in the installer.
 
 ## 5. Architecture
 
@@ -101,18 +101,18 @@ flowchart LR
   subgraph Rust["Rust process (Tauri)"]
     CMD[Commands: small typed JSON]
     PROTO[picos:// async protocol: pixel bytes]
-    JOBS[Job runner: progress, cancel]
     CORE[picos-core]
+    OSC[picos-oscodec]
     CAP[picos-capture]
     AI[picos-ai]
   end
   UI -- invoke --> CMD
   Canvas -- fetch / img src --> PROTO
-  JOBS -- events / channels --> UI
-  CMD --> JOBS
-  JOBS --> CORE
-  JOBS --> CAP
-  JOBS --> AI
+  CMD -- progress channels --> UI
+  CMD --> CORE
+  CMD --> CAP
+  CMD --> AI
+  CORE --> OSC
   PROTO --> CACHE[(Memory LRU + disk thumbnail cache)]
   CACHE --> CORE
 ```
@@ -122,32 +122,40 @@ flowchart LR
 ```
 picos/
 ├─ Cargo.toml                 # Cargo workspace
-├─ package.json               # Bun workspace scripts (dev, build, check, test)
+├─ package.json               # Bun scripts (dev, build, check, test, notices)
 ├─ crates/
 │  ├─ picos-core/             # Pure Rust: decode/encode, ops, edit document,
 │  │                          # annotate renderer, stitch, QR, adjustments,
 │  │                          # metadata. No Tauri, no OS-specific code.
-│  ├─ picos-capture/          # (P4) Screen and window capture (xcap), permissions
-│  └─ picos-ai/               # (P5) ONNX Runtime (ort): model manager and
-│                             # mirror downloads, OCR (PP-OCRv6), AI upscale
+│  ├─ picos-oscodec/          # HEIC through the OS's decoders (WIC, ImageIO,
+│  │                          # libheif); the only crate allowed `unsafe`
+│  ├─ picos-capture/          # Screen and window capture (xcap), permissions
+│  └─ picos-ai/               # ONNX Runtime (ort): model store and mirror
+│                             # downloads, OCR (PP-OCRv6), AI upscale
 ├─ app/
 │  ├─ src-tauri/              # Tauri shell: commands, picos:// protocol,
-│  │                          # windows, shortcuts, settings, jobs
-│  └─ src/                    # Svelte 5 + TypeScript UI
-│     ├─ entries/             # main.html, overlay.html, pin.html (Vite multi-page)
+│  │                          # windows, settings, updates, installer hooks
+│  └─ src/                    # Svelte 5 + TypeScript UI, one page
+│     ├─ index.html, main.ts  # main.ts mounts the App, a capture overlay, or
+│     │                       # a pin, by the window's label
 │     ├─ lib/design/          # tokens.css, components (Button, Slider, ...)
 │     ├─ lib/ipc/             # typed wrappers around commands and events
-│     ├─ lib/state/           # rune-based state classes
-│     └─ features/            # viewer, edit, annotate, screenshot, qr, stitch, extras
-└─ docs/                      # DESIGN.md, ROADMAP.md, decisions, measurements
+│     ├─ lib/                 # settings, shortcuts, i18n, toasts, platform
+│     └─ features/            # one folder per feature: viewer, edit, capture,
+│                             # pin, qr, stitch, ocr, upscale, color, ...
+├─ e2e/                       # WebdriverIO end-to-end tests
+├─ tool/                      # notices generator, latest.json writer,
+│                             # Real-ESRGAN conversion
+├─ vendor/xcap/               # xcap with picos's patches
+└─ docs/                      # DESIGN.md, ROADMAP.md, check lists, measurements
 ```
 
 ### 5.3 Windows and processes
 
 | Window | Purpose | Key properties |
 |---|---|---|
-| Main | Viewer and editor. Several can be open. | Custom title bar (§7.2); remembers size and position (`tauri-plugin-window-state`) |
-| Capture overlay | One per monitor during a screenshot | `transparent`, `alwaysOnTop`, `decorations: false`, `skipTaskbar`, `visibleOnAllWorkspaces` — all are Tauri 2 window config keys **[verified]** |
+| Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 500 × 360; size and position are not remembered |
+| Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow; it shows the frozen frame of its monitor, so it is opaque |
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
 
 Launching picos while it is already running forwards the file arguments to
@@ -159,10 +167,12 @@ last window closes; it has no tray icon and registers no global hotkey.
 Three channels, each with one job:
 
 1. **Commands (`invoke`)** carry small, typed JSON: open a file, apply an
-   operation, start a job. The TypeScript types mirror the Rust ones by hand
-   (§3, Typed IPC), so every command change updates `commands.rs` and
-   `app/src/lib/ipc/api.ts` together.
-2. **Events and channels** carry progress and results of long jobs.
+   operation, start a long task. The TypeScript types mirror the Rust ones
+   by hand (§3, Typed IPC), so every command change updates the Rust
+   command and `app/src/lib/ipc/api.ts` together.
+2. **Channels and events** carry progress and results of long tasks
+   (`tauri::ipc::Channel` per call) and app-wide news such as a file opened
+   from outside.
 3. **The `picos://` asynchronous custom protocol** carries every image byte.
    The webview loads images with `<img src="picos://…">` or `fetch`, so
    decoding happens off the JavaScript main thread.
@@ -184,54 +194,53 @@ user opened (§8.2).
 events. Its central types:
 
 ```rust
-/// A decoded image in linear memory, with its color profile and metadata.
-pub struct Image { pixels: PixelBuf, profile: ColorProfile, meta: Metadata }
-
-/// One editing step. Documents store a list of these; nothing is baked in
-/// until export.
+/// One editing step (`picos_core::edit`). Documents store a list of these;
+/// nothing is baked in until a preview or an export renders them.
 pub enum Op {
-    Crop { rect: Rect, angle_deg: f32 },
     Rotate90 { turns: u8 },
     Flip { horizontal: bool },
+    Crop { x: u32, y: u32, width: u32, height: u32 },
+    Straighten { tenths: i16 },
     Resize { width: u32, height: u32, filter: Filter },
+    Annotate { shapes: Vec<Shape>, svg: String },
     Adjust(Adjustments),
-    Annotate(AnnotationLayer),
-    Watermark(WatermarkSpec),
+    Watermark(Watermark),
 }
 
-/// The source file plus its ordered edit operations.
-pub struct Document { source: SourceId, ops: Vec<Op> }
+/// The source's size, its operations, the size after each one, and how
+/// many are in effect; the rest can be redone.
+pub struct Document { source: (u32, u32), ops: Vec<Op>, sizes: Vec<(u32, u32)>, applied: usize }
 ```
 
-The type sketch above illustrates the shape; field names will change during
-implementation. The editing model built so far is `picos-core`'s `edit`
-module (P2).
+The app holds one `Document` per image being edited (`app/src-tauri/src/edits.rs`)
+and renders it from the decoded source.
 
 ### 5.6 Concurrency
 
 - I/O and orchestration run on Tauri's async runtime.
-- CPU-heavy work (decode, resize, stitch, upscale) runs on a `rayon` pool so
-  it never blocks I/O or the UI.
-- Every long operation is a **job** with an ID, progress events, and a
-  cancellation token. The UI can cancel any job, and starting a newer job of
-  the same kind (for example, decoding the next image) cancels the older one.
+- CPU-heavy work (decode, resize, stitch, upscale, OCR) runs on Tauri's
+  blocking thread pool (`spawn_blocking`), so it never blocks I/O or the UI;
+  pixel loops inside `picos-core` spread over cores with `rayon`.
+- Long tasks (batch, model downloads, OCR, AI upscale, updates) report
+  progress over a channel and stop through a cancel command of their own,
+  which sets the task's cancellation flag. Starting a newer OCR or upscale
+  run cancels the one still running.
 
 ### 5.7 Persistence
 
 | Data | Location | Format |
 |---|---|---|
 | Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
-| Window state | OS config directory | `tauri-plugin-window-state` |
 | Recent files | OS data directory, `recent.json` | `{ "version": 1, "paths": [...] }`, newest first, deduplicated, capped at 20. Paths that no longer exist stay (a removable drive may come back) but are not offered. Written atomically. |
 | Thumbnail cache | OS cache directory, `thumbnails/` | One file per thumbnail (longest side 256 px; JPEG at quality 80, or PNG for images with alpha — the `image` crate encodes WebP only losslessly), named by a BLAKE3 hash of the path, size, modification time, side, and a cache-format version. 128 MB budget; over it, the least recently used files go until 90 % is left, with each file's modification time recording its last use so the order survives restarts. |
-| Models | OS data directory | ONNX files with a SHA-256 manifest |
+| Models | OS data directory, `models/<id>/<version>/` | ONNX Runtime, dictionaries, and ONNX models, each checked against the size and SHA-256 compiled into the app (`picos_ai::models::Catalog`); a `.verified` marker records a checked artifact |
 
 Every write goes to a temporary file that is flushed, then renamed over
-the old one. Setting `PICOS_PROFILE_DIR` moves all of the above, and the
-webview's own data on Windows and Linux, into `$PICOS_PROFILE_DIR/{config,
-data,cache,webview}`; tests, benchmarks, and the end-to-end suite use it so
-they never touch the user's profile. WKWebView on macOS ignores the webview
-part.
+the old one. Setting `PICOS_PROFILE_DIR` moves all of the above, the
+webview's own data on Windows and Linux, and saved screenshots into
+`$PICOS_PROFILE_DIR/{config,data,cache,webview,screenshots}`; tests,
+benchmarks, and the end-to-end suite use it so they never touch the
+user's profile. WKWebView on macOS ignores the webview part.
 
 ## 6. Subsystems
 
@@ -240,15 +249,15 @@ part.
 ```mermaid
 sequenceDiagram
   participant UI as Svelte viewer
-  participant R as Rust (commands + jobs)
+  participant R as Rust (commands)
   participant P as picos:// protocol
-  UI->>R: open(path)
+  UI->>R: open_image(path)
   R->>R: probe: format, size, orientation, profile
-  R-->>UI: ImageInfo { id, width, height, kind }
+  R-->>UI: OpenedImage { id, path, name, info, webviewNative }
   UI->>P: GET picos://img/{id}/display (fits the window)
   P-->>UI: bytes (decoded off the JS main thread)
   UI->>P: GET picos://img/{id}/full (or tiles for Rust-decoded formats) when zoom exceeds the display size
-  R->>R: prefetch neighbors (±2) into the memory cache
+  UI->>P: GET the neighbors' (±2) display renditions, which Rust keeps in its memory cache
 ```
 
 1. **Probe.** Rust reads the header only: format, dimensions, EXIF
@@ -258,9 +267,10 @@ sequenceDiagram
    color profile, channels, frame count) come from a separate
    `image_metadata` command, read only when the panel is open.
 2. **Transport.** Formats every supported webview decodes natively (JPEG,
-   PNG, GIF, WebP, BMP, SVG) are served as their original bytes. Everything
-   else (TIFF, AVIF, JPEG XL, RAW, and HEIC) is decoded in Rust and
-   served as a fast-compression PNG. AVIF is decoded in Rust on every OS
+   PNG, GIF, WebP, BMP, ICO) are served as their original bytes. Everything
+   else (TIFF, AVIF, JPEG XL, RAW, and HEIC) is decoded in Rust and served
+   as JPEG at quality 90, or as a fast-compression PNG when the image has an
+   alpha channel. AVIF is decoded in Rust on every OS
    (`avif-decode` over `rav1d`): WKWebView (macOS 27.2) and WebView2 (158)
    decode it, but Ubuntu 22.04's WebKitGTK is built without it **[verified,
    [p0.md](perf/p0.md)]**, and thumbnails and metadata need a Rust decoder
@@ -314,12 +324,12 @@ sequenceDiagram
    1:1. A released pan glides on and slows down (speed falls to 1/e every
    325 ms), stopping at the image's edges; with the OS's reduce-motion
    setting it stops at once.
-6. **Caching.** A memory LRU of decoded renditions with a configurable byte
-   budget, plus the disk thumbnail cache (§5.7). The viewer decodes one
-   display rendition at a time and always ends on the newest image: images
-   skipped past while one decodes are never decoded, and a decode already
-   running finishes and is dropped. After an image shows, its neighbors ±2
-   are decoded ahead ([measurements](perf/p1.md)).
+6. **Caching.** A memory LRU of decoded renditions with a 256 MB budget
+   (`CACHE_BUDGET_BYTES`), plus the disk thumbnail cache (§5.7). The viewer
+   decodes one display rendition at a time and always ends on the newest
+   image: images skipped past while one decodes are never decoded, and a
+   decode already running finishes and is dropped. After an image shows,
+   its neighbors ±2 are decoded ahead ([measurements](perf/p1.md)).
 7. **Color.** The webview applies embedded ICC profiles; picos does not
    convert colors itself. WKWebView on macOS 27.2 and WebView2 158 on
    Windows do so for JPEG, PNG, WebP, and AVIF, matching LittleCMS within
@@ -346,14 +356,16 @@ sequenceDiagram
    as sRGB; copied images (the clipboard takes bare pixels) and the bench's
    raw RGBA renditions carry no profile; and AVIF colors given only as
    `nclx` code points, without an ICC profile, are not converted.
-8. **SVG** is only ever displayed through `<img>`, where scripts do not run.
+8. **SVG** files are not opened; picos makes SVG only for annotations and QR
+   codes, and the webview shows those through `<img>`, where scripts do not
+   run.
 9. **Rotate and flip** change the view only, never the file; every image
    opens upright. The orientation is quarter turns plus a mirror, applied as
    a CSS `matrix()` after the view's translate and scale, so zoom, pan, fit,
    fill, and tiles all work on the turned image
    (`features/viewer/orientation.ts`). A turn keeps the fit or fill mode, or
-   else the zoom and the point at the window's center. Saving a rotation is
-   P2's `Rotate90` and `Flip` operations.
+   else the zoom and the point at the window's center. Saving a rotation
+   uses the edit document's `Rotate90` and `Flip` operations (§6.2).
 10. **Full screen** hides the title bar and the filmstrip, and the pointer
     with the HUD when it rests; the title bar slides in while the pointer
     is at the top edge. `Esc` leaves. The slideshow enters full screen
@@ -385,7 +397,7 @@ sequenceDiagram
 
 | Format | Decoder | Phase |
 |---|---|---|
-| JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO, SVG | Webview (Rust for thumbnails and edits) | P1 |
+| JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO | Webview (Rust for thumbnails and edits) | P1 |
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
 | JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes | P5 |
@@ -409,7 +421,8 @@ sequenceDiagram
   JPEG quality (92 to start), and whether to keep metadata, then the
   native save dialog picks the place, offering `name-edited.ext` beside the
   original. Save (`Mod+S`) writes the edits over the original, in its own
-  format (GIF, BMP, ICO, and AVIF cannot be saved, only exported), and
+  format (only JPEG, PNG, WebP, and TIFF; GIF, BMP, ICO, AVIF, JPEG XL,
+  HEIF, and RAW files can only be exported), and
   only after a confirmation, which a "Don't ask again until picos quits"
   box turns off for the session. Every write goes to a temporary file in
   the same directory and is then renamed over the target, so a crash never
@@ -645,8 +658,8 @@ sequenceDiagram
 - **Output:** RGB, or RGBA when the background is transparent or an input
   has alpha, at 8 bits. When every input carries the same ICC profile the
   output keeps it; otherwise it carries none and colors are taken as sRGB.
-  The limits of §6.2 apply, and picos warns before producing more than a
-  configurable number of pixels (100 MP to start).
+  The limits of §6.2 apply, and picos warns before producing more than
+  100 MP (`LARGE_OUTPUT` in `features/stitch/stitch.ts`).
 - **Later:** stitching scrolling screenshots by finding where consecutive
   frames overlap (comparing row hashes), then joining them.
 
@@ -756,7 +769,9 @@ sequenceDiagram
   detection (9.4 MiB) and recognition (20.2 MiB) with an 18,708-character
   dictionary, plus the PP-OCRv5 Korean recognizer (12.8 MiB) for lines that
   read as Korean: the package buddy ships, `models/ocr/pp-ocrv6-small/v1` on
-  the mirror (§6.8). It replaces the earlier plan of the system's own OCR on
+  the mirror (§6.8); and the PicoDet layout model (`layout_cdla.onnx`,
+  7.1 MiB, Apache-2.0, `models/ocr/picodet-layout/v1`), which groups lines
+  into blocks. It replaces the earlier plan of the system's own OCR on
   macOS and Windows (decided 2026-12-08): one pipeline reads the same
   everywhere, reads Chinese well, and can be tested on any machine.
 - **Pipeline:** `picos_ai::ocr` on `ort`, written for picos (MIT OR
@@ -766,7 +781,9 @@ sequenceDiagram
   gutters, and small lines detected again at full resolution; each line
   cropped with padding (tilted lines along their axis, short vertical labels
   down their height) and read by greedy CTC decoding, retried with the
-  Korean recognizer when it reads as Korean; then reading order.
+  Korean recognizer when it reads as Korean; then grouped into blocks by the
+  layout model's regions (geometric cuts where it finds none) and ordered
+  by the empty bands between the blocks.
 - **Threads and memory:** ONNX Runtime's sessions run with as many intra-op
   threads as the hardware has, at most 8, with the CPU memory arena off and
   threads sleeping between runs, as buddy runs them. On the reference
@@ -1201,7 +1218,8 @@ harder to tell).
   in with the pixels it describes (`ICCBased`), for a JPEG too, since PDF
   readers ignore the copy inside it; without one, colors are sRGB
   (`DeviceRGB`). The header says PDF 1.4, for soft masks; the document's
-  title is the file's name, and picos its creator.
+  title is the file's name, picos its creator, and "picos (printpdf)" its
+  producer.
 - **Memory and writing.** Images are read one at a time, and each one's
   decoded pixels are dropped once its stream is made, so memory holds one
   decoded image and the streams made so far; writing copies the streams
@@ -1372,7 +1390,7 @@ edit mode first if needed.
 │                                                    │  (`I`); the │
 │                                                    │  inspector  │
 │                                                    │  in edit    │
-│                                                    │  modes (P2) │
+│                                                    │  mode       │
 │          ┌────────────────────────────────┐        │             │
 │          │  ‹  −  100 %  +  ⤢  ⟳  ›       │        │             │ floating HUD, auto-hides
 │          └────────────────────────────────┘        │             │
@@ -1484,10 +1502,10 @@ Built on Bits UI headless primitives (focus management, keyboard behavior,
 ARIA) and styled only with the tokens above.
 
 Button (primary, secondary, plain, destructive), IconButton, SegmentedControl,
-Slider (with numeric field), Stepper, Switch, Checkbox, Select, Popover,
-Menu and ContextMenu, Dialog, Sheet, Tooltip (with shortcut hint), Toast,
-ColorWell and ColorPicker, InspectorSection (collapsible), Filmstrip, HUD,
-CommandPalette, Kbd.
+Slider, NumberField, Switch, Checkbox, Select, Sheet, ConfirmDialog, Toast,
+and tooltips (`lib/design`); the title bar and Linux's caption buttons
+(`lib/chrome`); the filmstrip, the HUD, the command palette, and the ⋯ menu
+in their features.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 
@@ -1525,6 +1543,9 @@ dialog.
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
 | Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
+| Edit mode; resize | `E`; `Mod+Alt+I` | P2 |
+| Recognize text (where OCR is offered, §6.8) | `Mod+Shift+T` | P5 |
+| Remove metadata, AI upscale, batch convert, make PDF | None by default (the ⋯ menu and the palette) | P5 |
 | Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images; pin to screen, make pins clickable, close all pins | None by default (the ⋯ menu's Tools group and the palette) | P4 |
 | Compare two images; leave compare | None by default (the ⋯ menu's View group and the palette); `Esc` | P5 |
 | Pick color; leave it / pick color from the screen; extract palette | `Shift+I`; `Esc` / none by default (the ⋯ menu's Tools group and the palette) | P5 |
@@ -1605,8 +1626,8 @@ and states they read were checked in the DOM.
 ### 7.7 Localization
 
 All user-visible strings live in message catalogs from the first commit, so
-adding a language is translation work only. Which languages ship at launch is
-an open decision (§13).
+adding a language is translation work only. picos ships in English and
+Simplified Chinese (decided, §13).
 
 ## 8. Non-functional requirements
 
@@ -1688,8 +1709,8 @@ is still to be measured.
   host, so a code cannot start another program through a URL scheme.
 - **Untrusted input.** Every image file is untrusted. Decoders run with size
   and memory limits to stop decompression bombs. The C libraries behind some
-  formats (libheif, Little CMS) are the main attack surface, so the decoders
-  in `picos-core` are fuzzed on a schedule (§10.2). The workspace forbids
+  formats (libheif, the OS's own HEIF decoders) are the main attack surface;
+  the decoders in `picos-core` are pure Rust. The workspace forbids
   `unsafe` except in `picos-oscodec`, which calls the OS's HEIF decoders
   (WIC, ImageIO, libheif) through FFI; every `unsafe` block there says why
   it is sound (`clippy::undocumented_unsafe_blocks` denies one that does
@@ -1765,7 +1786,7 @@ scripts:
 | Command | Does |
 |---|---|
 | `bun run dev` | `tauri dev` with hot reload |
-| `bun run check` | `cargo fmt --check`, `cargo clippy -D warnings`, `svelte-check` |
+| `bun run check` | `cargo fmt --check`, `cargo clippy -D warnings`, `svelte-check`, and `tsc` for the UI, the tools, and the end-to-end suite |
 | `bun run test` | `cargo test` and `vitest` |
 | `bun run test:e2e` | Builds the e2e binary and runs the WebdriverIO suite (§10.2) |
 | `bun run build` | `tauri build` for the current OS |
@@ -1778,21 +1799,17 @@ scripts:
 |---|---|---|
 | Rust unit | `cargo test` | Every `Op`, geometry, metadata handling, QR round trips |
 | Golden images | `cargo test` with reference outputs and a tolerance | Resize, crop, rotate, stitch, annotate rendering, adjustments |
-| Benchmarks | `criterion` | Decode, resize, stitch; CI warns on regressions |
-| Fuzzing | `cargo-fuzz`, scheduled | Decoders and metadata parsers |
-| Frontend logic | `vitest`, `svelte-check` | State classes, IPC wrappers, types |
-| UI components | Playwright against the Vite dev server with Tauri's IPC mocks | Design-system components and views in Chromium and WebKit, the engine families behind the desktop webviews |
+| Benchmarks | The `bench_fixtures` example of `picos-core` (`bun run bench:fixtures`) and the app's bench mode (`docs/perf/`) | Decode, display, memory; run by hand, results recorded in `docs/perf/` |
+| Frontend logic | `vitest`, `svelte-check` | State classes, IPC wrappers, types, and the tools' scripts (`tool/**/*.test.ts`) |
 | End to end | WebdriverIO 10.2 with `@wdio/tauri-service` 2.0.0-next.1 and the embedded WebDriver plugin `tauri-plugin-wdio-webdriver` 2.0.0-next.1 | Real app on all three OSes, through the embedded provider everywhere: it is what makes macOS work (`tauri-driver` alone supports only Windows and Linux **[verified]**), and it needs no msedgedriver or WebKitWebDriver. The plugin is compiled in only with the `e2e` cargo feature. The pre-releases are needed because plugin 1.5.1 links GTK 0.18 while Tauri 2.13 links 0.19. `e2e/run.ts` builds into `target/e2e` with the identifier `io.github.asingingbird.picos.e2e` (the single-instance lock is keyed on it, so a running picos cannot swallow the test's launch), generates fixtures at run time, and launches the app once per scenario with a fresh `PICOS_PROFILE_DIR`. Specs read expected text from the message catalogs, so they pass in either language. |
 
 ### 10.3 GitHub Actions workflows
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, a `notices` job regenerates the third-party notices and fails when the committed file differs, and a `lockfile` job fails when `bun.lock` records a download URL (§10.5). |
+| `ci.yml` | Push to `main` and pull requests | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, a `notices` job regenerates the third-party notices and fails when the committed file differs, and a `lockfile` job fails when `bun.lock` records a download URL (§10.5). |
 | `e2e.yml` | Push to `main`, pull requests, nightly (03:17 UTC), manual | WebdriverIO end-to-end tests on the three OSes (Linux under Xvfb); uploads `target/e2e/logs` on failure |
-| `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`, in the `release` environment, so each run waits for the owner's approval: every bundle plus a signature for each one the updater installs, in a **draft** GitHub Release **[verified, tauri-action README]**. A `manifest` job then writes `latest.json` from the draft's assets (`tool/release/updater-manifest.ts`) and fails if any platform lacks its bundle or signature. A maintainer reviews the draft and publishes it. |
-| `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
 
 Secrets exist only in the `release` environment (created 2026-12-10), never
 as repository secrets. Today they are the updater key and its password,
@@ -1952,7 +1969,7 @@ notice) ships inside the app's About window.
     `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`), without build and
     dev dependencies or picos's own crates (`publish = false`), with each
     crate's own license files where it has them and the SPDX text where it
-    has none. 560 crates, `vendor/xcap` among them (Apache-2.0). A crate
+    has none. 591 crates, `vendor/xcap` among them (Apache-2.0). A crate
     offering a choice is noted under MIT, else Apache-2.0, else the other
     permissive licenses in the order `about.toml` gives; with Apache-2.0
     after BSD-3-Clause the file grew from 466 KB to 530 KB of texts. It
@@ -2038,7 +2055,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
 | Color management (the eyedropper and palettes, §6.10; display is the webview's, §6.1) | `moxcms`, the version `image` already depends on | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | Annotation rendering (§6.4) | `resvg` and `usvg`, over `tiny-skia`, `fontdb`, `harfrust`, and `skrifa` | 0.51.0, 0.51.0, 0.12.0, 0.24.0, 0.16.2, 0.50.0 | Apache-2.0 OR MIT; BSD-3-Clause; MIT; MIT; MIT OR Apache-2.0 |
-| Annotation and watermark fonts | Inter SemiBold and Inter Regular TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.1 | OFL-1.1 |
+| Annotation and watermark fonts | Inter SemiBold and Inter Regular TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.001 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
 | Screen capture | `xcap` (a copy without the Wayland video recorder, `vendor/xcap`) | 0.9.11 | Apache-2.0 |
@@ -2052,12 +2069,12 @@ Latest stable versions and licenses as published on crates.io and npm on
 | PDF (§6.10) | `printpdf` (no default features), `lopdf`, `flate2` | 0.13.1, 0.47.0, 1.1.11 | MIT AND BSD-3-Clause; MIT; MIT OR Apache-2.0 |
 | Trash | `trash` | 5.4.0 | MIT |
 | Local dates (screenshot names, batch `{date}`) | `chrono` (`clock` and `std` only) | 0.4.45 | MIT OR Apache-2.0 |
-| Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 |
+| Parallelism / cache / hashing | `rayon`, `lru`, `blake3` | 1.12.0, 0.19.2, 1.8.9 | MIT OR Apache-2.0; MIT; CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception |
 | UI framework | `svelte` | 5.60.2 | MIT |
 | Headless components | `bits-ui` | 2.24.0 | MIT |
 | Icons | `@lucide/svelte` | 1.88.0 | ISC |
 | Font | `@fontsource-variable/inter` | 5.3.1 | OFL-1.1 |
-| Tests | `vitest`, `@playwright/test` | 5.1.2, 1.65.2 | MIT, Apache-2.0 |
+| Tests | `vitest` | 5.1.2 | MIT |
 | End-to-end tests (dev only) | `webdriverio` and `@wdio/*`, `@wdio/tauri-service`, `tauri-plugin-wdio-webdriver` | 10.2.0, 2.0.0-next.1, 2.0.0-next.1 | MIT |
 | Third-party notices (dev only, §10.5) | `cargo-about` | 0.9.3 | MIT OR Apache-2.0 |
 
@@ -2083,14 +2100,14 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Decision | Options | Proposal or decision |
 |---|---|---|
 | License | MIT OR Apache-2.0 / MPL-2.0 / GPL-3.0 | **Decided:** MIT OR Apache-2.0 |
-| App identifier | Reverse-DNS name | `io.github.asingingbird.picos` (the repository is `asingingbird/picos`, from the git remote) |
+| App identifier | Reverse-DNS name | **Decided:** `io.github.asingingbird.picos` (the repository is `asingingbird/picos`) |
 | Minimum macOS version | 10.15 / 11 / 12 | **Decided:** macOS 11 |
 | arm64 builds at launch | Yes / later | Later, once x64 releases are stable |
 | Code signing at launch | None / macOS only / both | **Decided (2026-12-09):** none; the macOS bundle is signed ad hoc so Gatekeeper offers Open Anyway (§10.4) |
 | HEIC and RAW support | Built in / optional download / skip | **Decided (2026-12-09):** HEIC through the OS's decoder (ImageIO, WIC, libheif where installed); RAW through the full-size JPEG preview the camera embeds |
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
-| Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |
-| AVIF transport | The webview where it decodes AVIF / Rust everywhere | Rust everywhere, as the P1 roadmap item says; built in P1 (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
+| Update checks | On by default / ask on first run | **Decided:** ask on first run (§8.3) |
+| AVIF transport | The webview where it decodes AVIF / Rust everywhere | **Decided:** Rust everywhere (§6.1). Linux's WebKitGTK cannot decode AVIF, and thumbnails need Rust anyway |
 | Two-finger trackpad scroll and the mouse wheel | Zoom / pan, as in Preview | **Decided:** both pan; Ctrl or ⌘ + wheel and pinch zoom (§6.1, item 5) |
 | macOS trash method | Ask Finder / `NSFileManager` | **Decided:** Finder, so Put Back works (§8.4) |
 | AppImage and the installer budget | Exempt / drop the AppImage | **Decided:** keep it, exempt from the 15 MB budget (§8.1) |
