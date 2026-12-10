@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { Check, LayoutGrid } from '@lucide/svelte';
+  import { LayoutGrid } from '@lucide/svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import { RadioGroup } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
+  import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api } from '../../lib/ipc/api';
-  import { onAccentColor } from '../../lib/settings.svelte';
   import { showToast } from '../../lib/toast.svelte';
   import { fileName } from './export';
   import {
@@ -38,10 +38,10 @@
   const icon = { size: 16, strokeWidth: 1.5 };
   /** The spots of the position picker, laid out as the image's corners and center. */
   const SPOTS: readonly Position[] = ['topLeft', 'topRight', 'center', 'bottomLeft', 'bottomRight'];
-  const SWATCHES = [
-    { color: WHITE, label: 'watermark.white' },
-    { color: BLACK, label: 'watermark.black' },
-  ] as const;
+  const swatches = $derived([
+    { value: WHITE, label: t('watermark.white') },
+    { value: BLACK, label: t('watermark.black') },
+  ]);
 
   const settings = $derived(tool.settings);
   const contents = $derived([
@@ -52,7 +52,6 @@
     { value: 'regular', label: t('watermark.regular') },
     { value: 'bold', label: t('watermark.bold') },
   ]);
-  const custom = $derived(settings.color !== WHITE && settings.color !== BLACK);
   /** The settings the chosen position has sliders for, after size. */
   const placementSettings = $derived<readonly Setting[]>(
     settings.position === 'tiled' ? ['angle', 'spacing'] : settings.position === 'center' ? [] : ['margin'],
@@ -141,37 +140,7 @@
       </div>
       <div class="row option">
         <span id="{uid}-color" class="name">{t('watermark.color')}</span>
-        <div class="colors">
-          <RadioGroup.Root
-            value={custom ? '' : settings.color}
-            onValueChange={(color) => tool.set({ color })}
-            orientation="horizontal"
-            aria-labelledby="{uid}-color"
-            class="swatches"
-          >
-            {#each SWATCHES as swatch (swatch.color)}
-              <RadioGroup.Item
-                value={swatch.color}
-                aria-label={t(swatch.label)}
-                class="swatch"
-                style="--swatch: {swatch.color}; --on-swatch: {onAccentColor(swatch.color)}"
-              >
-                {#snippet children({ checked })}
-                  {#if checked}<Check size={12} strokeWidth={3} />{/if}
-                {/snippet}
-              </RadioGroup.Item>
-            {/each}
-          </RadioGroup.Root>
-          <!-- Any other color, picked with the system's color picker. -->
-          <input
-            type="color"
-            class="swatch custom"
-            class:checked={custom}
-            value={custom ? settings.color : '#ff3b30'}
-            aria-label={t('watermark.custom')}
-            oninput={(event) => tool.set({ color: event.currentTarget.value })}
-          />
-        </div>
+        <ColorChoice value={settings.color} presets={swatches} labelledby="{uid}-color" onchange={(color) => tool.set({ color })} />
       </div>
       <div class="row option">
         <span id="{uid}-shadow" class="name">{t('watermark.shadow')}</span>
@@ -282,57 +251,6 @@
   .text:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
-  }
-
-  .colors {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .form :global(.swatches) {
-    display: flex;
-    gap: var(--space-2);
-  }
-
-  /* Filled circles, ringed when chosen, as the annotate tool's colors are. */
-  .form :global(.swatch) {
-    display: grid;
-    place-items: center;
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    background: var(--swatch);
-    color: var(--on-swatch);
-  }
-
-  .form :global(.swatch[data-state='checked']),
-  .custom.checked {
-    box-shadow:
-      0 0 0 2px var(--surface),
-      0 0 0 4px var(--accent);
-  }
-
-  .form :global(.swatch svg) {
-    width: calc(12px * var(--ui-scale));
-    height: calc(12px * var(--ui-scale));
-  }
-
-  .custom {
-    appearance: none;
-    overflow: hidden;
-    cursor: pointer;
-  }
-
-  .custom::-webkit-color-swatch-wrapper {
-    padding: 0;
-  }
-
-  .custom::-webkit-color-swatch {
-    border: 0;
-    border-radius: 50%;
   }
 
   .form :global(.positions) {

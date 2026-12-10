@@ -407,6 +407,12 @@ in `docs/perf/`.
       theme but two recorded exceptions; contrast, focus, names, reduced
       motion, and the 130 % scale were fixed where they fell short; both
       catalogs reviewed. VoiceOver and Orca are on the check lists.
+- [x] Any color wherever one is chosen (built 2026-12-10, §7.4): annotate,
+      watermark, and stitch keep their presets and add a color wheel; the
+      QR sheet's two colors are wells. Each opens picos's own picker (area,
+      hue, hex, recent colors). Checked on Windows in every surface,
+      including a pick undone as one step and Escape closing only the
+      picker; WebKit on macOS and Linux is on the check lists.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through

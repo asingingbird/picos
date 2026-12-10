@@ -4,6 +4,7 @@
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import NumberField from '../../lib/design/NumberField.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
@@ -49,6 +50,12 @@
 
   const byPath = $derived(new Map(entries.map((entry) => [entry.path, entry])));
   const others = $derived(entries.filter((entry) => !chosen.includes(entry.path)));
+  const backgrounds = $derived(
+    BACKGROUNDS.map((color) => ({
+      value: color,
+      label: color === 'transparent' ? t('stitch.transparent') : t('colorPicker.color', { hex: color.toUpperCase() }),
+    })),
+  );
   const options = $derived<StitchOptions>({
     layout: layoutOf(layout, columns),
     spacing: Number.isFinite(spacing) ? spacing : 0,
@@ -191,22 +198,9 @@
         <span id="{uid}-match">{t(layout === 'horizontal' ? 'stitch.matchHeights' : 'stitch.matchWidths')}</span>
         <Switch checked={match} onCheckedChange={(value) => (match = value)} labelledby="{uid}-match" />
       </div>
-      <div class="row">
+      <div class="row colors">
         <span id="{uid}-background">{t('stitch.background')}</span>
-        <div class="swatches" role="radiogroup" aria-labelledby="{uid}-background">
-          {#each BACKGROUNDS as color (color)}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={background === color}
-              aria-label={t(color === 'transparent' ? 'stitch.transparent' : 'stitch.color', { color })}
-              class="swatch"
-              class:transparent={color === 'transparent'}
-              style:--swatch={color}
-              onclick={() => (background = color)}
-            ></button>
-          {/each}
-        </div>
+        <ColorChoice value={background} presets={backgrounds} labelledby="{uid}-background" onchange={(color) => (background = color)} />
       </div>
     </section>
 
@@ -361,24 +355,9 @@
     gap: var(--space-2);
   }
 
-  .swatches {
-    display: flex;
-    gap: var(--space-2);
-  }
-
-  .swatch {
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
-    padding: 0;
-    border: 1px solid rgba(0, 0, 0, 0.15);
-    border-radius: 50%;
-    background: var(--swatch);
-  }
-
-  .swatch[aria-checked='true'] {
-    box-shadow:
-      0 0 0 2px var(--surface-raised),
-      0 0 0 4px var(--accent);
+  /* The sheet's background, between a chosen color and its ring. */
+  .colors {
+    --swatch-gap: var(--bg);
   }
 
   /* Transparency as a checkerboard. */

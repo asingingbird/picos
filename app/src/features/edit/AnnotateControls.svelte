@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    Check,
     Circle,
     EyeOff,
     Hash,
@@ -15,16 +14,15 @@
     Undo2,
     ZoomIn,
   } from '@lucide/svelte';
-  import { RadioGroup } from 'bits-ui';
   import type { Component } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { RedactMode } from '../../lib/ipc/api';
-  import { onAccentColor } from '../../lib/settings.svelte';
   import { COLORS, LEVELS, type Level } from './annotate';
   import { KINDS, type AnnotateKind, type AnnotateTool } from './annotate-tool.svelte';
 
@@ -60,6 +58,9 @@
   const COLOR_NAMES = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'black', 'white'] as const;
 
   const kind = $derived(tool.styleKind);
+  const colors = $derived(
+    COLORS.map((color, index) => ({ value: color, label: t(`annotate.color.${COLOR_NAMES[index]!}`) })),
+  );
   const hasColor = $derived(kind !== 'redact' && kind !== 'select');
   const hasWidth = $derived(['line', 'arrow', 'rect', 'ellipse', 'pen', 'highlighter', 'magnifier'].includes(kind));
   const hasTextSize = $derived(kind === 'text' || kind === 'badge');
@@ -120,26 +121,12 @@
   {/if}
 
   {#if hasColor}
-    <RadioGroup.Root
+    <ColorChoice
       value={tool.color}
-      onValueChange={(value) => tool.setStyle({ color: value })}
-      orientation="horizontal"
-      aria-label={t('annotate.color')}
-      class="colors"
-    >
-      {#each COLORS as color, index (color)}
-        <RadioGroup.Item
-          value={color}
-          aria-label={t(`annotate.color.${COLOR_NAMES[index]!}`)}
-          class="color"
-          style="--swatch: {color}; --on-swatch: {onAccentColor(color)}"
-        >
-          {#snippet children({ checked })}
-            {#if checked}<Check size={12} strokeWidth={3} />{/if}
-          {/snippet}
-        </RadioGroup.Item>
-      {/each}
-    </RadioGroup.Root>
+      presets={colors}
+      label={t('annotate.color')}
+      onchange={(color, live) => tool.setStyle({ color }, live)}
+    />
   {/if}
 
   {#if hasWidth}
@@ -207,36 +194,6 @@
     display: grid;
     grid-template-columns: repeat(6, max-content);
     gap: var(--space-1);
-  }
-
-  :global(.colors) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-
-  /* A filled circle, ringed and checked when chosen, as the accent colors are in Settings. */
-  :global(.colors .color) {
-    display: grid;
-    place-items: center;
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
-    padding: 0;
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    border-radius: 50%;
-    background: var(--swatch);
-    color: var(--on-swatch);
-  }
-
-  :global(.colors .color[data-state='checked']) {
-    box-shadow:
-      0 0 0 2px var(--surface),
-      0 0 0 4px var(--swatch);
-  }
-
-  :global(.colors .color svg) {
-    width: calc(12px * var(--ui-scale));
-    height: calc(12px * var(--ui-scale));
   }
 
   .option {

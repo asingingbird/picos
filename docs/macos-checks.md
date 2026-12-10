@@ -145,6 +145,7 @@ download has.
 | Drag picos to Applications from the Safari-downloaded `aarch64` DMG and open it; then System Settings → Privacy & Security | macOS says it could not verify picos (not that it is damaged) and offers Done; Privacy & Security shows Open Anyway; after it and the password, picos opens, and opens again later without asking. Record the dialogs' exact wording | DESIGN.md §10.4, "Code signing" (remove its **[to verify]**); README.md, "Installing" |
 | The same on an Intel Mac, or the `x64` DMG under Rosetta | The same dialogs and Open Anyway | DESIGN.md §10.4 |
 | In the opened release build on Apple Silicon: ⌘K → "Recognize Text" on a screenshot, downloading ONNX Runtime | ONNX Runtime loads and the text is read: the hardened runtime is off, so library validation does not refuse it | DESIGN.md §10.4, "Code signing" |
+| Annotate (`A`): draw an arrow, click the color wheel after the presets, drag in the picker's area and its hue bar, type `0a8` in the hex field and Return; Esc; ⌘Z. Then the wheel in Stitch Images… and Add Watermark, and the two wells in Create QR Code… | The picker opens beside the wheel in both themes, the arrow follows it as it moves, `0a8` becomes `00AA88`; Esc closes only the picker; one ⌘Z puts the arrow's color back; in the sheets the picker sits above the sheet and clicking in it leaves the sheet open; colors picked show under Recent | DESIGN.md §7.4, "Colors" |
 
 ## About sheet (P6, built 2026-12-09 on Windows)
 

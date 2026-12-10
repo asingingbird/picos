@@ -79,6 +79,8 @@ export class AnnotateTool {
   #future = $state<Shape[][]>([]);
   /** The shapes before a change in progress (a drag), recorded once it ends. */
   #before: Shape[] | null = null;
+  /** The step a color pick made, which its later colors join while nothing else changed (`setStyle`). */
+  #picking: { index: number; shapes: Shape[]; steps: number } | null = null;
   readonly #initial: string;
 
   constructor(image: OpenedImage, earlier: EarlierAnnotation = null) {
@@ -175,8 +177,12 @@ export class AnnotateTool {
     this.selected = null;
   }
 
-  /** Sets part of the style for new shapes, and for the selected one. */
-  setStyle(change: Partial<Style>): void {
+  /**
+   * Sets part of the style for new shapes, and for the selected one. A
+   * `live` change, a color still being picked, joins the step the pick's
+   * first change made, so a whole pick undoes at once.
+   */
+  setStyle(change: Partial<Style>, live = false): void {
     if (change.color !== undefined) this.color = change.color;
     if (change.width !== undefined) this.width = change.width;
     if (change.textSize !== undefined) this.textSize = change.textSize;
@@ -186,9 +192,14 @@ export class AnnotateTool {
     const shape = index === null ? undefined : this.shapes[index];
     if (index === null || !shape) return;
     const next = restyle(shape, change, this.size);
-    if (JSON.stringify(next) !== JSON.stringify(shape)) {
-      this.commit(this.shapes.map((old, at) => (at === index ? next : old)));
+    if (JSON.stringify(next) === JSON.stringify(shape)) return;
+    const picking = this.#picking;
+    if (live && picking?.index === index && picking.shapes === this.shapes && picking.steps === this.#past.length) {
+      this.shapes[index] = next;
+      return;
     }
+    this.commit(this.shapes.map((old, at) => (at === index ? next : old)));
+    this.#picking = live ? { index, shapes: this.shapes, steps: this.#past.length } : null;
   }
 
   choose(kind: AnnotateKind): void {

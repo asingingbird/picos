@@ -548,6 +548,10 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
   same steps at screen size), then the SVG on top. Style (color, line
   width, text size, fill, redaction mode) is set in the edit inspector,
   which the tool takes over as crop and resize do, instead of a popover.
+  The colors are Apple's six system colors, black, white, and any other
+  from the color picker (§7.4). A selected shape follows the picker as it
+  moves, and one pick is one step of the tool's undo: the changes join the
+  step its first change made until anything else changes the drawing.
 
 ### 6.5 Screenshot
 
@@ -631,9 +635,10 @@ sequenceDiagram
 - **Encode** with `qrcode` 0.15 (MIT OR Apache-2.0) from a `Content` of
   any type (`qr::payload` writes its text: `mailto:` for an email, `tel:`
   for a phone number), in a generator sheet with a live SVG preview. Options:
-  error-correction level (L, M, Q, H), module and background colors,
-  quiet zone in modules, and pixels per module. A center logo forces level
-  H, is drawn on a background square, and is limited to 20 % of the code's
+  error-correction level (L, M, Q, H), module and background colors (two
+  color wells, §7.4), quiet zone in modules, and pixels per module. A
+  center logo forces level H, is drawn on a background square, and is
+  limited to 20 % of the code's
   area; picos warns above 15 %. Export as PNG or SVG (the logo embedded as
   a PNG data URL). Round trips (encode, then decode, for every type and
   level, with and without a logo) are unit tests.
@@ -645,8 +650,10 @@ sequenceDiagram
 - **Layouts:** `horizontal` (left to right), `vertical` (top to bottom), or
   `grid` with a column count (row by row).
 - **Options:** `spacing` between images and `padding` around them, in
-  pixels; a `background` color (`#rrggbb`, or transparent); `align`
-  (`start`, `center`, `end`) for images smaller than their row, column, or
+  pixels; a `background` color (`#rrggbb`, or transparent: in the sheet
+  white, light gray, dark gray, black, transparent, or any color from the
+  picker, §7.4); `align` (`start`, `center`, `end`) for images smaller
+  than their row, column, or
   cell; and `match`: every image scaled, with the §6.3 filter, to the
   smallest height (horizontal) or width (vertical and grid), so nothing is
   enlarged. Without `match`, a row is as tall as its tallest image and a
@@ -1140,8 +1147,8 @@ edited so far, entering edit mode first if needed.
   a gray, or an image with a pixel that is not), when it becomes RGB of
   the same depth.
 - **The tool** takes over the edit panel: Text or Image; for text, the
-  field, the weight (Regular, Bold), the color (white, black, or any color
-  from the system's color picker), and Shadow; for an image, its name and
+  field, the weight (Regular, Bold), the color (white, black, or any other
+  from the color picker, §7.4), and Shadow; for an image, its name and
   Choose Image…; Opacity; a position picker (a small frame with a spot at
   each corner and the center, and Tiled); Size; and Margin for a corner,
   or Angle and Spacing for tiles. It opens with "© " and the year in
@@ -1503,9 +1510,20 @@ ARIA) and styled only with the tokens above.
 
 Button (primary, secondary, plain, destructive), IconButton, SegmentedControl,
 Slider, NumberField, Switch, Checkbox, Select, Sheet, ConfirmDialog, Toast,
-and tooltips (`lib/design`); the title bar and Linux's caption buttons
-(`lib/chrome`); the filmstrip, the HUD, the command palette, and the ⋯ menu
-in their features.
+tooltips, and the color controls below (`lib/design`); the title bar and
+Linux's caption buttons (`lib/chrome`); the filmstrip, the HUD, the command
+palette, and the ⋯ menu in their features.
+
+**Colors.** Wherever a color is chosen (annotate, watermark, stitch's
+background, a QR code's colors), `ColorChoice` offers the feature's presets
+and then a color wheel, or a `ColorWell` on its own shows the color. Either
+opens `ColorPicker` in a popover: a saturation and brightness area, a hue
+slider, a hex field, and up to eight colors picked since picos opened. picos
+draws it rather than opening the system's picker, which looks different on
+each system. The area moves 1 % per arrow key, 10 % with Shift; the hex
+field applies six digits as they are typed and takes CSS's three on Return
+or on leaving it. Colors stay sRGB `#rrggbb`. The accent color in Settings
+keeps Apple's eight, as macOS does.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 

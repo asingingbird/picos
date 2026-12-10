@@ -220,6 +220,21 @@ describe('AnnotateTool', () => {
     expect(tool.key('Mod+X')).toBe(false);
   });
 
+  it('undoes a whole color pick at once, and a pick after another change separately', () => {
+    const tool = new AnnotateTool(image(1200, 800));
+    tool.add(line);
+    for (const color of ['#101010', '#202020', '#303030']) tool.setStyle({ color }, true);
+    expect(tool.shapes[0]).toMatchObject({ color: '#303030' });
+    tool.setStyle({ width: 'l' });
+    tool.setStyle({ color: '#404040' }, true);
+    tool.undo();
+    expect(tool.shapes[0]).toMatchObject({ color: '#303030' });
+    tool.undo();
+    tool.undo();
+    expect(tool.shapes[0]).toEqual(line);
+    expect(tool.canUndo).toBe(true);
+  });
+
   it('applies everything drawn as one step, with the SVG of it', () => {
     const tool = new AnnotateTool(image(1200, 800));
     expect(tool.op).toBeNull();

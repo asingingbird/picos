@@ -2,6 +2,7 @@
   import { save } from '@tauri-apps/plugin-dialog';
 
   import Button from '../../lib/design/Button.svelte';
+  import ColorWell from '../../lib/design/ColorWell.svelte';
   import NumberField from '../../lib/design/NumberField.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Select from '../../lib/design/Select.svelte';
@@ -162,11 +163,14 @@
         <SegmentedControl value={options.ecc} options={levels} onValueChange={(value) => (ecc = value as QrOptions['ecc'])} labelledby="{uid}-ecc" />
       </div>
       <div class="row">
-        <label class="color">{t('qr.dark')}<input type="color" value={dark} oninput={(event) => (dark = event.currentTarget.value)} /></label>
-        <label class="color">
-          {t('qr.light')}
-          <input type="color" value={light} disabled={transparent} oninput={(event) => (light = event.currentTarget.value)} />
-        </label>
+        <span class="color">
+          <span id="{uid}-dark">{t('qr.dark')}</span>
+          <ColorWell value={dark} labelledby="{uid}-dark" oninput={(color) => (dark = color)} />
+        </span>
+        <span class="color">
+          <span id="{uid}-light">{t('qr.light')}</span>
+          <ColorWell value={light} labelledby="{uid}-light" disabled={transparent} oninput={(color) => (light = color)} />
+        </span>
       </div>
       <div class="row">
         <span id="{uid}-transparent">{t('qr.transparent')}</span>
@@ -296,15 +300,6 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-  }
-
-  .color input {
-    width: 28px;
-    height: 22px;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: none;
   }
 
   .preview {
