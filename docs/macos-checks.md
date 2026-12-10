@@ -134,10 +134,9 @@ Same setup and throwaway profile; the download goes to the profile's
 
 ## P6 (built 2026-12-09 on Windows)
 
-These need release builds from `release.yml`: push a test tag (the tag
-must match the version in `Cargo.toml`), or take the DMGs from the draft
-release it makes. Download them with Safari, so they carry the quarantine
-mark a user's download has.
+These use the published releases: [v0.1.1](https://github.com/asingingbird/picos/releases/tag/v0.1.1)
+(published 2026-12-10) and, once published, v0.1.2. Download the DMGs
+with Safari, so they carry the quarantine mark a user's download has.
 
 | Check | Expected | Record in |
 |---|---|---|
@@ -176,17 +175,30 @@ own settings.
 
 ## Updater (P6, built 2026-12-10 on Windows)
 
-Needs two published releases from `release.yml`, an older and a newer one
-(a pair of test tags works: publish the older, install its DMG from Safari,
-then publish the newer). Windows checked the whole update on the
-development PC with a local `latest.json` (DESIGN.md §10.4).
+The test pair: v0.1.1 and v0.1.2, both from `release.yml` and signed with
+the updater key. Every signature in v0.1.1's `latest.json` was checked on
+Windows against the downloaded bundles with the app's public key (and a
+one-bit change fails each one); Windows updated itself from a local
+`latest.json` (DESIGN.md §10.4). Install **0.1.1** first and open it once
+(Open Anyway); do the update rows once **0.1.2** is published, the newest
+release on GitHub.
+
+Use a throwaway profile with update checks on, so nothing lands in the
+real one:
+
+```sh
+P="$(mktemp -d)"; mkdir -p "$P/config"
+printf '{"version":1,"updateChecks":true}' > "$P/config/settings.json"
+open -n --env PICOS_PROFILE_DIR="$P" /Applications/picos.app
+```
 
 | Check | Expected | Record in |
 |---|---|---|
-| The older release installed in Applications and opened once through Open Anyway; launch it (update checks on), wait for the toast, click Update, then Install Update | The sheet shows the download's progress, then "Installing…"; picos closes and opens again as the newer version (⌘K → About picos shows it). Record whether macOS asks for Open Anyway again for the replaced, ad hoc signed app | DESIGN.md §10.4, "Updates" (remove its **[to verify on a Mac]**) |
-| The same with picos in a folder the user cannot write (`/Applications` owned by root, picos dragged there by an administrator, running as a standard user) | macOS asks for an administrator's password (`osascript … with administrator privileges`); after it the update installs; refusing shows "picos isn't allowed to replace itself" | DESIGN.md §10.4, "Updates" |
-| ⌘K → "Check for Updates…" with the newest release installed; then with Wi-Fi off | "picos is up to date."; then "Couldn't reach GitHub to check for updates." | DESIGN.md §8.3 |
-| A build from `make run` while a newer release is published: ⌘K → "Check for Updates…" | The toast offers View, which opens the release page; picos does not offer to install | DESIGN.md §10.4, "Updates" |
+| 0.1.1 from the `aarch64` DMG, before 0.1.2 is published: launch it; then ⌘K → "Check for Updates…"; then the same with Wi-Fi off | No toast at launch; "picos is up to date."; with Wi-Fi off, "Couldn't reach GitHub to check for updates." | DESIGN.md §8.3 |
+| After 0.1.2 is published: launch 0.1.1, wait for the toast (about 4 s), click Update, then Install Update | The sheet shows the download's progress (about 11 MB), then "Installing…"; picos closes and opens again as 0.1.2 (⌘K → About picos says 0.1.2). Record whether macOS asks for Open Anyway again for the replaced, ad hoc signed app, and whether any "might be able to collect detailed information" screen-capture prompt appears afterwards on the first screenshot | DESIGN.md §10.4, "Updates" (remove its **[to verify on a Mac]**) |
+| The same with the `x64` DMG on an Intel Mac, or under Rosetta | The same, ending as 0.1.2 | DESIGN.md §10.4, "Updates" |
+| 0.1.1 in `/Applications` owned by root, dragged there by an administrator, run as a standard user: update as above | macOS asks for an administrator's password (`osascript … with administrator privileges`); after it the update installs; Cancel shows "picos isn't allowed to replace itself. Download the update from the release page instead." | DESIGN.md §10.4, "Updates" |
+| A build from `make run` while 0.1.2 is published: ⌘K → "Check for Updates…" | The toast offers View, which opens the release page; picos does not offer to install | DESIGN.md §10.4, "Updates" |
 
 ## Not for this Mac
 
