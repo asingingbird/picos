@@ -383,7 +383,9 @@ in `docs/perf/`.
       each release's notes give every system's first-open steps (§10.4).
       Opening a downloaded DMG is on the Mac list.
 - [ ] Updater: signing key generated, stored as a secret, backed up offline;
-      `latest.json` published by `release.yml`.
+      `latest.json` published by `release.yml`. Key generated and stored in
+      the `release` environment (2026-12-10); left: the owner's offline
+      backup, the plugin, and `latest.json`.
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the 579 components the app ships

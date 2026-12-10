@@ -1699,8 +1699,8 @@ is still to be measured.
   it never takes the window down.
 - **Signed updates.** Tauri's updater refuses unsigned updates, and losing
   the signing key means installed copies can never be updated again
-  **[verified, Tauri docs as quoted by Dawloom]**. The key lives in GitHub
-  Actions secrets with an offline backup (§10.4).
+  **[verified, Tauri docs as quoted by Dawloom]**. The key lives in the
+  `release` environment's secrets with an offline backup (§10.3, §10.4).
 - **Models** are verified against SHA-256 hashes compiled into the app.
 
 ### 8.3 Privacy
@@ -1793,9 +1793,13 @@ scripts:
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
 | `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
 
-Secrets (today only the updater key) exist only in the repository's Actions
-secrets. Pull requests from forks never see them, so only maintainer tags
-can produce releases the updater accepts.
+Secrets exist only in the `release` environment (created 2026-12-10), never
+as repository secrets. Today they are the updater key and its password,
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. A job
+reads them only if it names `environment: release`, runs for a tag
+matching `v*`, and the owner approves it in the run (required reviewer
+`asingingbird`, self-review allowed, no admin bypass). A workflow pushed to
+a branch with a leaked token, or a pull request from a fork, gets nothing.
 
 ### 10.4 Release and update
 
@@ -1837,8 +1841,10 @@ can produce releases the updater accepts.
   MSI installs into that folder **[verified]**.
 - **Updates:** `tauri-plugin-updater` 2.14.1 reads
   `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
-  The updater signing key is generated once, stored as an Actions secret, and
-  backed up offline.
+  The updater signing key was generated on 2026-12-10 with `tauri signer
+  generate`, password-protected. The private key and its password are the
+  `release` environment's secrets (§10.3) and are kept by the owner
+  offline; the public key goes into `tauri.conf.json` with the updater.
 - **Code signing:** none (decided 2026-12-09, §13). Developer ID signing and
   notarization need a paid Apple Developer membership, and Windows signing
   a certificate or a signing service. Instead:
