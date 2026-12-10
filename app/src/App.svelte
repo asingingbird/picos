@@ -1,28 +1,12 @@
 <script lang="ts">
-  import {
-    Camera,
-    Columns2,
-    Copy,
-    FolderOpen,
-    ImageDown,
-    Info,
-    Maximize,
-    Pin,
-    Pipette,
-    Play,
-    ScanQrCode,
-    ScanText,
-    Search,
-    SquarePen,
-    Trash2,
-  } from '@lucide/svelte';
+  import { ImageDown } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { Tooltip } from 'bits-ui';
-  import { onMount, untrack, type Component } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import AboutSheet from './features/about/AboutSheet.svelte';
   import BatchSheet from './features/batch/BatchSheet.svelte';
@@ -63,12 +47,14 @@
   import { checkNow, onInstallRequested, startUpdateChecks } from './features/settings/updates';
   import UpdateSheet from './features/settings/UpdateSheet.svelte';
   import StitchSheet from './features/stitch/StitchSheet.svelte';
+  import CustomizeTitleBar from './features/titlebar/CustomizeTitleBar.svelte';
   import UpscaleSheet from './features/upscale/UpscaleSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
   import Viewer from './features/viewer/Viewer.svelte';
   import { ViewerState } from './features/viewer/viewer-state.svelte';
   import TitleBar from './lib/chrome/TitleBar.svelte';
+  import { TOOL_ICONS } from './lib/chrome/tool-icons';
   import Checkbox from './lib/design/Checkbox.svelte';
   import ConfirmDialog from './lib/design/ConfirmDialog.svelte';
   import IconButton from './lib/design/IconButton.svelte';
@@ -106,7 +92,7 @@
     shortcutLabel,
     type ActionId,
   } from './lib/shortcuts';
-  import { shownButtons } from './lib/title-bar';
+  import { BAR_TOOLS, barLayout } from './lib/title-bar';
   import { showToast } from './lib/toast.svelte';
 
   type SettingsTab = 'general' | 'appearance' | 'shortcuts';
@@ -128,6 +114,10 @@
   let captureDenied = $state(false);
   let exporting = $state(false);
   let stitching = $state(false);
+  /** The Customize Title Bar sheet (DESIGN.md §7.2). */
+  let customizing = $state(false);
+  /** The title bar's tools a narrow window has no room for; the ⋯ menu offers them. */
+  let barHidden = $state<ActionId[]>([]);
   /** The Make PDF sheet (DESIGN.md §6.10). */
   let makingPdf = $state(false);
   /** The Batch Convert sheet (DESIGN.md §6.10). */
@@ -201,26 +191,18 @@
 
   const overrides = $derived(settings.value.shortcuts);
 
-  /** The icons of the title bar's optional buttons (DESIGN.md §7.2). */
-  const BAR_ICONS: Partial<Record<ActionId, Component<{ size?: number; strokeWidth?: number }>>> = {
-    scanQr: ScanQrCode,
-    recognizeText: ScanText,
-    pickColor: Pipette,
-    pin: Pin,
-    copyImage: Copy,
-    trash: Trash2,
-    compare: Columns2,
-    slideshow: Play,
-    fullscreen: Maximize,
-  };
-  /** The optional buttons the user shows that this system offers, in the bar's order. */
-  const barButtons = $derived(
-    shownButtons(settings.value.titleBar, (id) => ACTIONS.some((action) => action.id === id)),
-  );
+  /** The title bar's buttons, as the user arranged them (DESIGN.md §7.2). */
+  const bar = $derived(barLayout(settings.value.titleBar, (id) => ACTIONS.some((action) => action.id === id)));
 
   /** Whether a title bar button's action is on, for those that toggle; undefined for the rest. */
   function barPressed(id: ActionId): boolean | undefined {
     switch (id) {
+      case 'edit':
+        return edit !== null;
+      case 'info':
+        return settings.value.inspector;
+      case 'filmstrip':
+        return settings.value.filmstrip;
       case 'pickColor':
         return picking;
       case 'compare':
@@ -231,6 +213,21 @@
         return fullscreen;
       default:
         return undefined;
+    }
+  }
+
+  /** Whether a title bar button can be pressed: when its action is available, but the bar's first buttons as they always were. */
+  function barEnabled(id: ActionId): boolean {
+    switch (id) {
+      case 'open':
+      case 'screenshot':
+      case 'commandPalette':
+      case 'info':
+        return true;
+      case 'edit':
+        return image !== null && comparing === null;
+      default:
+        return available(id);
     }
   }
 
@@ -395,6 +392,9 @@
         return openSettings('general');
       case 'shortcuts':
         return openSettings('shortcuts');
+      case 'customizeTitleBar':
+        customizing = true;
+        return;
       case 'about':
         showingAbout = true;
         return;
@@ -688,7 +688,7 @@
     })),
   ]);
 
-  /** The ⋯ menu: everything except what the title bar and HUD already show. */
+  /** The ⋯ menu: what the HUD does not show, and the title bar tools the user left out of the bar or a narrow window hides. */
   const MENU: readonly ActionId[] = [
     'rotateLeft',
     'rotateRight',
@@ -725,17 +725,20 @@
     'trash',
     'settings',
     'shortcuts',
+    'customizeTitleBar',
     'about',
     'checkUpdates',
   ];
   /** Shown in the ⋯ menu only while there are pins to act on. */
   const WHILE_PINNED: readonly ActionId[] = ['releasePins', 'closePins'];
-  const menuItems = $derived(
-    actionItems.filter(
-      (item) =>
-        MENU.includes(item.id as ActionId) && !(WHILE_PINNED.includes(item.id as ActionId) && item.disabled),
-    ),
-  );
+  const menuItems = $derived.by(() => {
+    const inBar = new Set<string>([...bar.leading, ...bar.trailing].filter((id) => !barHidden.includes(id)));
+    return actionItems.filter((item) => {
+      const id = item.id as ActionId;
+      if (WHILE_PINNED.includes(id) && item.disabled) return false;
+      return MENU.includes(id) || (BAR_TOOLS.includes(id) && !inBar.has(id));
+    });
+  });
 
   $effect(() => {
     if (!paletteOpen) return;
@@ -1197,15 +1200,15 @@
 
 <svelte:window {onkeydown} {onpointermove} />
 
-<!-- One of the title bar's optional buttons (Settings → Appearance). -->
+<!-- A title bar button, as Customize Title Bar placed it. -->
 {#snippet barButton(id: ActionId)}
-  {@const Icon = BAR_ICONS[id]}
+  {@const Icon = TOOL_ICONS[id]}
   {#if Icon}
     <IconButton
       label={t(actionSpec(id).label)}
       shortcut={shortcutLabel(id, overrides)}
       pressed={barPressed(id)}
-      disabled={!available(id)}
+      disabled={!barEnabled(id)}
       onclick={() => run(id)}
     >
       <Icon size={16} strokeWidth={1.5} />
@@ -1218,54 +1221,15 @@
   <div class="app">
     {#if !fullscreen || barRevealed}
       <div class="bar" class:overlay={fullscreen}>
-        <TitleBar {title} {detail}>
-          {#snippet leading()}
-            <IconButton label={t('viewer.openImage')} shortcut={shortcutLabel('open', overrides)} onclick={openDialog}>
-              <FolderOpen size={16} strokeWidth={1.5} />
-            </IconButton>
-            <IconButton
-              label={t('action.screenshot')}
-              shortcut={shortcutLabel('screenshot', overrides)}
-              onclick={() => run('screenshot')}
-            >
-              <Camera size={16} strokeWidth={1.5} />
-            </IconButton>
-          {/snippet}
-          {#snippet leadingExtras()}
-            {#each barButtons.filter((button) => button.side === 'leading') as button (button.id)}
-              {@render barButton(button.id)}
-            {/each}
-          {/snippet}
-          {#snippet trailingExtras()}
-            {#each barButtons.filter((button) => button.side === 'trailing') as button (button.id)}
-              {@render barButton(button.id)}
-            {/each}
-          {/snippet}
-          {#snippet trailing()}
-            <IconButton
-              label={t('action.commandPalette')}
-              shortcut={shortcutLabel('commandPalette', overrides)}
-              onclick={() => (paletteOpen = true)}
-            >
-              <Search size={16} strokeWidth={1.5} />
-            </IconButton>
-            <IconButton
-              label={t('action.edit')}
-              shortcut={shortcutLabel('edit', overrides)}
-              pressed={edit !== null}
-              disabled={image === null || comparing !== null}
-              onclick={() => run('edit')}
-            >
-              <SquarePen size={16} strokeWidth={1.5} />
-            </IconButton>
-            <IconButton
-              label={t('action.info')}
-              shortcut={shortcutLabel('info', overrides)}
-              pressed={settings.value.inspector}
-              onclick={() => run('info')}
-            >
-              <Info size={16} strokeWidth={1.5} />
-            </IconButton>
+        <TitleBar
+          {title}
+          {detail}
+          leading={bar.leading}
+          trailing={bar.trailing}
+          button={barButton}
+          bind:hidden={barHidden}
+        >
+          {#snippet end()}
             <MoreMenu items={menuItems} bind:open={menuOpen} />
           {/snippet}
         </TitleBar>
@@ -1373,7 +1337,17 @@
   </div>
 
   <CommandPalette bind:open={paletteOpen} items={paletteItems} />
-  <SettingsSheet bind:open={settingsOpen} bind:tab={settingsTab} />
+  <SettingsSheet
+    bind:open={settingsOpen}
+    bind:tab={settingsTab}
+    oncustomize={() => {
+      settingsOpen = false;
+      customizing = true;
+    }}
+  />
+  {#if customizing}
+    <CustomizeTitleBar bind:open={customizing} {title} />
+  {/if}
   {#if trashTarget}
     {@const target = trashTarget}
     {@const windows = platform === 'windows'}

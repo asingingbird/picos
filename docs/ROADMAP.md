@@ -497,13 +497,15 @@ in `docs/perf/`.
       27.2 every surface passed the same steps (DESIGN.md §7.4); Linux is
       on its list. Watermark's presets are white, black, gray, red, and
       blue (2026-12-10).
-- [x] Optional title bar buttons (built 2026-12-10, §7.2): Scan QR Code,
-      Recognize Text, Copy Image, and Move to Trash by default; Pick
-      Color, Pin to Screen, Compare, Slideshow, and Full Screen besides,
-      each shown or hidden in Settings → Appearance → Title Bar. Buttons
-      a narrow window has no room for are hidden and stay in the ⋯ menu.
-      Checked on Windows at full width, about 690 px, and 500 px, and with
-      the switches; macOS and Linux are on the check lists.
+- [x] Customize Title Bar (built 2026-12-10, §7.2): every title bar button
+      but the ⋯ menu can be added from a shelf of 41 tools, reordered,
+      moved across the title, or removed, by dragging or from the
+      keyboard; Settings → Appearance, the ⋯ menu, and the palette open
+      it. Buttons a narrow window has no room for hide, nearest the title
+      first; the ⋯ menu lists every tool the bar lacks or hides, each with
+      its icon, under its group's heading, and scrolls when taller than
+      the window. Checked on Windows; macOS and Linux are on the check
+      lists.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through

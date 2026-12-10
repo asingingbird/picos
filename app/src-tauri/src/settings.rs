@@ -64,6 +64,14 @@ pub enum CanvasColor {
     Checkerboard,
 }
 
+/// The title bar's buttons by action ID, in order, on each side of the
+/// title (`app/src/lib/title-bar.ts` knows the IDs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TitleBar {
+    pub leading: Vec<String>,
+    pub trailing: Vec<String>,
+}
+
 /// Mirrors `Settings` in `app/src/lib/ipc/api.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,9 +89,8 @@ pub struct Settings {
     pub inspector: bool,
     /// Shortcut overrides by action ID: one chord, or `None` for none.
     pub shortcuts: BTreeMap<String, Option<String>>,
-    /// The title bar's optional buttons by action ID; `None` shows the
-    /// default ones (`app/src/lib/title-bar.ts`).
-    pub title_bar: Option<Vec<String>>,
+    /// The title bar's buttons; `None` shows the default ones.
+    pub title_bar: Option<TitleBar>,
 }
 
 impl Default for Settings {
@@ -127,7 +134,7 @@ impl Settings {
                 .get("shortcuts")
                 .and_then(Value::as_object)
                 .map_or(defaults.shortcuts, shortcut_overrides),
-            title_bar: fields.get("titleBar").and_then(title_bar_buttons),
+            title_bar: fields.get("titleBar").and_then(title_bar),
         }
     }
 }
@@ -172,15 +179,29 @@ fn shortcut_overrides(fields: &Map<String, Value>) -> BTreeMap<String, Option<St
         .collect()
 }
 
-/// The strings of a list, once each; anything but a list is none.
-fn title_bar_buttons(value: &Value) -> Option<Vec<String>> {
-    let mut ids: Vec<String> = Vec::new();
-    for id in value.as_array()?.iter().filter_map(Value::as_str) {
-        if !ids.iter().any(|seen| seen == id) {
-            ids.push(id.to_owned());
+/// Each side's string IDs, each ID once across both; anything but an
+/// object is none.
+fn title_bar(value: &Value) -> Option<TitleBar> {
+    let fields = value.as_object()?;
+    let mut seen: Vec<&str> = Vec::new();
+    let mut side = |name: &str| -> Vec<String> {
+        let ids = fields
+            .get(name)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let mut kept = Vec::new();
+        for id in ids.filter_map(Value::as_str) {
+            if !seen.contains(&id) {
+                seen.push(id);
+                kept.push(id.to_owned());
+            }
         }
-    }
-    Some(ids)
+        kept
+    };
+    let leading = side("leading");
+    let trailing = side("trailing");
+    Some(TitleBar { leading, trailing })
 }
 
 /// The settings file and the copy kept when it could not be read.
@@ -311,7 +332,7 @@ mod tests {
             "filmstrip": "false",
             "inspector": true,
             "shortcuts": { "next": "ArrowRight", "rotate": null, "zoom": 5 },
-            "titleBar": ["copyImage", 3, "trash", "copyImage"],
+            "titleBar": { "leading": ["open", 3, "copyImage"], "trailing": ["copyImage", "info"] },
         }));
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.accent, Accent::Blue);
@@ -330,11 +351,14 @@ mod tests {
         );
         assert_eq!(
             settings.title_bar,
-            Some(vec!["copyImage".to_owned(), "trash".to_owned()])
+            Some(TitleBar {
+                leading: vec!["open".to_owned(), "copyImage".to_owned()],
+                trailing: vec!["info".to_owned()],
+            })
         );
 
         let low = from_json(
-            json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [], "titleBar": "trash" }),
+            json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [], "titleBar": ["trash"] }),
         );
         assert_eq!(low.ui_scale, 0.9);
         assert_eq!(low.slideshow_seconds, 2);
@@ -386,7 +410,10 @@ mod tests {
             filmstrip: false,
             inspector: true,
             shortcuts: BTreeMap::from([("next".to_owned(), None)]),
-            title_bar: Some(vec!["pin".to_owned()]),
+            title_bar: Some(TitleBar {
+                leading: vec!["pin".to_owned()],
+                trailing: Vec::new(),
+            }),
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load(), settings);

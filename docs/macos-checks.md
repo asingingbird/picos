@@ -41,7 +41,7 @@ Screenshots are saved in the profile's `screenshots` folder when
 | Check | Expected | Record in |
 |---|---|---|
 | With a second display at another scale (the Retina panel and an external 1× screen): take a screenshot and drag an area on each display | Each overlay lies exactly over its display and shows the frozen screen without picos; the saved PNG has that display's own pixels | ROADMAP.md, P4, overlay item; DESIGN.md §6.5, "Coordinates" |
-| ⌘K → "Create QR Code…": Wi-Fi with a password, Export PNG; point the iPhone camera at the file on screen | The iPhone offers to join that network | ROADMAP.md, P4, QR item |
+| ⌘K → "Create QR Code": Wi-Fi with a password, Export PNG; point the iPhone camera at the file on screen | The iPhone offers to join that network | ROADMAP.md, P4, QR item |
 
 ## P5 features
 
@@ -51,8 +51,8 @@ The download goes to the profile's `data/models` folder. OCR needs macOS
 | Check | Expected | Record in |
 |---|---|---|
 | With the OCR layer on: pinch to zoom on the trackpad | The outlines and the text stay on the lines while zooming | ROADMAP.md, P5, OCR item; DESIGN.md §6.9, "Output" |
-| The Intel build (x86_64; under Rosetta on Apple Silicon): ⌘K, the ⋯ menu, ⌘, → General and Shortcuts | No "Recognize Text" or "Upscale with AI…" anywhere, and no Text recognition or AI upscale rows | DESIGN.md §6.8, "Runtime" |
-| Two 24 MP photos: ⌘K → "Compare…"; in each mode pinch on the trackpad over the images, two-finger scroll, ⌘ + two-finger scroll | Both images zoom together around the fingers and pan together, smoothly, with the full-resolution originals swapped in past the display size (the swipe divider passed) | DESIGN.md §6.10, "Compare" |
+| The Intel build (x86_64; under Rosetta on Apple Silicon): ⌘K, the ⋯ menu, ⌘, → General and Shortcuts | No "Recognize Text" or "Upscale with AI" anywhere, and no Text recognition or AI upscale rows | DESIGN.md §6.8, "Runtime" |
+| Two 24 MP photos: ⌘K → "Compare"; in each mode pinch on the trackpad over the images, two-finger scroll, ⌘ + two-finger scroll | Both images zoom together around the fingers and pan together, smoothly, with the full-resolution originals swapped in past the display size (the swipe divider passed) | DESIGN.md §6.10, "Compare" |
 | iPhone HEICs (Camera → Formats → High Efficiency): a Portrait-mode photo, a Live Photo's HEIC, one with a transparent background exported from Photos | Each opens upright, Display P3, 8 bits, colors as in Preview; record the size picos shows against Preview's (the `clap` crop) | DESIGN.md §6.1, format table (HEIC row) |
 
 ## P6: downloaded DMGs
@@ -71,7 +71,7 @@ app, from the Safari-downloaded `x64` DMG of
 
 | Check | Expected | Record in |
 |---|---|---|
-| With an image open, the title bar at the default size, then the window dragged down to its narrowest; then Settings → Appearance → Title Bar: turn Full Screen on and Move to Trash off | Scan QR Code and Recognize Text follow the screenshot button (on Apple Silicon with macOS 14 or later; Recognize Text is absent on an Intel Mac), Copy Image and Move to Trash come before the search button; narrowing hides them, the last first, and none overlaps the traffic lights or the title; the switches change the bar at once and survive a relaunch | DESIGN.md §7.2, "Optional buttons" |
+| With an image open, the title bar at the default size, then the window dragged down to its narrowest, then ⋯; then a short window and ⋯ again. Then ⋯ → Customize Title Bar: drag Pin to Screen from the shelf to the right of the title, drag Open across the title, drag Info off the bar, ⌥→ on a button, ⌫ on another, Restore Defaults | By default Open, Take Screenshot, Scan QR Code, and Recognize Text sit left of the title (Recognize Text on Apple Silicon with macOS 14 or later only) and Copy Image, Move to Trash, Search, Edit, and Info right of it; narrowing hides the buttons nearest the title first, and none overlaps the traffic lights or the title. The ⋯ menu lists the hidden buttons too, each with its icon under its group's heading (File, Browse, View, Edit, Tools, Window); in a short window it ends at the window's bottom and scrolls with two fingers and the arrow keys. In the sheet an accent line shows where a dragged tool lands; every change shows in the window's bar at once and survives a relaunch; VoiceOver reads each move | DESIGN.md §7.2, "Customize Title Bar" |
 
 ## About sheet
 

@@ -1,53 +1,67 @@
-<script lang="ts">
+<script lang="ts" generics="Id extends string">
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
 
   import { drawsCaptionButtons, isMac } from '../platform';
   import CaptionButtons from './CaptionButtons.svelte';
 
+  type Side = 'leading' | 'trailing';
+
   interface Props {
     title: string;
     /** Secondary details after the title, e.g. dimensions and position. */
     detail?: string;
-    /** Controls at the leading edge, after the macOS traffic lights. */
-    leading?: Snippet;
-    /** Optional buttons after `leading`, as many as fit (`fitRow`). */
-    leadingExtras?: Snippet;
-    /** Optional buttons before `trailing`, as many as fit. */
-    trailingExtras?: Snippet;
-    /** Controls at the trailing edge, before the window buttons. */
-    trailing?: Snippet;
+    /** The tools at the leading edge, after the macOS traffic lights, as many as fit (`fitRow`). */
+    leading: readonly Id[];
+    /** The tools before `end`, as many as fit. */
+    trailing: readonly Id[];
+    /** Draws one tool's button: one element per tool. */
+    button: Snippet<[Id]>;
+    /** The fixed control at the trailing edge, before the window buttons. */
+    end?: Snippet;
+    /** The tools a narrow window has no room for, as they change. */
+    hidden?: Id[];
   }
 
-  let { title, detail, leading, leadingExtras, trailingExtras, trailing }: Props = $props();
+  let { title, detail, leading, trailing, button, end, hidden = $bindable([]) }: Props = $props();
+
+  /** Each row's hidden tools; null until it first fits, so a bar shown again always reports. */
+  const hiddenOn: Record<Side, Id[] | null> = { leading: null, trailing: null };
 
   /**
-   * Hides the buttons a row of extras has no room for. The row takes what
-   * its side has left once the title has its width, and wraps the rest onto
-   * lines below; those, and a lone button wider than the row, are hidden, so
-   * they are neither seen nor reached with Tab. The ⋯ menu and the palette
-   * still offer them.
+   * Hides the buttons a row has no room for, those nearest the title first:
+   * the row takes what its side has left once the title has its width, and
+   * holds as many of its square buttons as fit. Hidden buttons are neither
+   * seen nor reached with Tab; the ⋯ menu offers them instead (`hidden`).
    */
-  const fitRow: Attachment<HTMLElement> = (row) => {
-    const fit = () => {
-      const top = row.firstElementChild instanceof HTMLElement ? row.firstElementChild.offsetTop : 0;
-      for (const button of row.children) {
-        if (!(button instanceof HTMLElement)) continue;
-        const outside =
-          button.offsetTop > top || button.offsetLeft < 0 || button.offsetLeft + button.offsetWidth > row.clientWidth;
-        button.style.visibility = outside ? 'hidden' : '';
-      }
+  function fitRow(side: Side): Attachment<HTMLElement> {
+    return (row) => {
+      const fit = () => {
+        const ids = side === 'leading' ? leading : trailing;
+        const buttons = [...row.children].filter((child) => child instanceof HTMLElement);
+        const size = row.clientHeight;
+        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+        const room = Math.floor((row.clientWidth + gap) / (size + gap));
+        const count = Math.max(0, buttons.length - room);
+        // The leading row hides from its end, the trailing one from its start: both nearest the title.
+        const hide = (index: number) => (side === 'leading' ? index >= buttons.length - count : index < count);
+        buttons.forEach((element, index) => (element.style.display = hide(index) ? 'none' : ''));
+        const now = ids.filter((_, index) => hide(index));
+        if (hiddenOn[side] !== null && now.join() === hiddenOn[side].join()) return;
+        hiddenOn[side] = now;
+        hidden = [...(hiddenOn.leading ?? []), ...(hiddenOn.trailing ?? [])];
+      };
+      const resized = new ResizeObserver(fit);
+      const changed = new MutationObserver(fit);
+      resized.observe(row);
+      changed.observe(row, { childList: true });
+      fit();
+      return () => {
+        resized.disconnect();
+        changed.disconnect();
+      };
     };
-    const resized = new ResizeObserver(fit);
-    const changed = new MutationObserver(fit);
-    resized.observe(row);
-    changed.observe(row, { childList: true });
-    fit();
-    return () => {
-      resized.disconnect();
-      changed.disconnect();
-    };
-  };
+  }
 </script>
 
 <!-- Every non-interactive part carries the drag attribute: Tauri only
@@ -55,8 +69,9 @@
      in full screen, where macOS hides the traffic lights too. -->
 <header class="titlebar" class:mac={isMac} data-tauri-drag-region>
   <div class="side leading" data-tauri-drag-region>
-    {@render leading?.()}
-    <div class="extras" data-tauri-drag-region {@attach fitRow}>{@render leadingExtras?.()}</div>
+    <div class="tools" data-tauri-drag-region {@attach fitRow('leading')}>
+      {#each leading as id (id)}{@render button(id)}{/each}
+    </div>
   </div>
   <div class="title" data-tauri-drag-region>
     <span class="name" data-tauri-drag-region>{title}</span>
@@ -66,8 +81,10 @@
   </div>
   <div class="side trailing" data-tauri-drag-region>
     <div class="actions" data-tauri-drag-region>
-      <div class="extras" data-tauri-drag-region {@attach fitRow}>{@render trailingExtras?.()}</div>
-      {@render trailing?.()}
+      <div class="tools end" data-tauri-drag-region {@attach fitRow('trailing')}>
+        {#each trailing as id (id)}{@render button(id)}{/each}
+      </div>
+      {@render end?.()}
     </div>
     {#if drawsCaptionButtons}<CaptionButtons />{/if}
   </div>
@@ -119,13 +136,10 @@
   }
 
   /* The room a side has left, never more: size containment keeps the
-     buttons from widening the side, so the title keeps its width first.
-     Positioned, so the buttons' offsets are measured from the row. */
-  .extras {
-    position: relative;
+     buttons from widening the side, so the title keeps its width first. */
+  .tools {
     display: flex;
     flex: 1 1 0;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
@@ -133,7 +147,7 @@
     contain: inline-size;
   }
 
-  .trailing .extras {
+  .tools.end {
     justify-content: flex-end;
   }
 

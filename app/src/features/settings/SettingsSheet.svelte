@@ -15,9 +15,11 @@
   interface Props {
     open: boolean;
     tab: SettingsTab;
+    /** Opens Customize Title Bar from the Appearance tab. */
+    oncustomize: () => void;
   }
 
-  let { open = $bindable(false), tab = $bindable('general') }: Props = $props();
+  let { open = $bindable(false), tab = $bindable('general'), oncustomize }: Props = $props();
 
   const TABS = [
     { value: 'general', label: 'settings.tab.general', icon: Settings2 },
@@ -64,7 +66,7 @@
       {#if tab === 'general'}<GeneralTab />{/if}
     </Tabs.Content>
     <Tabs.Content value="appearance" class="settings-panel" tabindex={-1}>
-      {#if tab === 'appearance'}<AppearanceTab />{/if}
+      {#if tab === 'appearance'}<AppearanceTab {oncustomize} />{/if}
     </Tabs.Content>
     <Tabs.Content value="shortcuts" class="settings-panel" tabindex={-1}>
       {#if tab === 'shortcuts'}<ShortcutsTab />{/if}

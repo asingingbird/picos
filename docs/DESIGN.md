@@ -757,7 +757,7 @@ sequenceDiagram
   unloaded, and Windows cannot delete a library in use, so once it has
   loaded in this run, Delete removes the models now and the runtime at the
   next launch.
-- **Upscale with AI…** (the palette and the ⋯ menu, where OCR is offered)
+- **Upscale with AI** (the palette and the ⋯ menu, where OCR is offered)
   opens a sheet: the model (Fast or Quality), the scale (2× or 4×), the size
   it makes (refused, with Start off, past the limits Resize refuses), and,
   when the model or the runtime is missing, the download's size. Start asks
@@ -859,18 +859,18 @@ sequenceDiagram
 
 | Feature | Design |
 |---|---|
-| Eyedropper and palette | *Pick Color* reads pixels of the image as it shows, in sRGB as the viewer shows them; *Pick Color from Screen* reads a pixel of the frozen frame (§6.5). Either copies as HEX, RGB, or HSL. *Extract Palette…* reduces the image to 5–12 colors by median cut, copied as text or exported as an image strip (below). |
+| Eyedropper and palette | *Pick Color* reads pixels of the image as it shows, in sRGB as the viewer shows them; *Pick Color from Screen* reads a pixel of the frozen frame (§6.5). Either copies as HEX, RGB, or HSL. *Extract Palette* reduces the image to 5–12 colors by median cut, copied as text or exported as an image strip (below). |
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
-| Batch | *Batch Convert…* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
+| Batch | *Batch Convert* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
 | Watermark | *Add Watermark* draws a line of text or an image in a corner, in the center, or tiled across the image, at an opacity and a size relative to the image. Stored as an `Op` whose every length is a share of the image, so it stays adjustable until export and previews on a screen-sized copy (below). |
-| Image→PDF | *Make PDF…* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
-| Metadata scrub | *Remove Metadata…* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
+| Image→PDF | *Make PDF* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
+| Metadata scrub | *Remove Metadata* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
 | Light adjustments | Exposure, contrast, saturation, temperature, and tint, previewed in Rust on a screen-sized proxy with the code export uses (below). |
 
 #### Eyedropper and palette
 
 *Pick Color* (`Shift+I`; the palette and the ⋯ menu's Tools group) and
-*Extract Palette…* (no default key) are available when an image is open,
+*Extract Palette* (no default key) are available when an image is open,
 in edit mode too, and no edit tool or compare is; *Pick Color from
 Screen* (no default key) is available with or without an image. Photoshop
 and Figma pick colors with `I`, which is the info panel's key here;
@@ -943,12 +943,12 @@ from the image as it shows, edits included; the UI is
   `#C83D28`, (200, 61, 40), as Digital Color Meter reads it in sRGB; before,
   it was the display's (165, 67, 41) (n = 1). Saved screenshots still carry
   no profile, while macOS's own embed the display's.
-- **Palette.** Extract Palette… opens a sheet with the image's main colors
+- **Palette.** Extract Palette opens a sheet with the image's main colors
   as swatches, ordered by how much of the image each stands for, each with
   its hex below and its share in its tooltip; a click copies the hex. A
   slider sets the count, 5 to 12 (6 at first); an image with fewer
   colors gives fewer swatches, and the sheet says so. Copy All copies one
-  `#RRGGBB` per line in the sheet's order. Export Strip… offers
+  `#RRGGBB` per line in the sheet's order. Export Strip offers
   `<name>-palette.png` (`<name>-调色板.png` in Chinese) beside the image
   and writes the swatches side by side, 120 × 120 pixels each, as a PNG
   (`write_image_file`, §6.2).
@@ -972,7 +972,7 @@ from the image as it shows, edits included; the UI is
 
 #### Compare
 
-*Compare…* (the palette and the ⋯ menu's View group; no default key) is
+*Compare* (the palette and the ⋯ menu's View group; no default key) is
 available when an image is open, its folder has another image, and edit
 mode, the tools, and the slideshow are off. It takes over the canvas area,
 over the viewer, which stays mounted beneath and is not changed: `Esc` or
@@ -986,7 +986,7 @@ image in the folder, or the previous one for the last.
 - **Controls.** A floating bar at the top, styled like the HUD, holds the
   mode (Side by Side, Swipe, Onion Skin), the two file names with Swap
   between them, and Done. The second name opens the picker: the folder's
-  thumbnails, and Choose File…, the open dialog for any supported file. A
+  thumbnails, and Choose File, the open dialog for any supported file. A
   thumbnail in the filmstrip picks it too. A pill at the bottom holds zoom
   out, the zoom level (fit or 100 %), zoom in, and fit or fill; `+`, `−`,
   `0`, and `1` work as in the viewer. While compare is on, only its zoom,
@@ -1029,7 +1029,7 @@ image in the folder, or the previous one for the last.
 
 #### Batch
 
-*Batch Convert…* (the palette and the ⋯ menu's Tools group; no default
+*Batch Convert* (the palette and the ⋯ menu's Tools group; no default
 key) is available when a folder is open and edit mode is off. Its sheet
 works on the files as they are on disk; edits made in picos are not
 applied, which the sheet says. The plan is `picos_core::batch`; the job is
@@ -1063,7 +1063,7 @@ applied, which the sheet says. The plan is `picos_core::batch`; the job is
   1 to 9, or a character the file system refuses (on Windows `<>:"/\|?*`
   and control characters, elsewhere `/`) shows why in place of the preview.
 - **Folder.** Results go to a new folder `picos-batch` beside the files
-  unless Choose… picks another; a run makes it.
+  unless Choose picks another; a run makes it.
 - **Preview.** A table of each file, its result's name, and its size, from
   the headers alone (`batch_plan`; header facts are kept while a file's
   length and modification time stay the same, so typing in the pattern
@@ -1148,7 +1148,7 @@ edited so far, entering edit mode first if needed.
   letters themselves. The shadow is an SVG `feDropShadow` 0.03 em down,
   blurred with a standard deviation of 0.04 em, 50 % opaque: black under
   text whose luma is at least half, white under darker text.
-- **Image marks: read once, kept in memory.** Choose Image… opens the
+- **Image marks: read once, kept in memory.** Choose Image opens the
   open dialog, and `watermark_image` decodes the file as the viewer does
   (orientation applied), as 8-bit RGBA scaled down to fit 4,096 × 4,096
   if larger, and keeps it in memory under a BLAKE3 hash of its size and
@@ -1185,7 +1185,7 @@ edited so far, entering edit mode first if needed.
   field, the weight (Regular, Bold), the color (white, black, gray
   `#8E8E93`, red `#FF3B30`, blue `#007AFF`, or any other from the color
   picker, §7.4), and Shadow; for an image, its name and
-  Choose Image…; Opacity; a position picker (a small frame with a spot at
+  Choose Image; Opacity; a position picker (a small frame with a spot at
   each corner and the center, and Tiled); Size; and Margin for a corner,
   or Angle and Spacing for tiles. It opens with "© " and the year in
   white with a shadow, bottom right, previewed at once. Text that is
@@ -1210,14 +1210,14 @@ edited so far, entering edit mode first if needed.
 
 #### Image→PDF
 
-*Make PDF…* (the palette and the ⋯ menu's Tools group; no default key) is
+*Make PDF* (the palette and the ⋯ menu's Tools group; no default key) is
 available when an image is open and no edit tool is. Its sheet starts with
 the image showing; Add Images from This Folder adds others, one at a time
 or all at once, and each row moves up or down with its buttons or by
 dragging its grip, or goes with Remove. Clicking a row shows its page in
 the preview: the paper, the margins as a dashed line, and the image's
 thumbnail where it goes, with the page's number and size (millimetres;
-inches for US paper), and the footer counts the pages. Export… offers
+inches for US paper), and the footer counts the pages. Export offers
 `<first image's name>.pdf` beside the first image. A toast then names the
 file and offers Show in Finder (Explorer, Folder): `pdf_reveal` shows the
 PDF made last, so the UI never passes a path to reveal (§8.2). The PDF
@@ -1279,7 +1279,7 @@ harder to tell).
 
 #### Remove Metadata
 
-*Remove Metadata…* (the palette and the ⋯ menu's File group; no default
+*Remove Metadata* (the palette and the ⋯ menu's File group; no default
 key) is available when an image is open and edit mode is off. Its sheet
 reads the file (`scrub_report`) and lists what it holds, each marked
 Removed or Kept: the location first, highlighted, in decimal degrees
@@ -1288,7 +1288,7 @@ software from EXIF; EXIF as a whole; XMP; IPTC; each comment; data after
 the image; other blocks picos does not name; the color profile by its
 description; and the orientation in words. Two switches, Keep Color
 Profile and Keep Orientation, both on, decide the last two (each is
-dimmed when the file has no such thing). Save Copy… offers
+dimmed when the file has no such thing). Save Copy offers
 `name-clean.ext` beside the original (`name-已清理.ext` in Chinese), writes
 it, and opens it. Remove from Original asks first, replaces the file, and
 opens it again, so the info panel describes the new version. A file with
@@ -1442,29 +1442,44 @@ edit mode first if needed.
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-The title bar holds Open (▭) and Take Screenshot (⊡, §6.5) at the leading
-edge and, at the trailing edge, the command palette (⌕), the edit toggle
-(✎, §6.2), the info panel toggle (ⓘ), and the ⋯ menu with the remaining
-actions; the HUD carries previous, zoom, fit or fill, rotate, and next. In
-full screen the title bar, the filmstrip, and the info panel step aside
-(§6.1, item 10).
+By default the title bar holds Open (▭), Take Screenshot (⊡, §6.5), Scan
+QR Code in Image, and Recognize Text at the leading edge and, at the
+trailing edge, Copy Image, Move to Trash, the command palette (⌕), the edit
+toggle (✎, §6.2), and the info panel toggle (ⓘ), then the ⋯ menu; the HUD
+carries previous, zoom, fit or fill, rotate, and next. In full screen the
+title bar, the filmstrip, and the info panel step aside (§6.1, item 10).
 
-**Optional buttons** (owner, 2026-12-10) follow Take Screenshot or come
-before the palette button, each shown or hidden in Settings → Appearance →
-Title Bar (`lib/title-bar.ts`; stored as `titleBar`, a list of action IDs,
-null for the defaults):
+**Customize Title Bar** (owner, 2026-12-10; Settings → Appearance, the ⋯
+menu, and the palette) arranges every button but the ⋯ menu, as macOS's
+Customize Toolbar does. The sheet shows the bar as it will look, the title
+in the middle, and below it a shelf of the tools the bar does not hold: 41
+actions that work as buttons (`BAR_TOOLS` in `lib/title-bar.ts`: file
+actions, view toggles, rotate and flip, the edit tools, the extras, the
+palette, Settings), less those this system lacks. A tool is dragged from
+the shelf onto either side of the title, along the bar, or off it to
+remove it; the buttons stay put while an accent line shows where it will
+land, and where it is let go decides (Chromium sends pointer moves once a
+frame). Clicking a shelf tool adds it at the end of the leading side. From
+the keyboard the arrow keys
+move between buttons, Alt (⌥) with an arrow moves one, crossing the title
+at a side's inner end, and Delete (⌫ on a Mac) removes one; a live region
+says what changed. Changes apply at once; Restore Defaults returns to the
+bar above. Dragging uses pointer events, since Tauri's file drop takes
+HTML drag and drop on Windows. The setting is `titleBar`: the action IDs
+of each side in order (`leading`, `trailing`), null for the defaults.
 
-| Side | Buttons, in order | Shown by default |
-|---|---|---|
-| Leading | Scan QR Code in Image, Recognize Text (only where OCR exists, §6.9), Pick Color, Pin to Screen | Scan QR Code, Recognize Text |
-| Trailing | Copy Image, Move to Trash, Compare, Slideshow, Full Screen | Copy Image, Move to Trash |
-
-Each runs its action as the ⋯ menu does, disabled when the action is
-unavailable; those that toggle (Pick Color, Compare, Slideshow, Full
-Screen) show as pressed while on. The title keeps its width first: each
-side's buttons get what the side has left, and the ones that do not fit
-are hidden, last first, so they are neither seen nor reached with Tab.
-Every one of them stays in the ⋯ menu and the palette.
+Each button runs its action as the ⋯ menu does and is disabled when the
+action is unavailable, except Open, Take Screenshot, the palette, Info, and
+Edit, which keep the states they had as fixed buttons; toggles (Edit, Info,
+Filmstrip, Pick Color, Compare, Slideshow, Full Screen) show as pressed
+while on. The title keeps its width first: each side's buttons get what the
+side has left, and those that do not fit are hidden, nearest the title
+first, so they are neither seen nor reached with Tab. The ⋯ menu lists
+every tool the bar does not hold or a narrow window hides, each with the
+icon its button has (menu-only actions have their own), in one list under
+a heading per group (File, Browse, View, Edit, Tools, Window); when it is
+taller than the room below the bar it ends at the window's bottom and
+scrolls. The palette lists every action.
 
 Right-click does nothing in picos for now (owner, 2026-12-09), leaving it
 free for a use of its own later. The webview's page menu (Back, Reload,
@@ -1765,6 +1780,10 @@ All user-visible strings live in message catalogs from the first commit, so
 adding a language is translation work only. picos ships in English and
 Simplified Chinese (decided, §13).
 
+Commands and buttons are named without the ellipsis macOS menus add to a
+command that asks for more ("Export", not "Export…"; owner, 2026-12-10).
+Messages about work in progress keep theirs ("Recognizing text…").
+
 ## 8. Non-functional requirements
 
 ### 8.1 Performance budgets
@@ -1868,7 +1887,7 @@ is still to be measured.
   launch (a card, "Check for updates automatically?"); when allowed, each
   launch fetches the latest release's `latest.json` from GitHub 4 s after
   start (10 s timeout, failures silent) and, if its version is newer, shows
-  a toast. Settings → General turns it on or off; ⌘K → "Check for Updates…"
+  a toast. Settings → General turns it on or off; ⌘K → "Check for Updates"
   checks at once and says when picos is up to date or GitHub could not be
   reached.
 - Logs stay on the local disk; the user can attach them to a GitHub issue.

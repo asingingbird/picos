@@ -2,11 +2,16 @@
   import { Ellipsis } from '@lucide/svelte';
   import { DropdownMenu, Tooltip } from 'bits-ui';
 
+  import { TOOL_ICONS } from '../../lib/chrome/tool-icons';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import type { ActionId } from '../../lib/shortcuts';
   import type { PaletteItem } from './types';
 
-  /** The title bar's ⋯ menu: the same actions as the palette, grouped. */
+  /**
+   * The title bar's ⋯ menu: the actions the bar and the HUD do not show,
+   * one list under a heading per group, scrolling when the window is short.
+   */
   let { items, open = $bindable(false) }: { items: PaletteItem[]; open?: boolean } = $props();
 
   const groups = $derived.by(() => {
@@ -16,7 +21,7 @@
       if (group) group.push(item);
       else byGroup.set(item.group, [item]);
     }
-    return [...byGroup.values()];
+    return [...byGroup].map(([name, members]) => ({ name, items: members }));
   });
 </script>
 
@@ -37,14 +42,19 @@
   </Tooltip.Root>
   <DropdownMenu.Portal>
     <DropdownMenu.Content class="menu" align="end" sideOffset={6}>
-      {#each groups as group, index (index)}
+      {#each groups as group, index (group.name)}
         {#if index > 0}<DropdownMenu.Separator class="menu-separator" />{/if}
-        {#each group as item (item.id)}
-          <DropdownMenu.Item class="menu-item" disabled={item.disabled} onSelect={item.run}>
-            <span>{item.label}</span>
-            {#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
-          </DropdownMenu.Item>
-        {/each}
+        <DropdownMenu.Group>
+          <DropdownMenu.GroupHeading class="menu-heading">{group.name}</DropdownMenu.GroupHeading>
+          {#each group.items as item (item.id)}
+            {@const Icon = TOOL_ICONS[item.id as ActionId]}
+            <DropdownMenu.Item class="menu-item" disabled={item.disabled} onSelect={item.run}>
+              {#if Icon}<Icon size={16} strokeWidth={1.5} />{/if}
+              <span>{item.label}</span>
+              {#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
+            </DropdownMenu.Item>
+          {/each}
+        </DropdownMenu.Group>
       {/each}
     </DropdownMenu.Content>
   </DropdownMenu.Portal>
@@ -77,9 +87,13 @@
     color: var(--text);
   }
 
+  /* No taller than the room the window leaves; the rest scrolls. */
   :global(.menu) {
     z-index: 90;
     min-width: 220px;
+    max-height: var(--bits-dropdown-menu-content-available-height);
+    overflow-y: auto;
+    scrollbar-width: thin;
     padding: var(--space-1);
     border: 1px solid var(--border);
     border-radius: var(--radius-popover);
@@ -87,6 +101,12 @@
     box-shadow: var(--shadow-floating);
     outline: none;
     animation: menu-in var(--duration-medium) var(--ease);
+  }
+
+  :global(.menu-heading) {
+    padding: var(--space-1) var(--space-2) 2px;
+    color: var(--text-secondary);
+    font: var(--text-caption);
   }
 
   @keyframes menu-in {
@@ -98,7 +118,7 @@
   :global(.menu-item) {
     display: flex;
     align-items: center;
-    gap: var(--space-6);
+    gap: var(--space-2);
     height: calc(var(--control-height) - var(--space-1));
     padding: 0 var(--space-2);
     border-radius: calc(var(--radius-control) - 2px);
@@ -117,8 +137,13 @@
     color: var(--text-tertiary);
   }
 
+  :global(.menu-item > svg) {
+    flex: none;
+  }
+
   :global(.menu-item kbd) {
     margin-left: auto;
+    padding-left: var(--space-6);
     color: var(--text-secondary);
   }
 

@@ -39,6 +39,7 @@ export type ActionId =
   | 'commandPalette'
   | 'settings'
   | 'shortcuts'
+  | 'customizeTitleBar'
   | 'about'
   | 'checkUpdates'
   | 'edit'
@@ -149,6 +150,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'commandPalette', label: 'action.commandPalette', group: 'window', keys: ['Mod+K'] },
   { id: 'settings', label: 'action.settings', group: 'window', keys: ['Mod+,'] },
   { id: 'shortcuts', label: 'action.shortcuts', group: 'window', keys: ['?'] },
+  { id: 'customizeTitleBar', label: 'action.customizeTitleBar', group: 'window', keys: [] },
   { id: 'about', label: 'action.about', group: 'window', keys: [] },
   { id: 'checkUpdates', label: 'action.checkUpdates', group: 'window', keys: [] },
 ];
