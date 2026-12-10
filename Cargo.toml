@@ -50,7 +50,7 @@ jxl-oxide = { version = "0.12.6", default-features = false, features = ["rayon",
 kamadak-exif = "0.6.2"
 # The PDF objects printpdf builds, written with the header version and
 # I/O errors picos needs (DESIGN.md §6.10): printpdf's own version.
-lopdf = { version = "0.47", default-features = false }
+lopdf = { version = "0.48", default-features = false }
 lru = "0.19"
 # Converts a picked color or a palette from the image's color profile to
 # sRGB (DESIGN.md §6.10), and lossy JPEG XL pixels from linear sRGB into
