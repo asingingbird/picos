@@ -107,3 +107,20 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2.1.5
         with:
           arguments: --all-features --locked
+
+  # bun.lock must not name a registry (DESIGN.md §10.5). Bun records the full
+  # download URL of every package that came from a registry other than
+  # registry.npmjs.org, such as a mirror in ~/.npmrc, and every install from
+  # the lockfile, Dependabot's included, then downloads from that mirror.
+  lockfile:
+    name: bun.lock registry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check bun.lock records no download URLs
+        run: |
+          if grep -n -m 3 -E '"https?://' bun.lock; then
+            echo "::error file=bun.lock::bun.lock records download URLs; change dependencies against registry.npmjs.org (CONTRIBUTING.md, Dependencies)"
+            exit 1
+          fi

@@ -1787,7 +1787,7 @@ scripts:
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, and a `notices` job regenerates the third-party notices and fails when the committed file differs (§10.5). |
+| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, a `notices` job regenerates the third-party notices and fails when the committed file differs, and a `lockfile` job fails when `bun.lock` records a download URL (§10.5). |
 | `e2e.yml` | Push to `main`, pull requests, nightly (03:17 UTC), manual | WebdriverIO end-to-end tests on the three OSes (Linux under Xvfb); uploads `target/e2e/logs` on failure |
 | `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
@@ -1885,6 +1885,14 @@ notice) ships inside the app's About window.
   (`bun.lock`), and GitHub Actions. Minor and patch updates come as one
   pull request per ecosystem, majors one by one. It leaves `xcap` alone
   (the patched copy in `vendor/xcap`) and TypeScript majors (§10.1).
+- **`bun.lock` names no registry.** Bun writes an empty URL for a package
+  from registry.npmjs.org and the full download URL for one from any other
+  registry, mirrors included, so a lockfile written through a mirror sends
+  every install to that mirror. Tencent's mirror refused Dependabot's
+  first Bun run with HTTP 567 (2026-12-10). The `lockfile` job in `ci.yml`
+  fails when `bun.lock` records a URL; CONTRIBUTING.md says how to change
+  dependencies from behind a mirror, and installs from the lockfile still
+  use the mirror set in `~/.npmrc`.
 - **cargo-deny** (`deny.toml`, the `cargo-deny` job in `ci.yml`, cargo-deny
   0.22.2 through `EmbarkStudios/cargo-deny-action` v2.1.5) checks the
   graph of the four release targets with all features. Vulnerabilities,

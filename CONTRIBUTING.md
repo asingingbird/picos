@@ -96,6 +96,12 @@ Match the code around you. In particular:
   in the root `Cargo.toml`, needs a license `deny.toml` allows (MIT,
   Apache-2.0, BSD, ISC, Zlib, and similar; never GPL or LGPL), and gets a
   row in DESIGN.md §11. Check that its latest version is the one you add.
+  A frontend package changes with `bun add`, `bun remove`, or `bun update`
+  against registry.npmjs.org: if your `~/.npmrc` or `bunfig.toml` sets a
+  mirror, add `--registry=https://registry.npmjs.org/` to the command.
+  Otherwise Bun writes the mirror's download URLs into `bun.lock`, for the
+  packages already there too, and CI's `lockfile` job fails.
+  `bun install --frozen-lockfile` can stay on your mirror.
 
 ## Documentation
 
