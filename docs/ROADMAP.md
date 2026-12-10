@@ -382,15 +382,15 @@ in `docs/perf/`.
       hardened runtime off, so Gatekeeper offers Open Anyway; the README and
       each release's notes give every system's first-open steps (§10.4).
       Opening a downloaded DMG is on the Mac list.
-- [ ] Updater: signing key generated, stored as a secret, backed up offline;
+- [x] Updater: signing key generated, stored as a secret, backed up offline;
       `latest.json` published by `release.yml`. Built 2026-12-10 (§10.4):
-      the key is in the `release` environment, `release.yml` signs every
-      updater bundle and its `manifest` job writes `latest.json`; picos
-      offers the update in a toast and installs it from a sheet. A signed
-      0.1.0 → 0.1.1 update ran on Windows from a local `latest.json`, and a
-      wrongly signed one was refused. Left: the owner's offline backup of
-      the key, a real release pair through `release.yml`, and the Mac and
-      Linux check lists.
+      the key is in the `release` environment and backed up offline by the
+      owner; `release.yml` signs every updater bundle and its `manifest`
+      job writes `latest.json`; picos offers the update in a toast and
+      installs it from a sheet. On Windows the published v0.1.1 updated
+      itself to the published v0.1.2 through GitHub, and a wrongly signed
+      download was refused. The Mac and Linux updates are on the check
+      lists.
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the components the app ships

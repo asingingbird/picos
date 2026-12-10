@@ -134,9 +134,10 @@ Same setup and throwaway profile; the download goes to the profile's
 
 ## P6 (built 2026-12-09 on Windows)
 
-These use the published releases: [v0.1.1](https://github.com/asingingbird/picos/releases/tag/v0.1.1)
-(published 2026-12-10) and, once published, v0.1.2. Download the DMGs
-with Safari, so they carry the quarantine mark a user's download has.
+These use the published releases [v0.1.1](https://github.com/asingingbird/picos/releases/tag/v0.1.1)
+and [v0.1.2](https://github.com/asingingbird/picos/releases/tag/v0.1.2), both published 2026-12-10.
+Download the DMGs with Safari, so they carry the quarantine mark a user's
+download has.
 
 | Check | Expected | Record in |
 |---|---|---|
@@ -175,13 +176,13 @@ own settings.
 
 ## Updater (P6, built 2026-12-10 on Windows)
 
-The test pair: v0.1.1 and v0.1.2, both from `release.yml` and signed with
-the updater key. Every signature in v0.1.1's `latest.json` was checked on
-Windows against the downloaded bundles with the app's public key (and a
-one-bit change fails each one); Windows updated itself from a local
-`latest.json` (DESIGN.md §10.4). Install **0.1.1** first and open it once
-(Open Anyway); do the update rows once **0.1.2** is published, the newest
-release on GitHub.
+The test pair: v0.1.1 and v0.1.2, both published from `release.yml` and
+signed with the updater key. Every signature in both releases' `latest.json`
+was checked on Windows against the downloaded bundles with the app's public
+key (and a one-bit change fails each one), and on Windows the installed
+0.1.1 updated itself to 0.1.2 through GitHub (DESIGN.md §10.4). Install
+**0.1.1** from its DMG and open it once (Open Anyway); 0.1.2 is the newest
+release, so 0.1.1 offers it at launch.
 
 Use a throwaway profile with update checks on, so nothing lands in the
 real one:
@@ -194,9 +195,9 @@ open -n --env PICOS_PROFILE_DIR="$P" /Applications/picos.app
 
 | Check | Expected | Record in |
 |---|---|---|
-| 0.1.1 from the `aarch64` DMG, before 0.1.2 is published: launch it; then ⌘K → "Check for Updates…"; then the same with Wi-Fi off | No toast at launch; "picos is up to date."; with Wi-Fi off, "Couldn't reach GitHub to check for updates." | DESIGN.md §8.3 |
-| After 0.1.2 is published: launch 0.1.1, wait for the toast (about 4 s), click Update, then Install Update | The sheet shows the download's progress (about 11 MB), then "Installing…"; picos closes and opens again as 0.1.2 (⌘K → About picos says 0.1.2). Record whether macOS asks for Open Anyway again for the replaced, ad hoc signed app, and whether any "might be able to collect detailed information" screen-capture prompt appears afterwards on the first screenshot | DESIGN.md §10.4, "Updates" (remove its **[to verify on a Mac]**) |
+| Launch 0.1.1, wait for the toast (about 4 s), click Update, then Install Update | The sheet shows the download's progress (about 11 MB), then "Installing…"; picos closes and opens again as 0.1.2 (⌘K → About picos says 0.1.2). Record whether macOS asks for Open Anyway again for the replaced, ad hoc signed app, and whether any "might be able to collect detailed information" screen-capture prompt appears afterwards on the first screenshot | DESIGN.md §10.4, "Updates" (remove the Mac from its **[to verify on a Mac and on Linux]**) |
 | The same with the `x64` DMG on an Intel Mac, or under Rosetta | The same, ending as 0.1.2 | DESIGN.md §10.4, "Updates" |
+| In the updated 0.1.2: ⌘K → "Check for Updates…"; then the same with Wi-Fi off | "picos is up to date."; with Wi-Fi off, "Couldn't reach GitHub to check for updates." | DESIGN.md §8.3 |
 | 0.1.1 in `/Applications` owned by root, dragged there by an administrator, run as a standard user: update as above | macOS asks for an administrator's password (`osascript … with administrator privileges`); after it the update installs; Cancel shows "picos isn't allowed to replace itself. Download the update from the release page instead." | DESIGN.md §10.4, "Updates" |
 | A build from `make run` while 0.1.2 is published: ⌘K → "Check for Updates…" | The toast offers View, which opens the release page; picos does not offer to install | DESIGN.md §10.4, "Updates" |
 

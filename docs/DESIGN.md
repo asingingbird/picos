@@ -1883,7 +1883,12 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     Start-menu shortcut were as before. A 0.1.2 whose signature belonged to
     another file was refused ("The download didn't match its signature")
     and nothing was installed. Up to date and server down gave their
-    messages. **[to verify on a Mac and on Linux]**: see the check lists.
+    messages. Then through GitHub: the published v0.1.1, installed per user
+    from its setup `.exe`, found the published v0.1.2 at launch; Update and
+    Install Update replaced it, and picos reopened as 0.1.2 (About says
+    0.1.2) with the uninstall entry, file associations and Start-menu
+    shortcut as before, and then reported itself up to date. **[to verify
+    on a Mac and on Linux]**: see the check lists.
   - **A copy not installed from a bundle** (`tauri dev`, `cargo run`, the
     binary of `--no-bundle`) carries no bundle type, so the toast offers
     **View**, which opens the release page, and picos never replaces it.
