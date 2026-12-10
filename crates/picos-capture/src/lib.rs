@@ -6,6 +6,10 @@
 //! pixels on Windows and X11, points on macOS. picos never assumes which:
 //! comparing a monitor's reported width with its captured image says, and
 //! every window is mapped into the pixels of the image it shows on.
+//!
+//! On macOS a capture holds the display's own values, which on a
+//! wide-gamut display are not sRGB, so each screen comes with its display's
+//! color profile.
 
 use image::RgbaImage;
 
@@ -52,6 +56,9 @@ pub struct Screen {
     pub scale_factor: f32,
     /// The monitor's pixels.
     pub image: RgbaImage,
+    /// The ICC profile of the color space `image`'s values are in: on macOS
+    /// the display's. `None` elsewhere, where the values are taken as sRGB.
+    pub icc_profile: Option<Vec<u8>>,
     /// The windows showing on it, frontmost first, in pixels of `image`.
     pub windows: Vec<Area>,
 }
@@ -148,14 +155,16 @@ pub fn capture(own: u32) -> Result<Vec<Screen>> {
                 units,
                 scale_factor: monitor.scale_factor().unwrap_or(1.0),
                 image,
+                icc_profile: display_profile(monitor),
                 windows,
             })
         })
         .collect()
 }
 
-/// The windows worth offering, frontmost first: shown, not minimized, not
-/// empty, and not `own`'s. A window xcap cannot fully describe is left out.
+/// The windows worth offering, frontmost first: apps' windows that are
+/// shown, not minimized, not empty, and not `own`'s. A window xcap cannot
+/// fully describe is left out.
 fn listed_windows(own: u32) -> Vec<Listed> {
     let Ok(all) = xcap::Window::all() else {
         // The overlay still captures regions and whole monitors without them.
@@ -164,7 +173,18 @@ fn listed_windows(own: u32) -> Vec<Listed> {
     let mut listed: Vec<Listed> = all
         .iter()
         .filter_map(|window| {
-            if window.pid().ok()? == own || window.is_minimized().ok()? {
+            if window.pid().ok()? == own {
+                return None;
+            }
+            // macOS lists the menu bar, the Dock, and the system's other
+            // windows above the apps' (layer 0). The Dock's covers the whole
+            // screen, so offering it made every click take the whole screen.
+            // Like Chromium's window picker, only layer 0 is offered.
+            #[cfg(target_os = "macos")]
+            if window.layer().ok()? != 0 {
+                return None;
+            }
+            if window.is_minimized().ok()? {
                 return None;
             }
             let (width, height) = (window.width().ok()?, window.height().ok()?);
@@ -182,6 +202,23 @@ fn listed_windows(own: u32) -> Vec<Listed> {
         .collect();
     listed.sort_by_key(|window| std::cmp::Reverse(window.z));
     listed
+}
+
+/// The ICC profile of the color space `monitor`'s capture is in. On macOS
+/// `CGWindowListCreateImage`, which xcap captures with, tags its image with
+/// the display's color space, the one `CGDisplayCopyColorSpace` gives.
+#[cfg(target_os = "macos")]
+fn display_profile(monitor: &xcap::Monitor) -> Option<Vec<u8>> {
+    use objc2_core_graphics::{CGColorSpace, CGDisplayCopyColorSpace};
+
+    let space = CGDisplayCopyColorSpace(monitor.id().ok()?);
+    CGColorSpace::icc_data(Some(&space)).map(|data| data.to_vec())
+}
+
+/// Elsewhere picos takes a capture's values as sRGB.
+#[cfg(not(target_os = "macos"))]
+fn display_profile(_monitor: &xcap::Monitor) -> Option<Vec<u8>> {
+    None
 }
 
 /// Where a window at `rect` (x, y, width, height, in a monitor's units)

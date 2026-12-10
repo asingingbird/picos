@@ -5,9 +5,11 @@ declare global {
   interface Window {
     /**
      * `ai`: OCR can be downloaded here (`ai::offered`, DESIGN.md §6.8);
-     * `upscale`: AI upscale can (`upscale::offered`).
+     * `upscale`: AI upscale can (`upscale::offered`); `reduceMotion`
+     * (macOS only): the OS's Reduce motion setting when the window opened
+     * (`lib/motion.ts`).
      */
-    __PICOS__?: { platform: Platform; ai: boolean; upscale?: boolean };
+    __PICOS__?: { platform: Platform; ai: boolean; upscale?: boolean; reduceMotion?: boolean };
   }
 }
 

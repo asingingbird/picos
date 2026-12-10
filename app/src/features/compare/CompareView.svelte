@@ -8,6 +8,7 @@
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
+  import { reducedMotion } from '../../lib/motion';
   import { settings } from '../../lib/settings.svelte';
   import { shortcutLabel, type ActionId } from '../../lib/shortcuts';
   import { showToast } from '../../lib/toast.svelte';
@@ -326,10 +327,6 @@
   function stopGlide(): void {
     cancelAnimationFrame(glideFrame);
     glideFrame = 0;
-  }
-
-  function reducedMotion(): boolean {
-    return matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function ongesturestart(event: GestureEvent): void {

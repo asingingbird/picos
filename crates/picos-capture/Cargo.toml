@@ -15,7 +15,13 @@ thiserror.workspace = true
 xcap.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-graphics.workspace = true
+# The display's color profile (`CGDisplayCopyColorSpace`), which a macOS
+# capture's values are in.
+objc2-core-graphics = { workspace = true, features = [
+  "CGColorSpace",
+  "CGDirectDisplay",
+  "CGDisplayConfiguration",
+] }
 
 [lints]
 workspace = true

@@ -34,6 +34,10 @@ export const MAX_TEXT = 500;
 
 export const WHITE = '#ffffff';
 export const BLACK = '#000000';
+/** Apple's system gray, red, and blue, as annotate's red and blue. */
+export const GRAY = '#8e8e93';
+export const RED = '#ff3b30';
+export const BLUE = '#007aff';
 
 export interface WatermarkSettings {
   content: 'text' | 'image';

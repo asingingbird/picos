@@ -10,7 +10,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { mount, unmount } from 'svelte';
 
 import { t } from '../../lib/i18n/index.svelte';
-import { api, type AvailableUpdate } from '../../lib/ipc/api';
+import { api, errorKind, type AvailableUpdate } from '../../lib/ipc/api';
 import { settings } from '../../lib/settings.svelte';
 import { showToast } from '../../lib/toast.svelte';
 import { RELEASES_PAGE } from './release';
@@ -64,16 +64,24 @@ async function check(): Promise<void> {
 
 /**
  * Checks now because the user asked (the palette's "Check for Updates"),
- * and says what it found, including that picos is up to date or that
- * GitHub could not be reached.
+ * and says what it found: that picos is up to date, that GitHub could not
+ * be reached, or that the check could not run here (on macOS, a copy
+ * started through a symbolic link, which the updater refuses), with the
+ * release page.
  */
 export async function checkNow(): Promise<void> {
   try {
     const update = await api.updateCheck();
     if (update) announce(update);
     else showToast(t('update.upToDate'));
-  } catch {
-    showToast(t('update.checkFailed'));
+  } catch (error) {
+    if (errorKind(error) === 'offline') {
+      showToast(t('update.checkFailed'));
+    } else {
+      showToast(t('update.checkError'), {
+        action: { label: t('update.view'), run: () => void openUrl(`${RELEASES_PAGE}/latest`) },
+      });
+    }
   }
 }
 

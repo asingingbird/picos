@@ -310,6 +310,14 @@ impl ImplWindow {
         }
     }
 
+    // picos: the window's level, which tells apps' windows (0) from the menu
+    // bar, the Dock, and the system's other windows (PICOS.md).
+    pub fn layer(&self) -> XCapResult<i32> {
+        let window_cf_dictionary = get_window_cf_dictionary(self.window_id)?;
+
+        get_cf_number_i32_value(window_cf_dictionary.as_ref(), "kCGWindowLayer")
+    }
+
     pub fn width(&self) -> XCapResult<u32> {
         let window_cf_dictionary = get_window_cf_dictionary(self.window_id)?;
 

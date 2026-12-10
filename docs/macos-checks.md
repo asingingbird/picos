@@ -65,6 +65,7 @@ app, from the Safari-downloaded `x64` DMG of
 | Check | Expected | Record in |
 |---|---|---|
 | Copy picos to Applications from the `x64` DMG on an Intel Mac, or under Rosetta, and open it | The same dialogs as on Apple Silicon and Open Anyway | DESIGN.md §10.4, "Code signing" |
+| The first release signed with picos's certificate (DESIGN.md §10.4): copy it to Applications from its Safari-downloaded `aarch64` DMG and open it; `codesign -dv --verbose=2` on it | The same dialogs as for 0.1.1 and Open Anyway; `Authority=picos`, no `runtime` flag | DESIGN.md §10.4, "Code signing" |
 
 ## P6: title bar buttons (built 2026-12-10 on Windows)
 
@@ -95,6 +96,7 @@ open -n --env PICOS_PROFILE_DIR="$P" /Applications/picos.app
 |---|---|---|
 | The update with the `x64` DMG on an Intel Mac, or under Rosetta | The same, ending as 0.1.2 | DESIGN.md §10.4, "Updates" |
 | 0.1.1 in `/Applications` owned by root, run as a standard user: update | macOS asks for an administrator's name and password; after it the update installs (the administrator case passed) | DESIGN.md §10.4, "Updates" |
+| In the first certificate-signed release, allow Screen Recording and take a screenshot; then update it to the next release and take a screenshot again | No Screen Recording prompt and no picos alert after the update; the overlay shows | DESIGN.md §10.4, "Code signing" (one test certificate passed locally) |
 | Check for Updates with Wi-Fi really off | "Couldn't reach GitHub to check for updates." (checked with an unreachable proxy instead, since Wi-Fi off would have cut the remote session) | DESIGN.md §8.3 |
 
 ## Not for this Mac

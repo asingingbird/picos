@@ -368,7 +368,9 @@ sequenceDiagram
    uses the edit document's `Rotate90` and `Flip` operations (§6.2).
 10. **Full screen** hides the title bar and the filmstrip, and the pointer
     with the HUD when it rests; the title bar slides in while the pointer
-    is at the top edge. `Esc` leaves. The slideshow enters full screen
+    is at the top edge, and on macOS also once it comes within the bar's
+    height from below (§7.2). Leaving full screen gives the page the
+    keyboard again. `Esc` leaves. The slideshow enters full screen
     (and leaves it when it entered it), advances every
     `slideshowSeconds` (Settings, 2–60 s, default 4) counted from when each
     image reaches the screen, wraps at the end of the folder, pauses on
@@ -400,7 +402,7 @@ sequenceDiagram
 | JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO | Webview (Rust for thumbnails and edits) | P1 |
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
-| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, lossy (XYB) pixels rendered into the embedded ICC profile, EXIF and XMP from the container's boxes. A lossy file from `cjxl -d 1` with P3 primaries and no ICC profile showed its saturated patches up to 89 levels duller than Preview on macOS 27.2, though the info panel says Display P3; Preview matched the source JPEG within 1 (n = 1, 2026-12-10) | P5 |
+| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, EXIF and XMP from the container's boxes. Lossy (XYB) pixels in a color space other than sRGB, named or as an embedded ICC profile, are rendered by `jxl-oxide` into linear sRGB as floating point, colors outside sRGB kept as values below 0 or above 1, and converted by `moxcms` (its `extended_range` feature) into the file's profile: rendering into that profile directly, `jxl-oxide` 0.12.6 first fits the colors into sRGB's gamut, which left a lossy `cjxl -d 1` file with P3 primaries up to 103 levels duller than macOS's ImageIO. Since, its 8 saturated patches decode within 1 level of ImageIO and show within 1 level of Preview on macOS 27.2 (n = 1, 2026-12-10); a lossy file whose profile has sampled curves is still clipped to sRGB, and an HDR lossy file still goes through `jxl-oxide`'s fit | P5 |
 | HEIC / HEIF | The OS's own decoder through `picos-oscodec`, the one picos crate that allows `unsafe` (its FFI); none ships in picos (decided 2026-12-09). Files are told apart by their `ftyp` brands: an HEVC major brand (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `hevm`, `hevs`), or `mif1`/`msf1` with an HEVC brand or `avif` among the compatible ones; a major brand of `avif` stays AVIF, and other ISO base media files are refused. picos reads the container itself (`heif.rs`, sharing AVIF's item properties): the primary picture's size after its `clap` crop, `irot`/`imir` as the orientation (the EXIF orientation is ignored, as HEIF requires), the `colr` ICC profile, `pixi` depth, alpha from `auxC`, and the codec from the item types (a grid's from its tiles); EXIF from the `Exif` item through `kamadak-exif`, also into exported copies; no XMP. Only `ftyp` and `meta` are read to probe, never the pictures. **Windows:** WIC's HEIF decoder (Microsoft's HEIF Image Extensions), which decodes HEVC with the HEVC Video Extensions, applies `clap`, `irot`, and `imir` itself, and leaves pixels in the color space of the file's ICC profile without reporting it (picos applies the container's); a wide-gamut `nclx` (P3, BT.2020) it converts into sRGB itself. It reports every HEIC as 32bpp BGR, 10-bit ones included, so pictures come as RGB/RGBA8 (deeper integer formats would come as 16 bits). At 8 bits it turns HEVC YCbCr into RGB with the BT.709 matrix whatever the file signals, for most color descriptions: a BT.601 file whose `nclx` primaries are BT.709 or unspecified, whose ICC profile is sRGB, moxcms's Display P3, or the red–blue swap test profile, or that has no `colr` box, shows pure red as (255, 25, 0), as Windows Photos does ([libheif#1554](https://github.com/strukturag/libheif/issues/1554)); libheif writes such files by default (`nclx` 1/13/6). Apple's Display P3 profile, which iPhones embed (three photos checked, 45–49 dB from libheif's decode), and a P3 or BT.2020 `nclx` get the signaled matrix, as do 10-bit pictures: the choice follows the profile itself, not only its gamut, and the bitstream's VUI does not count. WIC offers no YCbCr planes and clips even its float output to 0–1, so picos undoes the conversion afterwards (decided 2026-12-09): for an 8-bit HEVC picture whose `nclx`, else whose VUI (`hevc.rs`), names the BT.601 matrix, it asks WIC which matrix it uses for the file's `colr` properties, by decoding the embedded sample below (coded with BT.601, in known colors) with those properties in place of its own, once per distinct set; if the answer is BT.709, it turns the pixels back into YCbCr with BT.709 and out with BT.601, one 3 × 3 matrix on RGB in steps of 2⁻¹⁴. Colors WIC did not clip come back within 1; clipped ones only partly (pure red comes back (235, 3, 3)). A 12-megapixel libheif file then comes out 52.8 dB from libheif's decode instead of 28.0, in a few milliseconds more; iPhone photos are left as WIC gives them (all checked 2026-12-09). Whether the HEVC decoder is installed is learned by decoding a 64 × 48 HEIC embedded in picos, as WIC opens and sizes an HEIC without it and fails only for its pixels (`0xC00D5212`). **macOS:** ImageIO, drawn into a bitmap context in the picture's own color space, whose ICC profile goes with the pixels; the orientation ImageIO reports is applied by picos **[to verify on a Mac]**. **Linux:** `libheif.so.1` loaded with `libloading` when installed (`heif_init` when present, decode to interleaved RGB/RGBA, 8 or 16 bits, transformations applied by libheif, the raw ICC profile). Without a decoder, opening the file shows what to install (`codecMissing`: the HEIF Image or HEVC Video Extensions from the Microsoft Store; `libheif1`, or `libheif-plugin-libde265` when libheif lacks HEVC) instead of a decode error. On Windows the message has a Get from Microsoft Store button that opens that extension's page in the Store app (decided 2026-12-09: the HEVC Video Extensions cost $0.99 there, free when the PC's maker licensed them); a failed check is not kept, so opening the image again once it is installed decodes it (with the extensions installed, picos decodes HEVC; reopening without a restart is checked only in the code). **AV1 pictures** in HEIF are decoded by `avif-decode`, as AVIF files are, on every OS: WIC's HEIF decoder turns AV1 YCbCr into RGB with the BT.709 matrix whatever the file signals (pure red coded with BT.601, as libavif writes by default, comes out (255, 26, 0); blue (0, 15, 255); lime (0, 215, 0)) and offers no YCbCr planes (`IWICPlanarBitmapSourceTransform`) to convert correctly. HEIF exports but is never saved over, Remove Metadata refuses it, and Batch and PDF read it through the same decoder | P5 |
 | RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over | P5 |
 
@@ -582,15 +584,29 @@ sequenceDiagram
 - **Coordinates.** Each monitor has its own scale factor. The overlay works
   in logical pixels and converts the selection to physical pixels per
   monitor before cropping. On macOS 27.2 (2026-12-10) a 400 × 300 pt drag
-  saved exactly 800 × 600 px of that area, without picos. Picking a window
-  did not work there: hovering a Finder or terminal window drew no
-  highlight, the size label stayed at the whole screen, and a click saved
-  the whole screen (n = 2). Twice the first click or drag in a fresh
-  overlay only brought it forward.
+  saved exactly 800 × 600 px of that area, without picos.
+- **Windows offered.** macOS lists the menu bar, the Dock, and its other
+  system windows above the apps' (window layer 0), and the Dock's window
+  covers the whole screen, so picos offers only layer 0, as Chromium's
+  window picker does (`Window::layer` in `vendor/xcap`). Before that the
+  Dock was under every point: no highlight, and a click kept the whole
+  screen. The overlay takes the click that makes it key
+  (`accept_first_mouse`), since macOS may show it without activating
+  picos, and its webview gets the keyboard when it shows. **[verified on
+  macOS 27.2, 2026-12-10, posted pointer and key events]**: a Finder window
+  is outlined with "1840 × 872" (920 × 436 pt) and a click keeps exactly
+  that (n = 3); started while Finder was in front, the first click and the
+  first drag act (n = 1 each); Esc before any click cancels. Read from
+  tao's code, not checked: the overlay's always-on-top level is below the
+  live menu bar and Dock, and with several monitors only the key overlay
+  would show the hover **[to verify]**.
 - **The screen eyedropper** reuses the frozen frame, so picking a color from
   anywhere on screen works the same way on every OS.
 - **Permissions.** macOS requires the Screen Recording permission; picos
-  checks it before the first capture and explains how to grant it.
+  checks it before the first capture. Without it, picos asks for it and
+  shows an alert that says where to turn it on, and to remove picos with −
+  and allow it again if it is already on, with Open System Settings, which
+  opens the Screen Recording list **[verified on macOS 27.2]**.
 - **Wayland** restricts both silent capture and absolute window placement,
   so capture on Wayland goes through the desktop portal and may show the
   portal's own picker **[to verify]** in P4.
@@ -917,12 +933,16 @@ from the image as it shows, edits included; the UI is
   with a one-pixel selection; Rust reads that pixel from the frame in
   memory and sends its color to the main window (`capture-picked`), whose
   card shows it. Nothing is saved; the frames the overlays showed are
-  removed as after a screenshot. Screen pixels are taken as sRGB: the
-  capture carries no profile. On macOS 27.2 with a wide-gamut monitor, a
-  flat sRGB (200, 60, 40) in Preview was picked as (165, 67, 41), which is
-  what Digital Color Meter shows as the display's native values; in sRGB
-  it reads (200, 61, 40). On a display that is not sRGB the picked values
-  are the display's own, 35 levels off in red for that sample (n = 1).
+  removed as after a screenshot. On Windows and Linux screen pixels are
+  taken as sRGB. A macOS capture holds the display's own values, so picos
+  reads the display's profile (`CGDisplayCopyColorSpace`), converts the
+  picked pixel from it to sRGB as the eyedropper converts image pixels
+  (`ToSrgb`), and tags the overlay's frozen frame with it, so the loupe
+  shows the colors the screen had. **[verified on macOS 27.2, 2026-12-10]**:
+  on a wide-gamut monitor a flat sRGB (200, 60, 40) in Preview is picked as
+  `#C83D28`, (200, 61, 40), as Digital Color Meter reads it in sRGB; before,
+  it was the display's (165, 67, 41) (n = 1). Saved screenshots still carry
+  no profile, while macOS's own embed the display's.
 - **Palette.** Extract Palette… opens a sheet with the image's main colors
   as swatches, ordered by how much of the image each stands for, each with
   its hex below and its share in its tooltip; a click copies the hex. A
@@ -1162,8 +1182,9 @@ edited so far, entering edit mode first if needed.
   a gray, or an image with a pixel that is not), when it becomes RGB of
   the same depth.
 - **The tool** takes over the edit panel: Text or Image; for text, the
-  field, the weight (Regular, Bold), the color (white, black, or any other
-  from the color picker, §7.4), and Shadow; for an image, its name and
+  field, the weight (Regular, Bold), the color (white, black, gray
+  `#8E8E93`, red `#FF3B30`, blue `#007AFF`, or any other from the color
+  picker, §7.4), and Shadow; for an image, its name and
   Choose Image…; Opacity; a position picker (a small frame with a spot at
   each corner and the center, and Tiled); Size; and Margin for a corner,
   or Angle and Spacing for tiles. It opens with "© " and the year in
@@ -1460,11 +1481,13 @@ text menu **[verified on macOS 27.2 with posted right-clicks]**.
   27.2 dragging the bar, double-clicking it to zoom, and the three buttons
   work, the buttons are centered on the 44 pt bar **[verified in P0]**, also
   at 130 % (P1). In full screen picos's bar is hidden and slides in at the
-  top edge **[verified on macOS 27.2]**. But with the pointer at the top
-  edge macOS also shows its menu bar (0–30 pt) and a title strip with the
-  traffic lights (30–62 pt), and picos's buttons, at 7–36 pt, sit
-  underneath both, so they cannot be seen or clicked there (green button,
-  posted pointer events, 2026-12-10).
+  top edge **[verified on macOS 27.2]**. There macOS also shows its menu
+  bar (0–30 pt) and a title strip with the traffic lights (30–62 pt) over
+  picos's buttons (7–36 pt), so on macOS the bar also slides in as the
+  pointer comes within its 44 pt from below, which does not bring macOS's
+  strips; its buttons can be clicked then **[verified on macOS 27.2,
+  2026-12-10, posted pointer events]**: the command palette button opened
+  the palette (n = 1). From the top edge the strips still cover it.
 - **Windows:** the native title bar, with the system's minimize, maximize,
   and close buttons, sits above picos's bar. picos's own buttons lost
   Windows 11's Snap Layouts flyout: Windows shows it only when the window
@@ -1640,7 +1663,14 @@ dialog.
   0–80 ms and `--motion` becomes 0, which removes the slide of sheets,
   the palette, the title bar, the update prompt, the HUD, and toasts and
   the scale of alerts, leaving a fade. Panning glides, the filmstrip's
-  scroll, and the OCR sweep check the setting when they run.
+  scroll, and the OCR sweep check the setting when they run. Everything
+  follows one attribute, `data-reduce-motion` on the root element
+  (`lib/motion.ts`): Windows and Linux copy `prefers-reduced-motion` into
+  it as it changes; on macOS, where an open WKWebView keeps the value it
+  started with, picos reads `NSWorkspace`'s
+  `accessibilityDisplayShouldReduceMotion` when a window opens and
+  whenever one of its windows gains focus (`motion.rs`) and sends a change
+  to every webview.
 - A UI scale setting (90–130 %) is offered in addition to the OS scale.
 
 **How it was checked (P6, Windows 11, WebView2 158).** axe-core 4.14.1
@@ -1679,20 +1709,30 @@ chosen one and its place ("蓝色, 已选择, radio button, 1/8, 强调色"), th
 update switch with its state, a Batch check box with "已勾选", and the
 toast after ⇧⌘C once ("已拷贝路径"). Found:
 
-- Reduce motion is read when a webview starts: a WKWebView already open
-  did not see the setting change, either way, within 8 s, so picos applies
-  it only from the next launch on macOS. Started with it on, the Export
-  sheet and the palette fade in within 30–60 ms with no movement; with it
-  off the sheet slides about 7 pt over about 250 ms and the palette 2 pt
-  over about 150 ms (screen video at about 51 fps; sheet n = 2 each way,
-  palette n = 1). The full-screen title bar slides in over about 170 ms
-  with it off and appears in one frame with it on, and OCR's sweep runs
-  with it off and is skipped with it on, the outlines appearing at once
-  (n = 1 to 2 each).
-- A toast appears in one frame whether Reduce motion is on or off (n = 3):
-  its fly-in does not play on macOS.
-- After leaving full screen, keyboard focus is on the window rather than
-  the page until a click: `F` and the arrows do nothing (2 of 2).
+- Reduce motion was read only when a webview started: a WKWebView already
+  open did not see the setting change, either way, within 8 s. Started
+  with it on, the Export sheet and the palette fade in within 30–60 ms
+  with no movement; with it off the sheet slides about 7 pt over about
+  250 ms and the palette 2 pt over about 150 ms (screen video at about
+  51 fps; sheet n = 2 each way, palette n = 1). The full-screen title bar
+  slides in over about 170 ms with it off and appears in one frame with
+  it on, and OCR's sweep runs with it off and is skipped with it on, the
+  outlines appearing at once (n = 1 to 2 each). Since picos reads the
+  setting itself, a change made in System Settings applies on returning
+  to picos: a toast's fade took one frame after turning it on and seven
+  after turning it off again (n = 1 each). A change that leaves picos
+  focused throughout (an accessibility shortcut) waits for picos's next
+  focus.
+- A toast appeared in one frame whether Reduce motion was on or off
+  (n = 3), on every system: the build's minifier writes the token
+  `--duration-medium: 200ms` as `.2s`, which the toast read as 0.2 ms.
+  It now reads either unit (`milliseconds`), and its transition is global,
+  so the first toast and the last also move. A toast now fades in and
+  slides over about 180 ms and fades out over about 170 ms (n = 1).
+- After leaving full screen, keyboard focus was on the window rather than
+  the page until a click (2 of 2). picos now gives the page the keyboard
+  back when full screen ends: `←` and `→` worked at once after `Esc` (2
+  of 2) and after View ▸ Toggle Full Screen (1 of 1).
 - Increase contrast changes nothing in picos, as intended; with the
   Yellow accent the primary button's text is black. Tab reaches the same
   controls with macOS keyboard navigation on and off.
@@ -1909,7 +1949,10 @@ scripts:
 
 Secrets exist only in the `release` environment (created 2026-12-10), never
 as repository secrets. Today they are the updater key and its password,
-`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. A job
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and
+the macOS signing certificate with its key and password,
+`MACOS_CERTIFICATE` (a base64 PKCS#12 file) and
+`MACOS_CERTIFICATE_PASSWORD` (§10.4). A job
 reads them only if it names `environment: release`, runs for a tag
 matching `v*`, and the owner approves it in the run (required reviewer
 `asingingbird`, self-review allowed, no admin bypass). A workflow pushed to
@@ -1996,13 +2039,14 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     as an administrator; a standard user was not tried. Check for Updates
     in the updated app said "picos is up to date.", and through an
     unreachable proxy "Couldn't reach GitHub to check for updates."
-    Screen Recording does not survive the update: a 0.1.1 allowed to
-    capture asked again as 0.1.2 (macOS treats a differently signed ad hoc
-    app as a new one, as seen, not confirmed in Apple's documentation),
-    while System Settings still showed picos switched on. Turning the
-    switch off and on did not help; removing picos from the list and
-    allowing it again did (n = 1, 2026-12-10). **[to verify on Linux]**:
-    see its check list.
+    Screen Recording did not survive that update: a 0.1.1 allowed to
+    capture asked again as 0.1.2, while System Settings still showed picos
+    switched on. Turning the switch off and on did not help; removing picos
+    from the list and allowing it again did (n = 1, 2026-12-10). macOS
+    knows an ad hoc app by its exact code, so releases are now signed with
+    one certificate ("Code signing" below), and picos's alert for a missing
+    permission says to remove and allow it (§6.5). **[to verify on
+    Linux]**: see its check list.
   - **A copy not installed from a bundle** (`tauri dev`, `cargo run`, the
     binary of `--no-bundle`) carries no bundle type, so the toast offers
     **View**, which opens the release page, and picos never replaces it.
@@ -2011,26 +2055,37 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     macOS 27.2]**: the v0.1.1 binary run outside its bundle showed "picos
     0.1.2 is available" with View, which opened the v0.1.2 release page.
     Run from a path through a symlink (`/tmp/…` instead of
-    `/private/tmp/…`, bundled or not), every check said "Couldn't reach
-    GitHub to check for updates" (5 of 5) while the same files at the real
-    path worked (2 of 2): Tauri refuses an executable path with a symlink
-    on macOS, and picos shows any failed check as offline.
+    `/private/tmp/…`, bundled or not), every check failed (5 of 5) while
+    the same files at the real path worked (2 of 2): Tauri refuses an
+    executable path with a symlink on macOS. picos said "Couldn't reach
+    GitHub to check for updates" for any failure; it now says that only
+    when GitHub cannot be reached, and otherwise "picos couldn't check for
+    updates from here. The release page has the newest version." with
+    View **[verified on macOS 27.2, 2026-12-10]**: through `/tmp` (1 of 1);
+    the same build at its real path said it is up to date.
   - **Signing:** the updater signing key was generated on 2026-12-10 with
     `tauri signer generate`, password-protected. The private key and its
     password are the `release` environment's secrets (§10.3) and are kept
     by the owner offline. `release.yml` turns on
     `bundle.createUpdaterArtifacts` for its builds only, so local builds
     need no key.
-- **Code signing:** none (decided 2026-12-09, §13). Developer ID signing and
-  notarization need a paid Apple Developer membership, and Windows signing
-  a certificate or a signing service. Instead:
-  - **macOS:** `release.yml` signs the bundle ad hoc
-    (`APPLE_SIGNING_IDENTITY=-`, which Tauri applies to the whole bundle).
-    A bundle that is only linker-signed, as Rust leaves it, is called
-    "damaged" when downloaded and cannot be opened; signed ad hoc, macOS
-    says it could not verify the app, and Privacy & Security offers Open
-    Anyway (measured with Tauri on macOS 26 by
-    [another project](https://github.com/yw0nam/YUI/issues/1691);
+- **Code signing:** none from Apple or Microsoft (decided 2026-12-09, §13).
+  Developer ID signing and notarization need a paid Apple Developer
+  membership, and Windows signing a certificate or a signing service.
+  Instead:
+  - **macOS:** `release.yml` signs the bundle with picos's own
+    self-signed certificate (common name `picos`, RSA 3072, valid for 20
+    years, made 2026-12-10), the same for every release (decided
+    2026-12-10; ad hoc before). A step imports it from the
+    `MACOS_CERTIFICATE` and `MACOS_CERTIFICATE_PASSWORD` secrets (§10.3)
+    into a keychain of its own, and Tauri signs the whole bundle with
+    `APPLE_SIGNING_IDENTITY=picos`; Tauri's own import
+    (`APPLE_CERTIFICATE`) finds only certificates Apple issued. A bundle
+    that is only linker-signed, as Rust leaves it, is called "damaged"
+    when downloaded and cannot be opened; signed ad hoc or with a
+    certificate macOS does not trust, macOS says it could not verify the
+    app, and Privacy & Security offers Open Anyway (measured with Tauri on
+    macOS 26 by [another project](https://github.com/yw0nam/YUI/issues/1691);
     **[verified for picos 0.1.1 on macOS 27.2, 2026-12-10]**: the
     Safari-downloaded DMGs are `Signature=adhoc` with no hardened runtime
     and pass `codesign --verify --deep --strict`; the app copied to
@@ -2038,11 +2093,29 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     Mac 安全或泄漏隐私的恶意软件。" with Done, then Privacy & Security showed
     "已阻止“picos”以保护 Mac。" with Open Anyway, which asked once more and
     for the password; afterwards picos opened without asking, and
-    downloaded ONNX Runtime loaded for OCR). The hardened runtime is off
+    downloaded ONNX Runtime loaded for OCR). A quarantined copy signed
+    with a self-signed certificate got the same first dialog, and `spctl`
+    rejects it as it rejects an ad hoc one (n = 1; Open Anyway was not
+    repeated). macOS knows an ad hoc app by its exact code (its designated
+    requirement is its `cdhash`), so each update was a new app that lost
+    Screen Recording (above); a certificate's requirement is
+    `identifier "io.github.asingingbird.picos" and certificate root =
+    H"…"`, which every release meets. **[verified on macOS 27.2,
+    2026-12-10]**: a copy signed with a test certificate and allowed to
+    capture, replaced by a build of another `cdhash` signed with the same
+    certificate, captured without asking, while the first copy, a new
+    identity, had been asked (n = 1 each); `bun tauri build` with
+    `APPLE_SIGNING_IDENTITY=picos` signs the bundle with no hardened
+    runtime flags, and it passes `codesign --verify --deep --strict`. The
+    first update from an ad hoc release to a certificate-signed one still
+    asks once. The owner keeps the certificate and its key offline, as the
+    updater key: a release signed with another certificate would ask
+    again. The hardened runtime is off
     (`bundle.macOS.hardenedRuntime`): its library validation loads only
-    libraries signed by Apple or by the app's team, and an ad hoc app has
-    none, so ONNX Runtime, which picos downloads and loads (§6.8), would be
-    refused ([Apple](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)).
+    libraries signed by Apple or by the app's team, and an app without a
+    Team ID has none, so ONNX Runtime, which picos downloads and loads
+    (§6.8), would be refused
+    ([Apple](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)).
     Notarizing later needs the hardened runtime back on with
     `com.apple.security.cs.disable-library-validation`.
   - **Windows:** SmartScreen shows "Windows protected your PC" for the
@@ -2187,12 +2260,13 @@ Latest stable versions and licenses as published on crates.io and npm on
 | AVIF decode | `avif-decode` over `rav1d` (a Rust port of dav1d) and `avif-parse` | 3.0.0, 1.1.0, 2.1.0 | BSD-3-Clause, BSD-2-Clause, **MPL-2.0** (file-level copyleft: its source, as published on crates.io, stays available; picos does not modify it) |
 | YUV to RGB (via `avif-decode`) | `yuv` | 0.8.21 | BSD-3-Clause OR Apache-2.0 |
 | Metadata write / strip | `img-parts` | 0.4.2 | MIT OR Apache-2.0 |
-| Color management (the eyedropper and palettes, §6.10; display is the webview's, §6.1) | `moxcms`, the version `image` already depends on | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
+| Color management (the eyedropper and palettes, §6.10; lossy JPEG XL, §6.1; display is the webview's, §6.1) | `moxcms` (feature `extended_range`), the version `image` already depends on | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | Annotation rendering (§6.4) | `resvg` and `usvg`, over `tiny-skia`, `fontdb`, `harfrust`, and `skrifa` | 0.51.0, 0.51.0, 0.12.0, 0.24.0, 0.16.2, 0.50.0 | Apache-2.0 OR MIT; BSD-3-Clause; MIT; MIT; MIT OR Apache-2.0 |
 | Annotation and watermark fonts | Inter SemiBold and Inter Regular TTF (`crates/picos-core/assets/fonts`), embedded in the binary | 4.001 | OFL-1.1 |
 | QR decode | `rxing` | 0.9.4 | Apache-2.0 |
 | QR encode | `qrcode` | 0.15.0 | MIT OR Apache-2.0 |
 | Screen capture | `xcap` (a copy without the Wayland video recorder, `vendor/xcap`) | 0.9.11 | Apache-2.0 |
+| macOS settings and displays | `objc2-app-kit` (`NSWorkspace`: Reduce motion, §7.6) and `objc2-core-graphics` (the Screen Recording check, a display's color profile, §6.5, §6.10), both already in Tauri's tree | 0.3.2, 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | ML runtime | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | OCR models | PP-OCRv6 small, PP-OCRv5 Korean recognizer (PaddleOCR), downloaded from the mirror (§6.8) | `ocr/pp-ocrv6-small/v1` | Apache-2.0 |
 | AI upscale models | Real-ESRGAN `realesr-general-x4v3` and `RealESRGAN_x4plus`, converted to ONNX by `tool/upscale/convert.py`, downloaded from the mirror (§6.8) | `upscale/*/v1` | BSD-3-Clause (the conversion script's RRDBNet definition: Apache-2.0) |
@@ -2237,7 +2311,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | App identifier | Reverse-DNS name | **Decided:** `io.github.asingingbird.picos` (the repository is `asingingbird/picos`) |
 | Minimum macOS version | 10.15 / 11 / 12 | **Decided:** macOS 11 |
 | arm64 builds at launch | Yes / later | Later, once x64 releases are stable |
-| Code signing at launch | None / macOS only / both | **Decided (2026-12-09):** none; the macOS bundle is signed ad hoc so Gatekeeper offers Open Anyway (§10.4) |
+| Code signing at launch | None / macOS only / both | **Decided (2026-12-09):** none from Apple or Microsoft; the macOS bundle is signed with picos's own self-signed certificate (decided 2026-12-10, ad hoc before), so Gatekeeper offers Open Anyway and Screen Recording survives updates (§10.4) |
 | HEIC and RAW support | Built in / optional download / skip | **Decided (2026-12-09):** HEIC through the OS's decoder (ImageIO, WIC, libheif where installed); RAW through the full-size JPEG preview the camera embeds |
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
 | Update checks | On by default / ask on first run | **Decided:** ask on first run (§8.3) |

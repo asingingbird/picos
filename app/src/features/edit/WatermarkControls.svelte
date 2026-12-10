@@ -14,9 +14,12 @@
   import { fileName } from './export';
   import {
     BLACK,
+    BLUE,
     formatSetting,
+    GRAY,
     MAX_TEXT,
     RANGES,
+    RED,
     WHITE,
     type Position,
     type Setting,
@@ -41,6 +44,9 @@
   const swatches = $derived([
     { value: WHITE, label: t('watermark.white') },
     { value: BLACK, label: t('watermark.black') },
+    { value: GRAY, label: t('watermark.gray') },
+    { value: RED, label: t('watermark.red') },
+    { value: BLUE, label: t('watermark.blue') },
   ]);
 
   const settings = $derived(tool.settings);

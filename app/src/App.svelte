@@ -20,6 +20,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import { Tooltip } from 'bits-ui';
   import { onMount, untrack, type Component } from 'svelte';
 
@@ -94,7 +95,7 @@
     type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
-  import { platform } from './lib/platform';
+  import { isMac, platform } from './lib/platform';
   import { settings } from './lib/settings.svelte';
   import {
     ACTIONS,
@@ -111,6 +112,8 @@
   type SettingsTab = 'general' | 'appearance' | 'shortcuts';
 
   const appWindow = getCurrentWindow();
+  /** System Settings' Screen Recording list. */
+  const SCREEN_RECORDING_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
   const viewer = new ViewerState();
   let viewerView = $state<ReturnType<typeof Viewer>>();
   let dropping = $state(false);
@@ -121,6 +124,8 @@
   /** The image the trash confirmation asks about; the dialog shows while it is set. */
   let trashTarget = $state<OpenedImage | null>(null);
   let confirmingTrash = $state(false);
+  /** The alert saying that macOS has not given picos the screen (DESIGN.md §6.5). */
+  let captureDenied = $state(false);
   let exporting = $state(false);
   let stitching = $state(false);
   /** The Make PDF sheet (DESIGN.md §6.10). */
@@ -772,7 +777,8 @@
     try {
       await api.startCapture(purpose);
     } catch (error) {
-      showToast(t(errorKind(error) === 'capture' ? 'toast.captureDenied' : 'toast.captureFailed'));
+      if (isMac && errorKind(error) === 'capture') captureDenied = true;
+      else showToast(t('toast.captureFailed'));
     }
   }
 
@@ -1085,8 +1091,14 @@
     run(id);
   }
 
-  /** Pointer distance from the top that reveals the title bar in full screen, and hides it again. */
-  const REVEAL_PX = 4;
+  /**
+   * Pointer distance from the top that reveals the title bar in full screen,
+   * and hides it again. On macOS the top edge itself brings in the menu bar
+   * and a strip with the traffic lights, which cover the bar, so there the
+   * bar also comes in as the pointer reaches its height from below, where
+   * nothing covers it.
+   */
+  const REVEAL_PX = isMac ? 44 : 4;
   const CONCEAL_PX = 72;
 
   function onpointermove(event: PointerEvent): void {
@@ -1128,6 +1140,9 @@
     // The OS can leave full screen on its own (macOS's green button, its Esc).
     const unlistenResize = appWindow.onResized(async () => {
       const now = await appWindow.isFullscreen();
+      // Leaving full screen on macOS leaves the keyboard on the window, not
+      // the page, so no key works until a click (DESIGN.md §7.6).
+      if (!now && !document.hasFocus()) void getCurrentWebview().setFocus();
       if (now === fullscreen) return;
       fullscreen = now;
       barRevealed = false;
@@ -1372,6 +1387,14 @@
       onconfirm={() => void moveToTrash(target)}
     />
   {/if}
+  <ConfirmDialog
+    bind:open={captureDenied}
+    title={t('capture.deniedTitle')}
+    description={t('capture.deniedBody')}
+    confirmLabel={t('capture.openSettings')}
+    cancelLabel={t('capture.notNow')}
+    onconfirm={() => void openUrl(SCREEN_RECORDING_SETTINGS)}
+  />
   {#if exporting && image}
     <ExportSheet
       bind:open={exporting}

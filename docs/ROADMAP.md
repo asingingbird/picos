@@ -148,9 +148,11 @@ Viewer:
       suite turns, mirrors, and moves on to an upright next image on
       Windows. Full screen and the slideshow were checked by hand only in
       Chromium with the IPC faked; on macOS 27.2 (2026-12-10) full screen,
-      the green button, and the slideshow (4 s, Space pauses, Esc) work,
-      but leaving full screen leaves keyboard focus off the page until a
-      click (DESIGN.md §7.6).
+      the green button, and the slideshow (4 s, Space pauses, Esc) work.
+      Leaving full screen left keyboard focus off the page until a click,
+      and macOS's menu bar covered the title bar's buttons; picos now
+      gives the page the keyboard back, and on macOS the bar also comes in
+      from below (DESIGN.md §7.2, §7.6).
 - [x] Filmstrip backed by the disk thumbnail cache (§5.7, §6.1 item 11).
       Thumbnails: 0.66 s cold and 2–9 ms warm for 20 of the 24 MP JPEGs
       ([p1.md](perf/p1.md)); a folder of 5,000 entries mounts at most 30
@@ -350,8 +352,10 @@ prompt, picos's message, the overlay after allowing and reopening; macOS
 capture at the display's pixels opening in annotate, QR from the screen
 and the clipboard (also by dragging around a code), a region drag saving
 exactly the area at the display's pixels, and Stitch keeping Display P3
-all passed. Picking a window does not work: no highlight, and a click
-keeps the whole screen (§6.5). A second display is on the Mac list.
+all passed. Picking a window did not work: the Dock's window, offered
+with the apps', covered every point. picos now offers only apps' windows,
+and a click keeps exactly that window, also as the first click in an
+overlay (§6.5). A second display is on the Mac list.
 
 **Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
 and Wayland; QR encode-then-decode round trips pass for every content type;
@@ -423,9 +427,10 @@ the images, light-adjustment and watermark sliders keep the preview within
 a frame or two of the thumb, the watermark takes Pinyin and (before
 `27c07a3` brought picos's own picker) the macOS color picker without
 firing picos's keys, and Make PDF's grip shows where the row lands. Pick
-Color from Screen returns the display's native values, not sRGB (§6.10),
-and a P3 JPEG XL from `cjxl` shows duller than in Preview (§6.1). Pinch
-and scroll on a trackpad and the Intel build are on the Mac list.
+Color from Screen returned the display's native values, not sRGB, and a
+P3 JPEG XL from `cjxl` showed duller than in Preview; both are fixed, and
+now match Digital Color Meter's sRGB and Preview within 1 (§6.10, §6.1).
+Pinch and scroll on a trackpad and the Intel build are on the Mac list.
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
@@ -433,14 +438,20 @@ in `docs/perf/`.
 
 ## P6 — Release 1.0 (§10.4, §10.5)
 
-- [x] Code signing and notarization, as decided in §13: none (decided
-      2026-12-09). `release.yml` signs the macOS bundle ad hoc, with the
-      hardened runtime off, so Gatekeeper offers Open Anyway; the README and
-      each release's notes give every system's first-open steps (§10.4).
-      On macOS 27.2 (2026-12-10) the Safari-downloaded Apple Silicon DMG
-      gave the README's steps exactly: could not verify, Done, Open Anyway
-      with the password, then no more questions; the Intel DMG under
-      Rosetta is on the Mac list.
+- [x] Code signing and notarization, as decided in §13: none from Apple
+      or Microsoft (decided 2026-12-09). `release.yml` signs the macOS
+      bundle with picos's own self-signed certificate, the same for every
+      release, with the hardened runtime off, so Gatekeeper offers Open
+      Anyway and Screen Recording survives updates (decided 2026-12-10; ad
+      hoc before); the README and each release's notes give every system's
+      first-open steps (§10.4). On macOS 27.2 (2026-12-10) the
+      Safari-downloaded Apple Silicon DMG gave the README's steps exactly:
+      could not verify, Done, Open Anyway with the password, then no more
+      questions; the Intel DMG under Rosetta is on the Mac list.
+- [ ] The macOS signing certificate (made 2026-12-10) stored as the
+      `release` environment's `MACOS_CERTIFICATE` and
+      `MACOS_CERTIFICATE_PASSWORD` secrets and backed up offline by the
+      owner. Without them `release.yml` cannot sign the macOS builds.
 - [x] Updater: signing key generated, stored as a secret, backed up offline;
       `latest.json` published by `release.yml`. Built 2026-12-10 (§10.4):
       the key is in the `release` environment and backed up offline by the
@@ -451,8 +462,11 @@ in `docs/perf/`.
       download was refused. On macOS 27.2 (2026-12-10) the published
       v0.1.1 from its DMG updated itself to v0.1.2 the same way, also from
       a root-owned copy after the administrator password (§10.4); the
-      Intel update and Linux are on the check lists. Screen Recording has
-      to be granted again after an update (§10.4).
+      Intel update and Linux are on the check lists. Screen Recording had
+      to be granted again after that update; one certificate keeps it from
+      the first certificate-signed release on, and an update check that
+      cannot run (from a path through a symlink) no longer claims GitHub
+      is unreachable (§10.4).
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the components the app ships
@@ -471,7 +485,9 @@ in `docs/perf/`.
       motion, and the 130 % scale were fixed where they fell short; both
       catalogs reviewed. On macOS 27.2 VoiceOver was run (2026-12-10,
       DESIGN.md §7.6): names, states, the palette row, the trash alert, and
-      toasts are read; Orca is on the Linux list.
+      toasts are read; Orca is on the Linux list. Reduce motion now applies
+      on macOS without a restart, and toasts now move on every system:
+      the minified CSS gave their duration as `.2s`, read as 0.2 ms.
 - [x] Any color wherever one is chosen (built 2026-12-10, §7.4): annotate,
       watermark, and stitch keep their presets and add a color wheel; the
       QR sheet's two colors are wells. Each opens picos's own picker (area,
@@ -479,7 +495,8 @@ in `docs/perf/`.
       including a pick undone as one step and Escape closing only the
       picker; WebKit on macOS and Linux is on the check lists. On macOS
       27.2 every surface passed the same steps (DESIGN.md §7.4); Linux is
-      on its list.
+      on its list. Watermark's presets are white, black, gray, red, and
+      blue (2026-12-10).
 - [x] Optional title bar buttons (built 2026-12-10, §7.2): Scan QR Code,
       Recognize Text, Copy Image, and Move to Trash by default; Pick
       Color, Pin to Screen, Compare, Slideshow, and Full Screen besides,
@@ -500,5 +517,5 @@ the updater.
 | Minimum macOS version | End of P0 | Decided: macOS 11 |
 | Languages at launch | P1 | Decided: English and Simplified Chinese |
 | HEIC and RAW support | P5, step 4 | Decided: the OS's HEIC decoder; RAW's embedded preview |
-| Code signing | P6 | Decided: none; the macOS bundle signed ad hoc |
+| Code signing | P6 | Decided: none from Apple or Microsoft; the macOS bundle signed with picos's own self-signed certificate |
 | arm64 builds | After 1.0 | Open |

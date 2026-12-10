@@ -2,9 +2,11 @@ name: Release
 
 # Pushing a tag such as `v0.1.0` builds installers for every platform and
 # attaches them to a draft GitHub Release. A maintainer reviews the draft
-# and publishes it. Releases are not code-signed (decided 2026-12-09,
-# docs/DESIGN.md §10.4): the macOS app is signed ad hoc so that Gatekeeper
-# offers Open Anyway instead of calling it damaged.
+# and publishes it. Releases are not code-signed by Apple (decided
+# 2026-12-09, docs/DESIGN.md §10.4): the macOS app is signed with picos's
+# own self-signed certificate, the same for every release, so Gatekeeper
+# offers Open Anyway instead of calling it damaged, and macOS keeps the
+# Screen Recording permission across updates.
 #
 # Every bundle the updater installs is signed with the updater key, which
 # lives only in the `release` environment (DESIGN.md §10.3): a job reads it
@@ -91,12 +93,34 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      # The certificate and its private key, as a base64 PKCS#12 file, go
+      # into a keychain of their own, which codesign finds by the
+      # certificate's name. Tauri's own import only finds certificates Apple
+      # issued, so it is not used.
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 16)"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/picos.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -t 3600 -u "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/picos.p12" -k "$keychain" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/picos.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The ad hoc identity: Tauri signs the whole bundle with it. Only
-          # macOS reads it.
-          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+          # The certificate imported above, by its common name: Tauri signs
+          # the whole bundle with it, without the hardened runtime
+          # (tauri.conf.json). Only macOS reads it.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && 'picos' || '' }}
           # Signs the updater bundles (.app.tar.gz, .AppImage, .deb, .rpm,
           # setup .exe, .msi); the build fails without the key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

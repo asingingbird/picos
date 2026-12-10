@@ -8,6 +8,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import CaptureOverlay from './features/capture/CaptureOverlay.svelte';
 import PinWindow from './features/pin/PinWindow.svelte';
+import { followReducedMotion } from './lib/motion';
 
 // Right-click does nothing in picos for now (DESIGN.md §7.2): the webview's
 // page menu (Back, Reload, Print, ...) never shows, in any window, and a pin
@@ -21,6 +22,10 @@ window.addEventListener('contextmenu', (event) => {
     (field && !target.readOnly && !target.disabled) || (target instanceof HTMLElement && target.isContentEditable);
   if (!editable) event.preventDefault();
 });
+
+// Reduced motion follows the OS's setting in every window, also when it
+// changes while picos runs (DESIGN.md §7.6).
+followReducedMotion();
 
 // One bundle for every window: the capture overlays (`capture.rs`) are
 // named `capture-N`, the pins (`pin.rs`) `pin-N`.

@@ -1,20 +1,24 @@
 //! JPEG XL, decoded with `jxl-oxide` (DESIGN.md §6.1).
 //!
 //! `jxl-oxide` applies the codestream's orientation itself, so decoded
-//! pixels are upright. Lossy images are rendered into the color space the
-//! file declares, through `moxcms` when that is an ICC profile; HDR images
-//! (PQ or HLG) are tone-mapped into Display P3. An animation shows its
-//! first frame.
+//! pixels are upright. Images are rendered into the color space the file
+//! declares; lossy (XYB) color images in any but sRGB through linear sRGB
+//! and `moxcms` ([`WideGamut`]). HDR images (PQ or HLG) are tone-mapped
+//! into Display P3. An animation shows its first frame.
 
 use std::io::{self, Read};
+use std::sync::Arc;
 
 use image::error::{DecodingError, ImageFormatHint};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageError, Luma, LumaA, Pixel, Rgb, Rgba};
 use jxl_oxide::color::{ColourEncoding, ColourSpace, Primaries, TransferFunction, WhitePoint};
 use jxl_oxide::{
-    AuxBoxData, EnumColourEncoding, InitializeResult, JxlImage, PixelFormat, RenderingIntent,
+    AuxBoxData, EnumColourEncoding, FrameBufferSample, ImageStream, InitializeResult, JxlImage,
+    PixelFormat, RenderingIntent,
 };
+use moxcms::{ColorProfile, Layout, TransformF32Executor, TransformOptions};
+use rayon::prelude::*;
 
 use crate::export::Embedded;
 use crate::{Error, Result, icc};
@@ -74,7 +78,7 @@ pub(crate) fn read_header(mut reader: impl Read) -> Result<Header> {
         ColourEncoding::Enum(encoding) => describe(encoding),
         ColourEncoding::IccProfile(_) => image.original_icc().and_then(icc::profile_description),
     };
-    request_display_encoding(&mut image);
+    let wide = request_display_encoding(&mut image);
     Ok(Header {
         width: image.width(),
         height: image.height(),
@@ -84,7 +88,7 @@ pub(crate) fn read_header(mut reader: impl Read) -> Result<Header> {
         alpha: format.has_alpha(),
         cmyk: format.has_black(),
         color_profile,
-        icc_profile: output_profile(&image).is_some(),
+        icc_profile: output_profile(&image, wide.as_ref()).is_some(),
     })
 }
 
@@ -95,8 +99,8 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
     if image.num_loaded_keyframes() == 0 {
         return Err(decoding("the file ends before its first frame"));
     }
-    request_display_encoding(&mut image);
-    let profile = output_profile(&image);
+    let wide = request_display_encoding(&mut image);
+    let profile = output_profile(&image, wide.as_ref());
     let format = image.pixel_format();
     let metadata = &image.image_header().metadata;
     let deep = metadata.bit_depth.bits_per_sample() > 8;
@@ -111,7 +115,7 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
         .ok_or_else(|| decoding("the image is too large"))?;
     let image = if deep {
         let mut pixels = vec![0u16; samples];
-        stream.write_to_buffer(&mut pixels);
+        write(&mut stream, wide.as_ref(), &mut pixels)?;
         match format {
             PixelFormat::Gray => {
                 DynamicImage::ImageLuma16(buffer::<Luma<u16>>(width, height, pixels)?)
@@ -129,7 +133,7 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
         }
     } else {
         let mut pixels = vec![0u8; samples];
-        stream.write_to_buffer(&mut pixels);
+        write(&mut stream, wide.as_ref(), &mut pixels)?;
         match format {
             PixelFormat::Gray => {
                 DynamicImage::ImageLuma8(buffer::<Luma<u8>>(width, height, pixels)?)
@@ -169,20 +173,147 @@ pub(crate) fn read_embedded(reader: impl Read) -> Result<Embedded> {
 
 /// Has `image` render HDR (PQ or HLG) tone-mapped into Display P3, which
 /// every webview shows, and CMYK converted to sRGB; anything else in the
-/// color space the file declares. `jxl-oxide` would render lossy (XYB)
-/// pixels tagged with an ICC profile it cannot name as sRGB, which clips
-/// a wide gamut, so those are rendered into the profile through `moxcms`
-/// and the webview converts them, as it does for other formats.
-fn request_display_encoding(image: &mut JxlImage) {
+/// color space the file declares. Lossy (XYB) color pixels in any color
+/// space but sRGB render into linear sRGB, which the returned
+/// [`WideGamut`] converts into it.
+fn request_display_encoding(image: &mut JxlImage) -> Option<WideGamut> {
+    let format = image.pixel_format();
     if image.hdr_type().is_some() {
         image.request_color_encoding(EnumColourEncoding::display_p3(RenderingIntent::Relative));
-    } else if image.pixel_format().has_black() {
+    } else if format.has_black() {
         image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
-    } else if image.image_header().metadata.xyb_encoded
-        && let Some(profile) = image.original_icc().map(<[u8]>::to_vec)
-    {
-        // A profile `moxcms` cannot read leaves the pixels in sRGB.
-        let _ = image.request_icc(&profile);
+    } else if image.image_header().metadata.xyb_encoded {
+        let embedded = image.original_icc().map(<[u8]>::to_vec);
+        if format.is_grayscale() {
+            // Gray has no gamut to lose: `jxl-oxide` renders it into its
+            // profile through `moxcms`. A profile `moxcms` cannot read
+            // leaves the pixels in sRGB.
+            if let Some(profile) = embedded {
+                let _ = image.request_icc(&profile);
+            }
+        } else {
+            // The embedded profile, or one for the enumerated color space.
+            let profile = match embedded {
+                Some(profile) => profile,
+                None if renders_srgb(image) => return None,
+                None => image.rendered_icc(),
+            };
+            return WideGamut::request(image, profile);
+        }
+    }
+    None
+}
+
+/// Floating-point samples [`WideGamut`] streams and converts at a time,
+/// 3 MB of them: whole RGB and RGBA pixels.
+const BAND: usize = 12 << 16;
+
+/// Samples one thread converts at a time: whole RGB and RGBA pixels.
+const TASK: usize = 12 << 10;
+
+/// Converts lossy (XYB) color pixels into a color space other than sRGB,
+/// which `jxl-oxide` 0.12 does not do without losing every color outside
+/// sRGB: it fits them into sRGB's gamut before converting into the color
+/// space requested (Display P3 red (255, 0, 0) comes out (217, 55, 51)),
+/// and its `moxcms` transforms clip them to it. Linear sRGB holds those
+/// colors as samples below 0 or above 1, so `jxl-oxide` renders into it,
+/// and `moxcms`, with its extended range, converts from it.
+struct WideGamut {
+    /// The RGB profile the pixels are converted into.
+    profile: Vec<u8>,
+    transform: Arc<TransformF32Executor>,
+}
+
+impl WideGamut {
+    /// Has `image` render into linear sRGB, for conversion into `profile`.
+    /// `None`, with `image` rendering into sRGB, when `profile` does not
+    /// describe RGB or `moxcms` cannot convert into it.
+    fn request(image: &mut JxlImage, profile: Vec<u8>) -> Option<Self> {
+        image.request_color_encoding(EnumColourEncoding::srgb_linear(RenderingIntent::Relative));
+        let layout = if image.pixel_format().has_alpha() {
+            Layout::Rgba
+        } else {
+            Layout::Rgb
+        };
+        let options = TransformOptions {
+            allow_extended_range_rgb_xyz: true,
+            ..TransformOptions::default()
+        };
+        let transform = icc::describes_rgb(&profile)
+            .then(|| {
+                let linear = ColorProfile::new_from_slice(&image.rendered_icc()).ok()?;
+                let target = ColorProfile::new_from_slice(&profile).ok()?;
+                linear
+                    .create_transform_f32(layout, &target, layout, options)
+                    .ok()
+            })
+            .flatten();
+        let Some(transform) = transform else {
+            image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
+            return None;
+        };
+        Some(Self { profile, transform })
+    }
+
+    /// Writes the pixels `stream` renders into `pixels`, converted. The
+    /// floating-point samples are streamed a band at a time, which keeps
+    /// their copy small, and each band is converted on every core.
+    fn write<S: Sample>(&self, stream: &mut ImageStream<'_>, pixels: &mut [S]) -> Result<()> {
+        let mut band = vec![0f32; BAND.min(pixels.len())];
+        for pixels in pixels.chunks_mut(BAND) {
+            let band = &mut band[..pixels.len()];
+            stream.write_to_buffer(band);
+            band.par_chunks(TASK)
+                .zip(pixels.par_chunks_mut(TASK))
+                .try_for_each_init(
+                    || vec![0f32; TASK],
+                    |converted, (linear, pixels)| {
+                        let converted = &mut converted[..linear.len()];
+                        self.transform.transform(linear, converted)?;
+                        for (pixel, &value) in pixels.iter_mut().zip(converted.iter()) {
+                            *pixel = S::quantize(value);
+                        }
+                        Ok(())
+                    },
+                )
+                .map_err(|error: moxcms::CmsError| decoding(error))?;
+        }
+        Ok(())
+    }
+}
+
+/// A sample type of decoded pixels.
+trait Sample: FrameBufferSample + Send {
+    /// `value`, from 0 to 1, rounded to the nearest sample as `jxl-oxide`
+    /// rounds its own.
+    fn quantize(value: f32) -> Self;
+}
+
+impl Sample for u8 {
+    fn quantize(value: f32) -> Self {
+        (value * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    }
+}
+
+impl Sample for u16 {
+    fn quantize(value: f32) -> Self {
+        (value * 65535.0 + 0.5).clamp(0.0, 65535.0) as u16
+    }
+}
+
+/// Writes the pixels `stream` renders into `pixels`, converted by `wide`
+/// when it is set.
+fn write<S: Sample>(
+    stream: &mut ImageStream<'_>,
+    wide: Option<&WideGamut>,
+    pixels: &mut [S],
+) -> Result<()> {
+    match wide {
+        Some(wide) => wide.write(stream, pixels),
+        None => {
+            stream.write_to_buffer(pixels);
+            Ok(())
+        }
     }
 }
 
@@ -223,13 +354,21 @@ fn describe(encoding: &EnumColourEncoding) -> Option<String> {
     }
 }
 
-/// The RGB profile `image` renders into, `None` for sRGB.
-fn output_profile(image: &JxlImage) -> Option<Vec<u8>> {
+/// Whether `image` renders into sRGB.
+fn renders_srgb(image: &JxlImage) -> bool {
     // CICP primaries 1 (BT.709) with transfer 13 (sRGB) is sRGB.
-    let srgb = image
+    image
         .rendered_cicp()
-        .is_some_and(|[primaries, transfer, ..]| primaries == 1 && transfer == 13);
-    if srgb {
+        .is_some_and(|[primaries, transfer, ..]| primaries == 1 && transfer == 13)
+}
+
+/// The RGB profile the pixels of `image` are in once rendered, and
+/// converted by `wide` when it is set; `None` for sRGB.
+fn output_profile(image: &JxlImage, wide: Option<&WideGamut>) -> Option<Vec<u8>> {
+    if let Some(wide) = wide {
+        return Some(wide.profile.clone());
+    }
+    if renders_srgb(image) {
         return None;
     }
     Some(image.rendered_icc()).filter(|profile| icc::describes_rgb(profile))
@@ -290,9 +429,17 @@ pub(crate) mod tests {
     // - deep: a 16 × 8 16-bit gray ramp, `(y × 16 + x) × 512`.
     // - hdr: 16 × 8 16-bit RGB (40000, 30000, 20000) in Rec. 2100 PQ.
     // - animated: 12 × 10, a red frame then a lime one.
+    // - p3-lossy: 16 × 8, Display P3 red (255, 0, 0) on the left half and
+    //   green (0, 255, 0) on the right, both outside sRGB, at distance 1
+    //   (XYB) with Display P3 declared by enumeration, not a profile:
+    //   `imagecodecs.jpegxl_encode(..., distance=1.0, primaries='P3')`.
+    //   p3-lossy-alpha16 is the same in 16 bits with alpha, the green half
+    //   at alpha 32768.
     pub(crate) const QUADRANTS_ROTATED: &[u8] = include_bytes!("../fixtures/quadrants-rotated.jxl");
     pub(crate) const SWAPPED: &[u8] = include_bytes!("../fixtures/swapped.jxl");
     const SWAPPED_LOSSY: &[u8] = include_bytes!("../fixtures/swapped-lossy.jxl");
+    const P3_LOSSY: &[u8] = include_bytes!("../fixtures/p3-lossy.jxl");
+    const P3_LOSSY_ALPHA16: &[u8] = include_bytes!("../fixtures/p3-lossy-alpha16.jxl");
     const DEEP: &[u8] = include_bytes!("../fixtures/deep.jxl");
     const HDR: &[u8] = include_bytes!("../fixtures/hdr.jxl");
     const ANIMATED: &[u8] = include_bytes!("../fixtures/animated.jxl");
@@ -374,6 +521,68 @@ pub(crate) mod tests {
         );
     }
 
+    /// Whether the RGB `profile` is Display P3: it leaves Display P3
+    /// colors, saturated and gray, as they are.
+    fn is_display_p3(profile: &[u8]) -> bool {
+        let transform = ColorProfile::new_from_slice(profile)
+            .unwrap()
+            .create_transform_8bit(
+                Layout::Rgb,
+                &ColorProfile::new_display_p3(),
+                Layout::Rgb,
+                TransformOptions::default(),
+            )
+            .unwrap();
+        let colors = [254, 5, 0, 0, 255, 3, 128, 128, 128];
+        let mut converted = [0; 9];
+        transform.transform(&colors, &mut converted).unwrap();
+        colors
+            .iter()
+            .zip(converted)
+            .all(|(&a, b)| a.abs_diff(b) <= 2)
+    }
+
+    #[test]
+    fn lossy_files_keep_colors_outside_srgb() {
+        // libjxl and macOS decode the halves as Display P3 (254, 5, 0) and
+        // (0, 255, 3). `jxl-oxide` alone fits them into sRGB's gamut first:
+        // (217, 55, 51) and (112, 242, 113), duller on a wide-gamut screen.
+        let header = read_header(P3_LOSSY).unwrap();
+        assert_eq!(header.color_profile.as_deref(), Some("Display P3"));
+        assert!(header.icc_profile);
+        let (image, profile) = decode(P3_LOSSY).unwrap();
+        let DynamicImage::ImageRgb8(rgb) = image else {
+            panic!("expected 8-bit RGB, got {:?}", image.color());
+        };
+        let red = rgb.get_pixel(4, 4).0;
+        assert!(red[0] > 250 && red[1] < 10 && red[2] < 10, "{red:?}");
+        let green = rgb.get_pixel(12, 4).0;
+        assert!(
+            green[0] < 10 && green[1] > 250 && green[2] < 10,
+            "{green:?}"
+        );
+        assert!(is_display_p3(&profile.unwrap()));
+
+        let header = read_header(P3_LOSSY_ALPHA16).unwrap();
+        assert_eq!((header.bit_depth, header.alpha), (16, true));
+        assert!(header.icc_profile);
+        let (image, profile) = decode(P3_LOSSY_ALPHA16).unwrap();
+        let DynamicImage::ImageRgba16(rgba) = image else {
+            panic!("expected 16-bit RGBA, got {:?}", image.color());
+        };
+        // 10 of 255 is 2570 of 65535.
+        let red = rgba.get_pixel(4, 4).0;
+        assert!(red[0] > 64250 && red[1] < 2570 && red[2] < 2570, "{red:?}");
+        assert_eq!(red[3], u16::MAX);
+        let green = rgba.get_pixel(12, 4).0;
+        assert!(
+            green[0] < 2570 && green[1] > 64250 && green[2] < 2570,
+            "{green:?}"
+        );
+        assert!(green[3].abs_diff(32768) < 256, "{green:?}");
+        assert!(is_display_p3(&profile.unwrap()));
+    }
+
     #[test]
     fn deep_files_decode_to_16_bits() {
         let (image, profile) = decode(DEEP).unwrap();
@@ -424,7 +633,7 @@ pub(crate) mod tests {
 
     #[test]
     fn damaged_files_fail_without_panicking() {
-        for fixture in [QUADRANTS_ROTATED, SWAPPED, DEEP, HDR, ANIMATED] {
+        for fixture in [QUADRANTS_ROTATED, SWAPPED, P3_LOSSY, DEEP, HDR, ANIMATED] {
             let mut cut_short = 0;
             for length in 0..fixture.len() {
                 let cut = &fixture[..length];

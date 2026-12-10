@@ -180,12 +180,10 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .fill.indeterminate {
-      width: 100% !important;
-      opacity: 0.4;
-      animation: none;
-    }
+  :global(:root[data-reduce-motion]) .fill.indeterminate {
+    width: 100% !important;
+    opacity: 0.4;
+    animation: none;
   }
 
   .detail {

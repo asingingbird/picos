@@ -12,6 +12,8 @@ mod export;
 mod files;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(target_os = "macos")]
+mod motion;
 mod open;
 mod pdf;
 mod pin;
@@ -53,6 +55,12 @@ fn main() {
     // sheet (`menu.rs`). Windows and Linux have no menu bar.
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu::build).on_menu_event(menu::handle);
+    // macOS's "Reduce motion" setting, which WKWebView does not follow while
+    // it runs: read again whenever a window gains focus (`motion.rs`).
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(motion::ReduceMotion::default())
+        .on_window_event(motion::on_window_event);
     let app = builder
         .manage(registry::Registry::default())
         .manage(protocol::RenditionCache::default())

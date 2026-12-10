@@ -273,10 +273,8 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .line-outline {
-      animation: none;
-    }
+  :global(:root[data-reduce-motion]) .line-outline {
+    animation: none;
   }
 
   .layer {

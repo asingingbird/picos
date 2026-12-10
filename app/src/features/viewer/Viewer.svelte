@@ -7,6 +7,7 @@
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
   import { api, type CodecHint, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
+  import { reducedMotion } from '../../lib/motion';
   import PickLayer from '../color/PickLayer.svelte';
   import ScanSweep from '../ocr/ScanSweep.svelte';
   import TextLayer from '../ocr/TextLayer.svelte';
@@ -495,10 +496,6 @@
   function stopGlide(): void {
     cancelAnimationFrame(glideFrame);
     glideFrame = 0;
-  }
-
-  function reducedMotion(): boolean {
-    return matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function ongesturestart(event: GestureEvent): void {

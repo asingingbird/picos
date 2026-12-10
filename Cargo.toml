@@ -44,8 +44,8 @@ image = { version = "0.25.10", default-features = false, features = [
 # copies, and the EXIF orientation of JPEGs turned without re-encoding.
 img-parts = "0.4.2"
 jpeg-decoder = "0.3.2"
-# JPEG XL (DESIGN.md §6.1). `moxcms` renders lossy images into their own
-# ICC profile: the version picos-core already uses.
+# JPEG XL (DESIGN.md §6.1). `moxcms` converts CMYK images to sRGB and lossy
+# gray images into their ICC profile: the version picos-core already uses.
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["rayon", "moxcms"] }
 kamadak-exif = "0.6.2"
 # The PDF objects printpdf builds, written with the header version and
@@ -53,9 +53,10 @@ kamadak-exif = "0.6.2"
 lopdf = { version = "0.47", default-features = false }
 lru = "0.19"
 # Converts a picked color or a palette from the image's color profile to
-# sRGB (DESIGN.md §6.10). The version `image` itself depends on, so it adds
-# no crate.
-moxcms = "0.8.1"
+# sRGB (DESIGN.md §6.10), and lossy JPEG XL pixels from linear sRGB into
+# the file's color space, keeping colors outside sRGB (`extended_range`).
+# The version `image` itself depends on, so it adds no crate.
+moxcms = { version = "0.8.1", features = ["extended_range"] }
 natord = "1.0.9"
 # Image→PDF pages (DESIGN.md §6.10). No HTML, text layout, or image
 # codecs: picos embeds its own image streams.
@@ -117,6 +118,14 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSProcessInfo",
+] }
+# The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
+# only when a webview starts (DESIGN.md §7.6). Already in the tree through
+# Tauri.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSAccessibility",
+  "NSWorkspace",
 ] }
 # HEIC and HEIF through the operating system's own decoders (DESIGN.md
 # §6.1), in picos-oscodec alone: Windows Imaging Component on Windows,

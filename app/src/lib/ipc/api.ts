@@ -331,6 +331,12 @@ export const OPEN_REQUESTED = 'open-requested';
 /** Event from `menu.rs` (macOS): the menu bar's About item was chosen. */
 export const ABOUT_REQUESTED = 'about-requested';
 
+/**
+ * Event from `motion.rs` (macOS) to every window, with whether the user now
+ * asks for reduced motion.
+ */
+export const REDUCE_MOTION_CHANGED = 'reduce-motion-changed';
+
 export const api = {
   openImage: (path: string) => invoke<OpenedImage>('open_image', { path }),
   listFolder: (path: string) => invoke<FolderListing>('list_folder', { path }),

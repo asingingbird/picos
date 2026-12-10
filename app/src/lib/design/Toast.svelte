@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fly, type FlyParams } from 'svelte/transition';
 
+  import { milliseconds } from '../motion';
   import { toasts } from '../toast.svelte';
 
   /** Fly distance, scaled by `--motion`. */
@@ -15,7 +16,7 @@
     const root = getComputedStyle(document.documentElement);
     return {
       y: OFFSET_PX * Number(root.getPropertyValue('--motion')),
-      duration: parseFloat(root.getPropertyValue('--duration-medium')),
+      duration: milliseconds(root.getPropertyValue('--duration-medium')),
     };
   }
 </script>
@@ -24,7 +25,10 @@
   {#if toasts.current}
     {@const toast = toasts.current}
     {#key toast.id}
-      <div class="toast" transition:fly={motion()}>
+      <!-- Global: a local transition plays only when its own block comes
+           and goes, so the first toast, which comes with the `if`, and the
+           last, which goes with it, would not move. -->
+      <div class="toast" transition:fly|global={motion()}>
         <span>{toast.message}</span>
         {#if toast.action}
           <button

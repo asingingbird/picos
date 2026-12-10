@@ -6,23 +6,24 @@
 //! screenshot is saved as a PNG in the Screenshots folder and the main
 //! window opens it in the annotate tool; a QR scan (§6.6) reads the codes in
 //! the rectangle and sends them to the main window, saving nothing; a color
-//! pick (§6.10) reads the one pixel clicked and sends its color the same way.
+//! pick (§6.10) reads the one pixel clicked, converts it from the display's
+//! color profile to sRGB, and sends its color the same way.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use image::{DynamicImage, RgbImage};
 use picos_capture::{Area, Units};
-use picos_core::color::Color;
+use picos_core::color::{Color, ToSrgb};
 use picos_core::export::{self, Embedded, ExportFormat, ExportOptions};
 use picos_core::qr::{self, Found};
 use picos_core::render::{self, Encoding};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, State, Webview,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::color::PickedColor;
@@ -86,6 +87,9 @@ enum Outcome {
 
 struct Screen {
     image: RgbImage,
+    /// The color profile `image`'s values are in (`None`: sRGB), which its
+    /// frame file carries too.
+    icc_profile: Option<Arc<[u8]>>,
     frame: u64,
     file: PathBuf,
     units: Units,
@@ -213,7 +217,8 @@ async fn begin<R: Runtime>(
 }
 
 /// Every monitor's pixels, each also written to `frames` as a fast PNG for
-/// its overlay to show.
+/// its overlay to show. The PNG carries the display's profile, so the
+/// overlay shows the frozen screen in the colors the screen had.
 fn capture_screens(frames: &Path) -> Result<Vec<Screen>, CommandError> {
     let screens = picos_capture::capture(std::process::id())?;
     fs::create_dir_all(frames)?;
@@ -224,11 +229,15 @@ fn capture_screens(frames: &Path) -> Result<Vec<Screen>, CommandError> {
             // Screens have no transparency, whatever alpha the OS reports.
             let image = DynamicImage::ImageRgba8(screen.image).to_rgb8();
             let file = frames.join(format!("frame-{index}.png"));
-            let encoded =
-                render::encode(&DynamicImage::ImageRgb8(image.clone()), None, Encoding::Png)?;
+            let encoded = render::encode(
+                &DynamicImage::ImageRgb8(image.clone()),
+                screen.icc_profile.as_deref(),
+                Encoding::Png,
+            )?;
             fs::write(&file, encoded.bytes)?;
             Ok(Screen {
                 image,
+                icc_profile: screen.icc_profile.map(Arc::from),
                 frame: 0,
                 file,
                 units: screen.units,
@@ -259,6 +268,12 @@ fn open_overlay<R: Runtime>(
         .shadow(false)
         .focused(false)
         .visible(false)
+        // On macOS a click on a window that is not key only makes it key,
+        // unless its view takes that first click, and WKWebView sends no
+        // pointer moves to a window that is not key. Should the overlay
+        // show without becoming key (macOS may delay or refuse picos's
+        // activation), the first click or drag still selects.
+        .accept_first_mouse(true)
         .initialization_script(window::platform_script());
     if let Some(dir) = &captures.webview_data {
         builder = builder.data_directory(dir.clone());
@@ -337,6 +352,10 @@ pub fn show_overlay<R: Runtime>(
     window.show()?;
     if primary {
         window.set_focus()?;
+        // Built unfocused, the overlay's webview is not the one that takes
+        // keys (wry gives it the keyboard only in a window built focused),
+        // so Esc, Return, and the arrow keys would wait for a first click.
+        AsRef::<Webview<R>>::as_ref(&window).set_focus()?;
     }
     Ok(())
 }
@@ -362,12 +381,13 @@ pub async fn finish_capture<R: Runtime>(
     captures: State<'_, Captures>,
 ) -> Result<(), CommandError> {
     let index = screen_index(&window).ok_or(CommandError::NoCapture)?;
-    let (image, purpose) = {
+    let (image, icc_profile, purpose) = {
         let session = captures.lock();
         let session = session.as_ref().ok_or(CommandError::NoCapture)?;
         let screen = session.screens.get(index).ok_or(CommandError::NoCapture)?;
         (
             cut(&screen.image, selection).ok_or(CommandError::NoCapture)?,
+            screen.icc_profile.clone(),
             session.purpose,
         )
     };
@@ -384,11 +404,10 @@ pub async fn finish_capture<R: Runtime>(
             })
             .await?,
         ),
-        // The frame holds the screen's values as the OS gave them, with no
-        // profile, so they are taken as sRGB.
-        Purpose::PickColor => {
-            Outcome::Picked(PickedColor::from(Color::opaque(image.get_pixel(0, 0).0)))
-        }
+        Purpose::PickColor => Outcome::Picked(PickedColor::from(screen_color(
+            image.get_pixel(0, 0).0,
+            icc_profile.as_deref(),
+        ))),
     };
     end(&app, Some(outcome));
     Ok(())
@@ -409,6 +428,17 @@ fn cut(image: &RgbImage, selection: Selection) -> Option<RgbImage> {
     let height = selection.height.min(image.height() - y);
     (width > 0 && height > 0)
         .then(|| image::imageops::crop_imm(image, x, y, width, height).to_image())
+}
+
+/// A screen pixel, `rgb` in the display's `icc_profile` (`None`: sRGB), in
+/// sRGB, as Digital Color Meter reads it in sRGB and as the main window
+/// shows colors. On a wide-gamut display the two differ: on one Mac's,
+/// sRGB (200, 60, 40) showed as (165, 67, 41).
+fn screen_color([red, green, blue]: [u8; 3], icc_profile: Option<&[u8]>) -> Color {
+    let mut pixel = [red, green, blue, u8::MAX];
+    ToSrgb::new(icc_profile).convert(&mut pixel);
+    let [red, green, blue, _] = pixel;
+    Color::opaque([red, green, blue])
 }
 
 /// The profile's screenshots folder (`PICOS_PROFILE_DIR`), else the

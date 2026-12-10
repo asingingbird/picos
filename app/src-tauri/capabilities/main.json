@@ -14,6 +14,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-theme",
     "core:window:allow-destroy",
+    "core:webview:allow-set-webview-focus",
     "dialog:allow-open",
     "dialog:allow-save",
     {
@@ -21,7 +22,8 @@
       "allow": [
         { "url": "https://github.com/asingingbird/picos/*" },
         { "url": "ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG" },
-        { "url": "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7" }
+        { "url": "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7" },
+        { "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" }
       ]
     }
   ]

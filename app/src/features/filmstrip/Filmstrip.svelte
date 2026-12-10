@@ -3,6 +3,7 @@
 
   import { t } from '../../lib/i18n/index.svelte';
   import type { FolderEntry } from '../../lib/ipc/api';
+  import { reducedMotion } from '../../lib/motion';
   import FilmstripCell from './FilmstripCell.svelte';
   import {
     cellLeft,
@@ -110,7 +111,7 @@
       placed?.entries === entries &&
       placed.layout === layout &&
       Math.abs(left - strip.scrollLeft) <= 2 * layout.width &&
-      !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      !reducedMotion();
     placed = { entries, layout };
     if (!smooth) scrollLeft = left;
     // The track has its new width once the DOM has updated.

@@ -58,6 +58,13 @@ impl Window {
     pub fn z(&self) -> XCapResult<i32> {
         self.impl_window.z()
     }
+    /// The window's level (`kCGWindowLayer`): 0 for apps' windows, others for
+    /// the menu bar, the Dock, and the system's other windows. picos: see
+    /// PICOS.md.
+    #[cfg(target_os = "macos")]
+    pub fn layer(&self) -> XCapResult<i32> {
+        self.impl_window.layer()
+    }
     /// The window pixel width.
     pub fn width(&self) -> XCapResult<u32> {
         self.impl_window.width()

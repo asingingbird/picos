@@ -4384,6 +4384,7 @@ dependencies = [
  "chrono",
  "image",
  "lru",
+ "objc2-app-kit",
  "picos-ai",
  "picos-capture",
  "picos-core",

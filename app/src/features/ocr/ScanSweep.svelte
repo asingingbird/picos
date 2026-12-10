@@ -65,9 +65,7 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .sweep {
-      display: none;
-    }
+  :global(:root[data-reduce-motion]) .sweep {
+    display: none;
   }
 </style>

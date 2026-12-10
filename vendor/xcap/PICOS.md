@@ -27,6 +27,11 @@ recorder, picos neither builds against nor loads libpipewire.
   macOS 14 deprecates. picos supports macOS 11, where ScreenCaptureKit's
   screenshot API (macOS 14) does not exist, so the calls are kept and the
   build has no warnings.
+- `src/window.rs` and `src/macos/impl_window.rs`: `Window::layer` on macOS,
+  the window's `kCGWindowLayer`. macOS lists the menu bar, the Dock, and
+  other system windows with the apps' windows, and the Dock's covers the
+  whole screen; picos offers only apps' windows (layer 0) in the capture
+  overlay, as Chromium's window picker does.
 
 Everything else is as published. To update xcap, copy the new release's
 `src`, `Cargo.toml`, `LICENSE`, `README.md`, and `build.rs` here and make

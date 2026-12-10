@@ -163,11 +163,12 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --duration-fast: 0ms;
-    --duration-medium: 80ms;
-    --duration-slow: 80ms;
-    --motion: 0;
-  }
+/* Reduced motion (DESIGN.md §7.6): `lib/motion.ts` sets `data-reduce-motion`
+   from the OS's setting, which on macOS the webview's own
+   `prefers-reduced-motion` stops following once it has started. */
+:root[data-reduce-motion] {
+  --duration-fast: 0ms;
+  --duration-medium: 80ms;
+  --duration-slow: 80ms;
+  --motion: 0;
 }

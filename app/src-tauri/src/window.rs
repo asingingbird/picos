@@ -14,12 +14,18 @@ pub const MAIN: &str = "main";
 /// this delay so the app never stays invisible.
 const SHOW_FALLBACK: Duration = Duration::from_secs(3);
 
-/// Tells the UI which OS it runs on, and whether OCR and AI upscale are
-/// offered here (DESIGN.md §6.8), before any of it loads, so it can pick its
-/// window chrome, keys, and actions synchronously at startup.
+/// Tells the UI which OS it runs on, whether OCR and AI upscale are offered
+/// here (DESIGN.md §6.8), and on macOS whether the user asks for reduced
+/// motion (`motion.rs`), before any of it loads, so it can pick its window
+/// chrome, keys, actions, and motion synchronously at startup.
 pub fn platform_script() -> String {
+    // Windows and Linux: the UI follows `prefers-reduced-motion`.
+    #[cfg(target_os = "macos")]
+    let reduce_motion = format!(", reduceMotion: {}", crate::motion::reduced());
+    #[cfg(not(target_os = "macos"))]
+    let reduce_motion = "";
     format!(
-        "window.__PICOS__ = {{ platform: {:?}, ai: {}, upscale: {} }};",
+        "window.__PICOS__ = {{ platform: {:?}, ai: {}, upscale: {}{reduce_motion} }};",
         std::env::consts::OS,
         crate::ai::offered(),
         crate::upscale::offered()
