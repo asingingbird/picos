@@ -65,6 +65,36 @@ jobs:
       - name: Build the app (debug, without installers)
         run: bun tauri build --debug --no-bundle
 
+  # The third-party notices in the About sheet (DESIGN.md §10.5) follow
+  # Cargo.lock and bun.lock: regenerated here, they must equal the committed
+  # file. cargo-about is pinned to the version tool/notices/generate.ts needs.
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (version pinned in rust-toolchain.toml)
+        run: |
+          toolchain="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      # The generator runs cargo-about offline, on every target's crates.
+      - name: Download crates
+        run: cargo fetch --locked
+
+      - name: Check the notices are up to date
+        run: bun run check:notices
+
   # Security advisories (RustSec), licenses, banned crates, and crate sources
   # for every target picos is released for (deny.toml). Action v2.1.5 runs
   # cargo-deny 0.22.2, the version CONTRIBUTING.md installs locally.

@@ -7,6 +7,7 @@
   import { Tooltip } from 'bits-ui';
   import { onMount, untrack } from 'svelte';
 
+  import AboutSheet from './features/about/AboutSheet.svelte';
   import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
   import ColorCard from './features/color/ColorCard.svelte';
@@ -56,6 +57,7 @@
   import Toast from './lib/design/Toast.svelte';
   import { t, type MessageKey } from './lib/i18n/index.svelte';
   import {
+    ABOUT_REQUESTED,
     api,
     CAPTURE_PICKED,
     CAPTURE_SAVED,
@@ -153,6 +155,12 @@
   let colorCard = $state.raw<{ color: PickedColor | null } | null>(null);
   /** The Extract Palette sheet (DESIGN.md §6.10). */
   let extractingPalette = $state(false);
+  /** The About sheet (DESIGN.md §10.5), which macOS's menu bar opens too (`menu.rs`). */
+  let showingAbout = $state(false);
+  $effect(() => {
+    const stop = listen(ABOUT_REQUESTED, () => (showingAbout = true));
+    return () => void stop.then((unlisten) => unlisten());
+  });
   const displayListeners = new Set<(event: DisplayEvent) => void>();
 
   const slideshow = new Slideshow({
@@ -198,6 +206,7 @@
     'commandPalette',
     'settings',
     'shortcuts',
+    'about',
   ];
 
   function available(id: ActionId): boolean {
@@ -320,6 +329,9 @@
         return openSettings('general');
       case 'shortcuts':
         return openSettings('shortcuts');
+      case 'about':
+        showingAbout = true;
+        return;
       case 'edit':
         return void (edit ? finishEditing() : startEditing());
       case 'undo':
@@ -645,6 +657,7 @@
     'trash',
     'settings',
     'shortcuts',
+    'about',
   ];
   /** Shown in the ⋯ menu only while there are pins to act on. */
   const WHILE_PINNED: readonly ActionId[] = ['releasePins', 'closePins'];
@@ -1370,6 +1383,9 @@
   {/if}
   {#if downloadingOcr}
     <OcrDownloadSheet bind:open={downloadingOcr} ondownloaded={() => void recognizeText()} />
+  {/if}
+  {#if showingAbout}
+    <AboutSheet bind:open={showingAbout} />
   {/if}
   {#if viewer.current}
     <ConfirmDialog

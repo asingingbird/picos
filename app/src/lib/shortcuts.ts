@@ -39,6 +39,7 @@ export type ActionId =
   | 'commandPalette'
   | 'settings'
   | 'shortcuts'
+  | 'about'
   | 'edit'
   | 'undo'
   | 'redo'
@@ -147,6 +148,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'commandPalette', label: 'action.commandPalette', group: 'window', keys: ['Mod+K'] },
   { id: 'settings', label: 'action.settings', group: 'window', keys: ['Mod+,'] },
   { id: 'shortcuts', label: 'action.shortcuts', group: 'window', keys: ['?'] },
+  { id: 'about', label: 'action.about', group: 'window', keys: [] },
 ];
 
 export type ShortcutOverrides = Readonly<Record<string, string | null>>;

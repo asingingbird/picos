@@ -10,6 +10,8 @@ mod commands;
 mod edits;
 mod export;
 mod files;
+#[cfg(target_os = "macos")]
+mod menu;
 mod open;
 mod pdf;
 mod pin;
@@ -43,6 +45,10 @@ fn main() {
     // listens only when the test runner sets `TAURI_WEBDRIVER_PORT`.
     #[cfg(feature = "e2e")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    // macOS's menu bar: Tauri's default, whose About item opens the About
+    // sheet (`menu.rs`). Windows and Linux have no menu bar.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::handle);
     let app = builder
         .manage(registry::Registry::default())
         .manage(protocol::RenditionCache::default())

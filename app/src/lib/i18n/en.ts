@@ -77,6 +77,7 @@ export const en = {
   'action.pin': 'Pin to Screen',
   'action.releasePins': 'Make Pins Clickable',
   'action.closePins': 'Close All Pins',
+  'action.about': 'About picos',
   'action.group.file': 'File',
   'action.group.navigate': 'Browse',
   'action.group.view': 'View',
@@ -719,6 +720,25 @@ export const en = {
   'color.exportStrip': 'Export Strip…',
   'color.stripName': '{stem}-palette',
   'color.done': 'Done',
+  'about.title': 'About picos',
+  'about.close': 'Close',
+  'about.version': 'Version {version}',
+  'about.license': 'Licensed under {license}.',
+  'about.repository': 'Source Code on GitHub',
+  'about.downloads':
+    'ONNX Runtime and the OCR and AI upscale models download only when first used. They are not part of picos and come under their own licenses: MIT for ONNX Runtime, Apache-2.0 for the OCR models, and BSD-3-Clause for the upscale models.',
+  'about.notices': 'Third-Party Notices',
+  'about.back': 'Back',
+  'about.search': 'Search components',
+  'about.components': 'Components',
+  'about.group': '{kind} ({count})',
+  'about.kind.font': 'Fonts',
+  'about.kind.library': 'Native Libraries',
+  'about.kind.npm': 'npm Packages',
+  'about.kind.crate': 'Rust Crates',
+  'about.noMatch': 'No component matches “{query}”.',
+  'about.loading': 'Loading the notices…',
+  'about.loadFailed': 'Couldn’t load the notices.',
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -146,6 +146,19 @@ mark a user's download has.
 | The same on an Intel Mac, or the `x64` DMG under Rosetta | The same dialogs and Open Anyway | DESIGN.md §10.4 |
 | In the opened release build on Apple Silicon: ⌘K → "Recognize Text" on a screenshot, downloading ONNX Runtime | ONNX Runtime loads and the text is read: the hardened runtime is off, so library validation does not refuse it | DESIGN.md §10.4, "Code signing" |
 
+## About sheet (P6, built 2026-12-09 on Windows)
+
+Any build from `main` (`make run`), with a throwaway profile. The menu
+item's code was only type-checked for `aarch64-apple-darwin` on Windows.
+
+| Check | Expected | Record in |
+|---|---|---|
+| The menu bar: picos ▸ About picos; Esc; then ⌘K → "About picos" and the ⋯ menu → About picos | All three open picos's About sheet (the icon, "picos", "Version 0.1.0", "Licensed under MIT OR Apache-2.0", "© 2026 The picos contributors"), never the standard About panel; the rest of the menu bar (Hide, Quit, Edit, Window) works as before | DESIGN.md §10.5, "About sheet" (remove its **[to verify on a Mac]**) |
+| picos ▸ About picos while picos's window is minimized to the Dock | Record whether the window comes back with the sheet or the sheet waits in the minimized window (picos does not unminimize it) | DESIGN.md §10.5, "About sheet" |
+| Third-Party Notices: type `inter`; Tab to the list, ↓ ↑ Home End; Tab to the license text, ↓ and Page Down; drag across a few lines and ⌘C; then Settings → Appearance at 90 % and 130 %, light and dark | In WKWebView the focus rings show on the list row and on the text pane, the arrows move through the list, the keyboard scrolls the text pane (WebKit makes scroll areas no tab stops of its own, so the pane has a tabindex), the copied lines paste into TextEdit, and the text stays readable at both scales | DESIGN.md §10.5, "About sheet" |
+| The About sheet on Apple Silicon with macOS 14 or later, then on the Intel build | The note about ONNX Runtime and the models shows on Apple Silicon only, where OCR and AI upscale are offered | DESIGN.md §10.5, "About sheet" |
+| "Source Code on GitHub" | Safari (or the default browser) opens github.com/asingingbird/picos | DESIGN.md §10.5, "About sheet" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,

@@ -322,6 +322,9 @@ export function codecHint(error: unknown): CodecHint {
 /** Event from `open.rs`: an open request is waiting for `takePendingOpen`. */
 export const OPEN_REQUESTED = 'open-requested';
 
+/** Event from `menu.rs` (macOS): the menu bar's About item was chosen. */
+export const ABOUT_REQUESTED = 'about-requested';
+
 export const api = {
   openImage: (path: string) => invoke<OpenedImage>('open_image', { path }),
   listFolder: (path: string) => invoke<FolderListing>('list_folder', { path }),

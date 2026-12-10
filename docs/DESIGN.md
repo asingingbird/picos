@@ -1523,6 +1523,7 @@ dialog.
 | Scan QR code in the image / on screen / on the clipboard; create QR code; stitch images; pin to screen, make pins clickable, close all pins | None by default (the ⋯ menu's Tools group and the palette) | P4 |
 | Compare two images; leave compare | None by default (the ⋯ menu's View group and the palette); `Esc` | P5 |
 | Pick color; leave it / pick color from the screen; extract palette | `Shift+I`; `Esc` / none by default (the ⋯ menu's Tools group and the palette) | P5 |
+| About picos and its third-party notices | None by default (the ⋯ menu's Window group and the palette; on macOS also picos ▸ About picos in the menu bar) | P6 |
 
 ### 7.6 Accessibility
 
@@ -1699,6 +1700,8 @@ scripts:
 | `bun run test` | `cargo test` and `vitest` |
 | `bun run test:e2e` | Builds the e2e binary and runs the WebdriverIO suite (§10.2) |
 | `bun run build` | `tauri build` for the current OS |
+| `bun run notices` | Regenerates the third-party notices the About sheet shows (§10.5) |
+| `bun run check:notices` | Fails if the committed notices differ from a fresh run |
 
 ### 10.2 Testing
 
@@ -1716,7 +1719,7 @@ scripts:
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. |
+| `ci.yml` | Every push and pull request | Matrix `ubuntu-22.04`, `windows-latest`, `macos-latest`: check, test, debug build. Caches Cargo and Bun. A `cargo-deny` job on `ubuntu-latest` checks advisories, licenses, bans, and sources, and a `notices` job regenerates the third-party notices and fails when the committed file differs (§10.5). |
 | `e2e.yml` | Push to `main`, pull requests, nightly (03:17 UTC), manual | WebdriverIO end-to-end tests on the three OSes (Linux under Xvfb); uploads `target/e2e/logs` on failure |
 | `fuzz.yml` | Nightly | Time-boxed fuzzing of `picos-core` |
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
@@ -1824,6 +1827,82 @@ notice) ships inside the app's About window.
   `cssparser-macros`, `dtoa-short`, `selectors`, `option-ext`).
   `openssl-sys` and `aws-lc-sys` are banned (picos uses rustls on ring),
   and crates come from crates.io only.
+- **Third-party notices.** `bun run notices` runs `tool/notices/generate.ts`,
+  which writes `app/src/features/about/third-party-notices.json`: on
+  2026-12-09, 579 components and 289 distinct license texts (566 KB). It
+  takes three sources:
+  - *Rust crates:* cargo-about 0.9.3 (MIT OR Apache-2.0) with
+    `tool/notices/about.toml`: the crates of the workspace for the four
+    release targets (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`,
+    `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`), without build and
+    dev dependencies or picos's own crates (`publish = false`), with each
+    crate's own license files where it has them and the SPDX text where it
+    has none. 560 crates, `vendor/xcap` among them (Apache-2.0). A crate
+    offering a choice is noted under MIT, else Apache-2.0, else the other
+    permissive licenses in the order `about.toml` gives; with Apache-2.0
+    after BSD-3-Clause the file grew from 466 KB to 530 KB of texts. It
+    runs offline (`--frozen`) and stops on a crate whose license it cannot
+    establish (`--fail`).
+  - *npm packages:* a Vite build of the UI in memory, with a plugin that
+    records each module with code in the output and the source of each
+    asset, so only what reaches the bundle counts and dev-only packages
+    never do: 17 packages (Svelte, Bits UI and the packages it pulls in,
+    Lucide, the Tauri API and its dialog and opener plugins,
+    `@fontsource-variable/inter`, and `vite` for the modulepreload
+    polyfill it adds), each with its LICENSE files. Three need help,
+    written down in the script: `vite`'s `LICENSE.md` is cut before the
+    licenses of what its CLI bundles, the dialog and opener packages ship
+    only `LICENSE.spdx` and take the text of their Rust crate, and
+    `svelte-toolbelt` declares no license (its LICENSE is MIT).
+  - *Bundled files:* Inter 4.001 (OFL-1.1, with
+    `crates/picos-core/assets/fonts/Inter-LICENSE.txt`), the TTFs
+    picos-core embeds and the annotate stage loads; and Microsoft's
+    WebView2 loader, `WebView2LoaderStatic.lib` from WebView2 SDK
+    1.0.3800.47, which `webview2-com-sys` 0.39.1 links into Windows builds
+    statically (the file is byte-identical to the SDK package's), with
+    the SDK's `LICENSE.txt` as `tool/notices/WebView2-LICENSE.txt`
+    **[verified]**. The generator stops when the bundle takes a file from
+    the repository outside `app/` that has no notice, and when
+    `webview2-com-sys` changes version, until the SDK it ships is checked.
+
+  The file stores each text once (LF line ends) and lists one component
+  and one text per line, so a change reads as a small diff. `bun run
+  check:notices` regenerates it in memory and fails, naming the components
+  that changed, when it differs from the committed file; the `notices` job
+  in `ci.yml` runs it on Ubuntu after `cargo fetch --locked`, with
+  cargo-about 0.9.3 from `taiki-e/install-action`. On the development PC
+  the file regenerates byte for byte, also from an empty Cargo home, and
+  the check failed on an altered copy **[verified]**. A change to
+  `Cargo.lock` or `bun.lock` that touches a shipped dependency therefore
+  needs `bun run notices` in the same commit. Not covered: the libraries
+  the AppImage carries from the build machine (Tauri's bundler copies
+  WebKitGTK's helper processes and runs linuxdeploy's GTK plugin, which
+  deploys GTK and the shared libraries picos links); their notices are not
+  in the file **[to verify: which libraries, and how to list them]**. The
+  `.deb` and `.rpm` use the distribution's packages instead.
+- **About sheet** (`app/src/features/about/`). *About picos* is in the ⋯
+  menu and the command palette (Window group, no default key). On macOS
+  the menu bar is Tauri's default one, whose About item opened the
+  standard About panel (name, version, copyright, but no license or
+  notices); `menu.rs` replaces that item with one of the same label that
+  emits `about-requested`, on which the main window opens the sheet
+  **[to verify on a Mac]**. Windows and Linux have no menu bar. The sheet
+  shows the app icon (`app/icon.svg`), the name, the version Tauri reports
+  (`getVersion()`, the workspace `Cargo.toml` version), "Licensed under
+  MIT OR Apache-2.0", the copyright line (a test keeps both equal to
+  `tauri.conf.json`'s), a button that opens the repository, and, where OCR
+  and AI upscale are offered, a note that ONNX Runtime (MIT) and their
+  models (Apache-2.0, BSD-3-Clause) download on first use under their own
+  licenses (§6.8). *Third-Party Notices* turns the sheet into a search
+  field, the components grouped by kind (fonts, native libraries, npm
+  packages, Rust crates) in a list box the arrow keys, Home, and End move
+  through, and the chosen component's license expression and texts
+  beside it, selectable and a tab stop of its own so the keyboard can
+  scroll it. The file loads through a dynamic import, as a chunk of its
+  own, the first time the notices open; Tauri compresses release assets
+  with Brotli at quality 9, at which the chunk is 34.7 KB (577 KB
+  uncompressed), what it adds to the binary **[verified on the chunk; not
+  measured in an installer]**.
 
 ## 11. Dependencies
 
@@ -1865,6 +1944,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Font | `@fontsource-variable/inter` | 5.3.1 | OFL-1.1 |
 | Tests | `vitest`, `@playwright/test` | 5.1.2, 1.65.2 | MIT, Apache-2.0 |
 | End-to-end tests (dev only) | `webdriverio` and `@wdio/*`, `@wdio/tauri-service`, `tauri-plugin-wdio-webdriver` | 10.2.0, 2.0.0-next.1, 2.0.0-next.1 | MIT |
+| Third-party notices (dev only, §10.5) | `cargo-about` | 0.9.3 | MIT OR Apache-2.0 |
 
 ## 12. Risks
 
