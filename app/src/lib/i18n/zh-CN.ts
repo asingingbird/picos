@@ -202,6 +202,8 @@ export const zhCN: Messages = {
   'settings.canvas.checkerboard': '棋盘格',
   'settings.uiScale': '界面大小',
   'settings.uiScale.detail': '缩放文字和控件，图片大小不变。',
+  'settings.titleBar': '标题栏',
+  'settings.titleBar.footnote': '窗口较窄时放不下的按钮仍可在 ⋯ 菜单中找到。',
   'settings.shortcuts.hint': '点按快捷键，然后按下新的按键。按 Esc 取消。',
   'settings.shortcuts.recording': '请键入快捷键…',
   'settings.shortcuts.none': '无',

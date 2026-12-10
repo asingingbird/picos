@@ -4,6 +4,7 @@
   import { MediaQuery } from 'svelte/reactivity';
 
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { CanvasColor, Theme } from '../../lib/ipc/api';
   import {
@@ -16,6 +17,8 @@
     UI_SCALES,
     type ColorScheme,
   } from '../../lib/settings.svelte';
+  import { ACTIONS, actionSpec, type ActionId } from '../../lib/shortcuts';
+  import { shownButtons, TITLE_BAR_BUTTONS, withButton } from '../../lib/title-bar';
   import Group from './Group.svelte';
   import Row from './Row.svelte';
 
@@ -33,6 +36,11 @@
     if (canvas !== 'auto') return canvasBackground(canvas, scheme);
     return `linear-gradient(135deg, ${canvasBackground('auto', 'light')} 50%, ${canvasBackground('auto', 'dark')} 50%)`;
   }
+
+  /** The title bar's optional buttons this system offers (Recognize Text is missing on some Macs), and those shown. */
+  const offered = (id: ActionId) => ACTIONS.some((action) => action.id === id);
+  const barButtons = TITLE_BAR_BUTTONS.filter((button) => offered(button.id));
+  const shown = $derived(new Set(shownButtons(settings.value.titleBar, offered).map((button) => button.id)));
 </script>
 
 <Group>
@@ -103,6 +111,18 @@
       labelledby="settings-scale"
     />
   </Row>
+</Group>
+
+<Group title={t('settings.titleBar')} footnote={t('settings.titleBar.footnote')}>
+  {#each barButtons as button (button.id)}
+    <Row id="settings-bar-{button.id}" label={t(actionSpec(button.id).label)}>
+      <Switch
+        checked={shown.has(button.id)}
+        onCheckedChange={(on) => settings.update({ titleBar: withButton(settings.value.titleBar, button.id, on) })}
+        labelledby="settings-bar-{button.id}"
+      />
+    </Row>
+  {/each}
 </Group>
 
 <style>

@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   filmstrip: true,
   inspector: false,
   shortcuts: {},
+  titleBar: null,
 };
 
 /** A resolved color scheme: what the `system` theme becomes. */

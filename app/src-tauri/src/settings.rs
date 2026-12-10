@@ -81,6 +81,9 @@ pub struct Settings {
     pub inspector: bool,
     /// Shortcut overrides by action ID: one chord, or `None` for none.
     pub shortcuts: BTreeMap<String, Option<String>>,
+    /// The title bar's optional buttons by action ID; `None` shows the
+    /// default ones (`app/src/lib/title-bar.ts`).
+    pub title_bar: Option<Vec<String>>,
 }
 
 impl Default for Settings {
@@ -95,6 +98,7 @@ impl Default for Settings {
             filmstrip: true,
             inspector: false,
             shortcuts: BTreeMap::new(),
+            title_bar: None,
         }
     }
 }
@@ -123,6 +127,7 @@ impl Settings {
                 .get("shortcuts")
                 .and_then(Value::as_object)
                 .map_or(defaults.shortcuts, shortcut_overrides),
+            title_bar: fields.get("titleBar").and_then(title_bar_buttons),
         }
     }
 }
@@ -165,6 +170,17 @@ fn shortcut_overrides(fields: &Map<String, Value>) -> BTreeMap<String, Option<St
             _ => None,
         })
         .collect()
+}
+
+/// The strings of a list, once each; anything but a list is none.
+fn title_bar_buttons(value: &Value) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in value.as_array()?.iter().filter_map(Value::as_str) {
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    Some(ids)
 }
 
 /// The settings file and the copy kept when it could not be read.
@@ -265,6 +281,7 @@ mod tests {
                 "filmstrip": true,
                 "inspector": false,
                 "shortcuts": {},
+                "titleBar": null,
             })
         );
     }
@@ -294,6 +311,7 @@ mod tests {
             "filmstrip": "false",
             "inspector": true,
             "shortcuts": { "next": "ArrowRight", "rotate": null, "zoom": 5 },
+            "titleBar": ["copyImage", 3, "trash", "copyImage"],
         }));
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.accent, Accent::Blue);
@@ -310,11 +328,18 @@ mod tests {
                 ("rotate".to_owned(), None),
             ])
         );
+        assert_eq!(
+            settings.title_bar,
+            Some(vec!["copyImage".to_owned(), "trash".to_owned()])
+        );
 
-        let low = from_json(json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [] }));
+        let low = from_json(
+            json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [], "titleBar": "trash" }),
+        );
         assert_eq!(low.ui_scale, 0.9);
         assert_eq!(low.slideshow_seconds, 2);
         assert!(low.shortcuts.is_empty());
+        assert_eq!(low.title_bar, None);
         assert_eq!(from_json(json!({ "uiScale": 1.04 })).ui_scale, 1.0);
         assert_eq!(
             from_json(json!({ "slideshowSeconds": 7.6 })).slideshow_seconds,
@@ -361,6 +386,7 @@ mod tests {
             filmstrip: false,
             inspector: true,
             shortcuts: BTreeMap::from([("next".to_owned(), None)]),
+            title_bar: Some(vec!["pin".to_owned()]),
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load(), settings);

@@ -1,11 +1,27 @@
 <script lang="ts">
-  import { Camera, FolderOpen, ImageDown, Info, Search, SquarePen } from '@lucide/svelte';
+  import {
+    Camera,
+    Columns2,
+    Copy,
+    FolderOpen,
+    ImageDown,
+    Info,
+    Maximize,
+    Pin,
+    Pipette,
+    Play,
+    ScanQrCode,
+    ScanText,
+    Search,
+    SquarePen,
+    Trash2,
+  } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
   import { Tooltip } from 'bits-ui';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Component } from 'svelte';
 
   import AboutSheet from './features/about/AboutSheet.svelte';
   import BatchSheet from './features/batch/BatchSheet.svelte';
@@ -89,6 +105,7 @@
     shortcutLabel,
     type ActionId,
   } from './lib/shortcuts';
+  import { shownButtons } from './lib/title-bar';
   import { showToast } from './lib/toast.svelte';
 
   type SettingsTab = 'general' | 'appearance' | 'shortcuts';
@@ -178,6 +195,40 @@
   });
 
   const overrides = $derived(settings.value.shortcuts);
+
+  /** The icons of the title bar's optional buttons (DESIGN.md §7.2). */
+  const BAR_ICONS: Partial<Record<ActionId, Component<{ size?: number; strokeWidth?: number }>>> = {
+    scanQr: ScanQrCode,
+    recognizeText: ScanText,
+    pickColor: Pipette,
+    pin: Pin,
+    copyImage: Copy,
+    trash: Trash2,
+    compare: Columns2,
+    slideshow: Play,
+    fullscreen: Maximize,
+  };
+  /** The optional buttons the user shows that this system offers, in the bar's order. */
+  const barButtons = $derived(
+    shownButtons(settings.value.titleBar, (id) => ACTIONS.some((action) => action.id === id)),
+  );
+
+  /** Whether a title bar button's action is on, for those that toggle; undefined for the rest. */
+  function barPressed(id: ActionId): boolean | undefined {
+    switch (id) {
+      case 'pickColor':
+        return picking;
+      case 'compare':
+        return comparing !== null;
+      case 'slideshow':
+        return slideshow.playing;
+      case 'fullscreen':
+        return fullscreen;
+      default:
+        return undefined;
+    }
+  }
+
   const image = $derived(viewer.error ? null : viewer.current);
   const title = $derived(viewer.current?.name ?? 'picos');
   const detail = $derived.by(() => {
@@ -1131,6 +1182,22 @@
 
 <svelte:window {onkeydown} {onpointermove} />
 
+<!-- One of the title bar's optional buttons (Settings → Appearance). -->
+{#snippet barButton(id: ActionId)}
+  {@const Icon = BAR_ICONS[id]}
+  {#if Icon}
+    <IconButton
+      label={t(actionSpec(id).label)}
+      shortcut={shortcutLabel(id, overrides)}
+      pressed={barPressed(id)}
+      disabled={!available(id)}
+      onclick={() => run(id)}
+    >
+      <Icon size={16} strokeWidth={1.5} />
+    </IconButton>
+  {/if}
+{/snippet}
+
 <!-- Focus returning from a native dialog must not pop a tooltip open. -->
 <Tooltip.Provider delayDuration={500} ignoreNonKeyboardFocus>
   <div class="app">
@@ -1148,6 +1215,16 @@
             >
               <Camera size={16} strokeWidth={1.5} />
             </IconButton>
+          {/snippet}
+          {#snippet leadingExtras()}
+            {#each barButtons.filter((button) => button.side === 'leading') as button (button.id)}
+              {@render barButton(button.id)}
+            {/each}
+          {/snippet}
+          {#snippet trailingExtras()}
+            {#each barButtons.filter((button) => button.side === 'trailing') as button (button.id)}
+              {@render barButton(button.id)}
+            {/each}
           {/snippet}
           {#snippet trailing()}
             <IconButton

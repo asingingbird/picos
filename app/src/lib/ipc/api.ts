@@ -116,6 +116,8 @@ export interface Settings {
   inspector: boolean;
   /** Shortcut overrides by action ID: one chord, or null for none (`lib/shortcuts.ts`). */
   shortcuts: Record<string, string | null>;
+  /** The title bar's optional buttons by action ID; null shows the default ones (`lib/title-bar.ts`). */
+  titleBar: string[] | null;
 }
 
 export interface RecentFile {

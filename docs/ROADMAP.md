@@ -413,6 +413,13 @@ in `docs/perf/`.
       hue, hex, recent colors). Checked on Windows in every surface,
       including a pick undone as one step and Escape closing only the
       picker; WebKit on macOS and Linux is on the check lists.
+- [x] Optional title bar buttons (built 2026-12-10, §7.2): Scan QR Code,
+      Recognize Text, Copy Image, and Move to Trash by default; Pick
+      Color, Pin to Screen, Compare, Slideshow, and Full Screen besides,
+      each shown or hidden in Settings → Appearance → Title Bar. Buttons
+      a narrow window has no room for are hidden and stay in the ⋯ menu.
+      Checked on Windows at full width, about 690 px, and 500 px, and with
+      the switches; macOS and Linux are on the check lists.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through

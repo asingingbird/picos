@@ -200,6 +200,8 @@ export const en = {
   'settings.canvas.checkerboard': 'Checkerboard',
   'settings.uiScale': 'Interface size',
   'settings.uiScale.detail': 'Scales text and controls. Images keep their size.',
+  'settings.titleBar': 'Title Bar',
+  'settings.titleBar.footnote': 'Buttons a narrow window has no room for stay in the ⋯ menu.',
   'settings.shortcuts.hint': 'Click a shortcut, then press the new keys. Esc cancels.',
   'settings.shortcuts.recording': 'Type a shortcut…',
   'settings.shortcuts.none': 'None',

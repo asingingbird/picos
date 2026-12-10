@@ -1413,6 +1413,23 @@ actions; the HUD carries previous, zoom, fit or fill, rotate, and next. In
 full screen the title bar, the filmstrip, and the info panel step aside
 (§6.1, item 10).
 
+**Optional buttons** (owner, 2026-12-10) follow Take Screenshot or come
+before the palette button, each shown or hidden in Settings → Appearance →
+Title Bar (`lib/title-bar.ts`; stored as `titleBar`, a list of action IDs,
+null for the defaults):
+
+| Side | Buttons, in order | Shown by default |
+|---|---|---|
+| Leading | Scan QR Code in Image, Recognize Text (only where OCR exists, §6.9), Pick Color, Pin to Screen | Scan QR Code, Recognize Text |
+| Trailing | Copy Image, Move to Trash, Compare, Slideshow, Full Screen | Copy Image, Move to Trash |
+
+Each runs its action as the ⋯ menu does, disabled when the action is
+unavailable; those that toggle (Pick Color, Compare, Slideshow, Full
+Screen) show as pressed while on. The title keeps its width first: each
+side's buttons get what the side has left, and the ones that do not fit
+are hidden, last first, so they are neither seen nor reached with Tab.
+Every one of them stays in the ⋯ menu and the palette.
+
 Right-click does nothing in picos for now (owner, 2026-12-09), leaving it
 free for a use of its own later. The webview's page menu (Back, Reload,
 Save As, Print, Inspect) never shows, in any window, read-only text such as
