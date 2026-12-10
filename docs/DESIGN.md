@@ -1722,10 +1722,9 @@ scripts:
 | `release.yml` | Push of a `v*` tag | `tauri-apps/tauri-action@v1` on `macos-latest` (`--target aarch64-apple-darwin` and `--target x86_64-apple-darwin`), `ubuntu-22.04`, `windows-latest`. Creates a **draft** GitHub Release with every bundle and the updater's `latest.json`; a maintainer reviews and publishes it **[verified, tauri-action README]**. |
 | `models.yml` | Manual | Converts Real-ESRGAN `.pth` to ONNX, hashes the results, uploads them to a `models-v1` release |
 
-Secrets (updater key, Apple certificates and notarization credentials,
-Windows signing certificate) exist only in the repository's Actions secrets.
-Pull requests from forks never see them, so only maintainer tags can produce
-signed releases.
+Secrets (today only the updater key) exist only in the repository's Actions
+secrets. Pull requests from forks never see them, so only maintainer tags
+can produce releases the updater accepts.
 
 ### 10.4 Release and update
 
@@ -1769,10 +1768,29 @@ signed releases.
   `https://github.com/asingingbird/picos/releases/latest/download/latest.json`.
   The updater signing key is generated once, stored as an Actions secret, and
   backed up offline.
-- **Code signing:** macOS Developer ID signing and notarization require a
-  paid Apple Developer membership; Windows signing requires a certificate.
-  Unsigned builds work but trigger Gatekeeper and SmartScreen warnings.
-  Whether to sign at launch is an open decision (§13).
+- **Code signing:** none (decided 2026-12-09, §13). Developer ID signing and
+  notarization need a paid Apple Developer membership, and Windows signing
+  a certificate or a signing service. Instead:
+  - **macOS:** `release.yml` signs the bundle ad hoc
+    (`APPLE_SIGNING_IDENTITY=-`, which Tauri applies to the whole bundle).
+    A bundle that is only linker-signed, as Rust leaves it, is called
+    "damaged" when downloaded and cannot be opened; signed ad hoc, macOS
+    says it could not verify the app, and Privacy & Security offers Open
+    Anyway (measured with Tauri on macOS 26 by
+    [another project](https://github.com/yw0nam/YUI/issues/1691);
+    **[to verify]** for picos's own DMG). The hardened runtime is off
+    (`bundle.macOS.hardenedRuntime`): its library validation loads only
+    libraries signed by Apple or by the app's team, and an ad hoc app has
+    none, so ONNX Runtime, which picos downloads and loads (§6.8), would be
+    refused ([Apple](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)).
+    Notarizing later needs the hardened runtime back on with
+    `com.apple.security.cs.disable-library-validation`.
+  - **Windows:** SmartScreen shows "Windows protected your PC" for the
+    unsigned installers until the user chooses More info → Run anyway;
+    Windows 11's Smart App Control, when on, blocks them outright
+    ([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
+  - **Linux:** packages and the AppImage need no signature.
+  - The README and each release's notes give these first-open steps.
 
 ### 10.5 Open-source project files
 
@@ -1849,7 +1867,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | App identifier | Reverse-DNS name | `io.github.asingingbird.picos` (the repository is `asingingbird/picos`, from the git remote) |
 | Minimum macOS version | 10.15 / 11 / 12 | **Decided:** macOS 11 |
 | arm64 builds at launch | Yes / later | Later, once x64 releases are stable |
-| Code signing at launch | None / macOS only / both | Decide before P6 |
+| Code signing at launch | None / macOS only / both | **Decided (2026-12-09):** none; the macOS bundle is signed ad hoc so Gatekeeper offers Open Anyway (§10.4) |
 | HEIC and RAW support | Built in / optional download / skip | **Decided (2026-12-09):** HEIC through the OS's decoder (ImageIO, WIC, libheif where installed); RAW through the full-size JPEG preview the camera embeds |
 | Languages at launch | English / English + Simplified Chinese / more | **Decided:** English and Simplified Chinese |
 | Update checks | On by default / ask on first run | Ask on first run; built that way in P1 (§8.3) |

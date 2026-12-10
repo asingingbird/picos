@@ -2,8 +2,9 @@ name: Release
 
 # Pushing a tag such as `v0.1.0` builds installers for every platform and
 # attaches them to a draft GitHub Release. A maintainer reviews the draft
-# and publishes it. Builds are unsigned until code signing is set up
-# (docs/DESIGN.md §10.4).
+# and publishes it. Releases are not code-signed (decided 2026-12-09,
+# docs/DESIGN.md §10.4): the macOS app is signed ad hoc so that Gatekeeper
+# offers Open Anyway instead of calling it damaged.
 
 on:
   push:
@@ -86,10 +87,18 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The ad hoc identity: Tauri signs the whole bundle with it. Only
+          # macOS reads it.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         with:
           tagName: v__VERSION__
           releaseName: picos v__VERSION__
-          releaseBody: Unsigned preview build. Download the installer for your platform below.
+          releaseBody: |
+            picos is not code-signed, so each system asks once before it first opens it.
+
+            - **macOS:** open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag picos to Applications. Open it; when macOS says it could not verify picos, click Done. Then open System Settings → Privacy & Security, click Open Anyway (offered for about an hour), and confirm with your password.
+            - **Windows:** run the `.exe` installer (or the `.msi`). If SmartScreen says "Windows protected your PC", click More info, then Run anyway. Windows 11's Smart App Control, when it is on, blocks unsigned apps without that choice.
+            - **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage` executable (`chmod +x`) and run it.
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }}

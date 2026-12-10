@@ -4,14 +4,35 @@ A light, elegant image viewer for macOS, Windows, and Linux, with a small set
 of focused tools around it: crop, resize, annotate, screenshot, QR, stitch,
 and a few extras such as AI upscaling and OCR.
 
-> **Status:** early development (phase P5 of the [roadmap](docs/ROADMAP.md)).
-> There is no release yet.
+> **Status:** preparing the 1.0 release (phase P6 of the
+> [roadmap](docs/ROADMAP.md)). No release is published yet.
 
 ## Documents
 
 - [Design](docs/DESIGN.md) — goals, architecture, UI design system, decisions.
 - [Roadmap](docs/ROADMAP.md) — phases and exit criteria.
 - [P0 measurements](docs/perf/p0.md) — startup, decode, and rendering numbers.
+
+## Installing
+
+Installers for each system are attached to the
+[releases](https://github.com/asingingbird/picos/releases). picos is not
+code-signed, so each system asks once before it first opens it:
+
+- **macOS 11 or later:** open the `.dmg` for your Mac (`aarch64` for Apple
+  silicon, `x64` for Intel) and drag picos to Applications. Open it; when
+  macOS says it could not verify picos, click Done. Then open System
+  Settings → Privacy & Security, click Open Anyway (offered for about an
+  hour), and confirm with your password
+  ([Apple's steps](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
+- **Windows 10 or 11:** run the `.exe` installer (or the `.msi`). If
+  SmartScreen says "Windows protected your PC", click More info, then Run
+  anyway. Windows 11's Smart App Control, when it is on, blocks unsigned
+  apps without that choice
+  ([Microsoft's explanation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
+- **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the
+  `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage`
+  executable (`chmod +x`) and run it.
 
 ## Building from source
 

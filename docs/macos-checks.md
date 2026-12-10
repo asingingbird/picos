@@ -132,6 +132,20 @@ Same setup and throwaway profile; the download goes to the profile's
 | A folder of iPhone photos (Camera → Formats → High Efficiency): one shot in landscape, one in portrait, one Portrait-mode photo, one Live Photo's HEIC, and one with a transparent background exported from Photos as HEIC; open the folder; I; the filmstrip; then Finder → Get Info on a `.heic` → Open With | Each opens upright, turned once, not twice (ImageIO's reported orientation applied by picos; the container's `irot` read by picos agrees); the info panel says "HEIF image", 8 bits, and "Display P3" as the profile; saturated reds and greens match Preview side by side; thumbnails show upright in the filmstrip; Open With lists picos for `.heic` and `.heif` without making it the default. Record the size picos shows against Preview's (the `clap` crop) | DESIGN.md §6.1, format table (HEIC row) |
 | The same portrait HEIC: ⇧⌘S → JPEG with metadata kept; open the copy in Preview and `mdls -name kMDItemOrientation` it; Remove Metadata on the HEIC | The copy shows upright in Preview with EXIF orientation 1 and the camera's date and lens in Preview's inspector; Remove Metadata says it cannot rewrite HEIF | DESIGN.md §6.1, format table (HEIC row) |
 
+## P6 (built 2026-12-09 on Windows)
+
+These need release builds from `release.yml`: push a test tag (the tag
+must match the version in `Cargo.toml`), or take the DMGs from the draft
+release it makes. Download them with Safari, so they carry the quarantine
+mark a user's download has.
+
+| Check | Expected | Record in |
+|---|---|---|
+| `codesign -dv --verbose=2 /Volumes/picos/picos.app` and `codesign --verify --deep --strict /Volumes/picos/picos.app` on each mounted DMG (`aarch64` and `x64`) | `Signature=adhoc`, sealed resources listed, no `runtime` flag; the verify passes ("valid on disk") | DESIGN.md §10.4, "Code signing" |
+| Drag picos to Applications from the Safari-downloaded `aarch64` DMG and open it; then System Settings → Privacy & Security | macOS says it could not verify picos (not that it is damaged) and offers Done; Privacy & Security shows Open Anyway; after it and the password, picos opens, and opens again later without asking. Record the dialogs' exact wording | DESIGN.md §10.4, "Code signing" (remove its **[to verify]**); README.md, "Installing" |
+| The same on an Intel Mac, or the `x64` DMG under Rosetta | The same dialogs and Open Anyway | DESIGN.md §10.4 |
+| In the opened release build on Apple Silicon: ⌘K → "Recognize Text" on a screenshot, downloading ONNX Runtime | ONNX Runtime loads and the text is read: the hardened runtime is off, so library validation does not refuse it | DESIGN.md §10.4, "Code signing" |
+
 ## Not for this Mac
 
 - picos on **macOS 11**: needs a Mac running macOS 11 (this one runs 27.2,
