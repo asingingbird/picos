@@ -82,7 +82,7 @@ must serve looking at, tidying up, or sharing images.
 | **Screenshot** | From inside picos: a shortcut, a title bar button, or the palette (no tray or global hotkey, G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
 | **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, vCard, email, and phone codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
 | **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
-| **Extras** | AI upscale (2×, 4×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
+| **Extras** | AI upscale (2×, 4×, 8×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
 
 Only two features need a machine-learning model, **AI upscale** and **OCR**.
 Both download their models and ONNX Runtime from the model mirror on first
@@ -758,14 +758,14 @@ sequenceDiagram
   loaded in this run, Delete removes the models now and the runtime at the
   next launch.
 - **Upscale with AI** (the palette and the ⋯ menu, where OCR is offered)
-  opens a sheet: the model (Fast or Quality), the scale (2× or 4×), the size
-  it makes (refused, with Start off, past the limits Resize refuses), and,
-  when the model or the runtime is missing, the download's size. Start asks
-  where to save (`<name>-4x.png` beside the original, PNG with the image's
-  color profile), downloads what is missing, then upscales the image as it
-  shows, edits included, with a progress bar and Cancel; the result opens
-  in picos with a toast. It is not an edit step: running a model again on
-  every later edit would be far too slow. Cancel, or closing the sheet,
+  opens a sheet: the model (Fast or Quality), the scale (2×, 4× or 8×), the
+  size it makes (refused, with Start off, past the limits Resize refuses),
+  and, when the model or the runtime is missing, the download's size. Start
+  asks where to save (`<name>-4x.png` beside the original, PNG with the
+  image's color profile), downloads what is missing, then upscales the image
+  as it shows, edits included, with a progress bar and Cancel; the result
+  opens in picos with a toast. It is not an edit step: running a model again
+  on every later edit would be far too slow. Cancel, or closing the sheet,
   stops it within a tile's operator and writes nothing.
 - **Execution (`picos_ai::upscale`):** the model runs on 256 px tiles that
   overlap by at least 32 px; across the middle 16 px of each overlap one
@@ -776,9 +776,15 @@ sequenceDiagram
   Fast differs nowhere and Quality by at most 5 levels (mean 0.04) away from
   the image edges **[verified]**. 2× is each tile's 4× result downscaled by
   Resize's Lanczos3 (`picos_core::edit`) before blending, so the 4× image is
-  never held whole; transparency is enlarged by Lanczos3 alone, as the
-  models were trained on opaque photos. 16-bit images stay 16-bit; gray
-  ones come out RGB. Progress counts tiles; a cancel stops ONNX Runtime
+  never held whole. 8× is two passes: the 2× result, held whole, upscaled
+  4× again. In this order the second pass runs on 4 times the source's
+  tiles, where 4× first would make it 16, so 8× runs the model on about 5
+  times the tiles of 4× and takes about 5 times as long **[to verify]**.
+  Transparency is enlarged once, from the source to the final size, by
+  Lanczos3 alone, as the models were trained on opaque photos. 16-bit
+  images stay 16-bit, between the passes too; gray ones come out RGB.
+  Progress counts tiles, those of both passes of 8× in one total known
+  before the first, so the bar never goes back; a cancel stops ONNX Runtime
   inside the running tile (`RunOptions::terminate`), 26 ms after it was
   asked on a 4.3 s Quality tile **[verified]**.
 - **Execution providers:** picos tries DirectML on Windows and Core ML on

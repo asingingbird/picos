@@ -8,7 +8,7 @@ import { suggestedPath } from '../edit/export';
 import { MAX_PIXELS, MAX_SIDE } from '../edit/resize';
 
 export const UPSCALE_MODELS: readonly UpscaleModel[] = ['fast', 'quality'];
-export const UPSCALE_SCALES: readonly UpscaleScale[] = [2, 4];
+export const UPSCALE_SCALES: readonly UpscaleScale[] = [2, 4, 8];
 
 /** `source` enlarged `scale` times, or null when Rust would refuse that size (as Resize refuses it). */
 export function upscaledSize(source: Size, scale: UpscaleScale): Size | null {

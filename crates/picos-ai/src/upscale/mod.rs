@@ -2,11 +2,11 @@
 //! (`tool/upscale/convert.py`), run on ONNX Runtime in overlapping tiles.
 //!
 //! Both models enlarge 4×; 2× is their result downscaled as Resize does it
-//! (Lanczos3), tile by tile, so the 4× image is never held whole. The RGB
-//! goes through the model; transparency is enlarged with Lanczos3 alone,
-//! since the models were trained on opaque photos. [`Upscaler::upscale`]
-//! reports progress after every tile and stops between tiles, or within
-//! one, once cancelled.
+//! (Lanczos3), tile by tile, so the 4× image is never held whole, and 8× is
+//! the 4× model run again on the 2× result. The RGB goes through the model;
+//! transparency is enlarged with Lanczos3 alone, since the models were
+//! trained on opaque photos. [`Upscaler::upscale`] reports progress after
+//! every tile and stops between tiles, or within one, once cancelled.
 
 mod tiles;
 
@@ -68,19 +68,21 @@ impl UpscaleModel {
     }
 }
 
-/// How much to enlarge. The UI sends it as the factor, 2 or 4.
+/// How much to enlarge. The UI sends it as the factor, 2, 4 or 8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "u32")]
 pub enum Scale {
     X2,
     X4,
+    X8,
 }
 
 impl TryFrom<u32> for Scale {
     type Error = String;
 
     fn try_from(factor: u32) -> Result<Self, String> {
-        Scale::from_factor(factor).ok_or_else(|| format!("picos upscales 2× or 4×, not {factor}×"))
+        Scale::from_factor(factor)
+            .ok_or_else(|| format!("picos upscales 2×, 4× or 8×, not {factor}×"))
     }
 }
 
@@ -90,6 +92,7 @@ impl Scale {
         match factor {
             2 => Some(Scale::X2),
             4 => Some(Scale::X4),
+            8 => Some(Scale::X8),
             _ => None,
         }
     }
@@ -98,6 +101,18 @@ impl Scale {
         match self {
             Scale::X2 => 2,
             Scale::X4 => 4,
+            Scale::X8 => 8,
+        }
+    }
+
+    /// The model passes that make this scale, each enlarging the last one's
+    /// result by its factor, 2 or 4. 8× is 2× and then 4×: its second pass
+    /// runs on 4 times the source's tiles, where 4× first would make it 16.
+    pub(crate) fn passes(self) -> &'static [u32] {
+        match self {
+            Scale::X2 => &[2],
+            Scale::X4 => &[4],
+            Scale::X8 => &[2, 4],
         }
     }
 }
@@ -240,8 +255,9 @@ impl Upscaler {
 
     /// `image` enlarged by `scale`: RGB or RGBA as it is, 8-bit when its
     /// channels are and 16-bit otherwise (gray images come out RGB).
-    /// `progress` hears how many tiles are done; setting `cancel` stops it
-    /// with [`UpscaleError::Cancelled`] within a few milliseconds.
+    /// `progress` hears how many tiles are done, of every pass together;
+    /// setting `cancel` stops it with [`UpscaleError::Cancelled`] within a
+    /// few milliseconds.
     pub fn upscale(
         &self,
         image: &DynamicImage,
@@ -396,6 +412,33 @@ mod tests {
             Some((16_384, 16_384))
         );
         assert_eq!(output_size((u32::MAX, 1), Scale::X2), None);
+        // 8×, within the same limits, refuses sources 4× still takes.
+        assert_eq!(output_size((1000, 750), Scale::X8), Some((8000, 6000)));
+        assert_eq!(output_size((8_192, 10), Scale::X8), None);
+        assert_eq!(output_size((8_191, 10), Scale::X8), Some((65_528, 80)));
+        // 2,049 × 2,048 × 64 is more than 2²⁸ pixels.
+        assert_eq!(output_size((2_049, 2_048), Scale::X8), None);
+        assert_eq!(
+            output_size((2_048, 2_048), Scale::X8),
+            Some((16_384, 16_384))
+        );
+        assert_eq!(output_size((2_049, 2_048), Scale::X4), Some((8_196, 8_192)));
+    }
+
+    /// The UI sends the factor; picos takes 2, 4 and 8, and names them when
+    /// it refuses another.
+    #[test]
+    fn scales_parse_from_their_factor() {
+        for scale in [Scale::X2, Scale::X4, Scale::X8] {
+            let parsed: Scale = serde_json::from_str(&scale.factor().to_string()).unwrap();
+            assert_eq!(parsed, scale);
+        }
+        let error = serde_json::from_str::<Scale>("16").unwrap_err().to_string();
+        assert!(error.contains("2×, 4× or 8×, not 16×"), "{error}");
+        assert_eq!(
+            Scale::try_from(3),
+            Err("picos upscales 2×, 4× or 8×, not 3×".into())
+        );
     }
 
     #[test]

@@ -528,8 +528,8 @@ export interface AvailableUpdate {
 /** `picos_ai::upscale::UpscaleModel`: `realesr-general-x4v3` and `RealESRGAN_x4plus`. */
 export type UpscaleModel = 'fast' | 'quality';
 
-/** How much AI upscale enlarges. */
-export type UpscaleScale = 2 | 4;
+/** `picos_ai::upscale::Scale`: how much AI upscale enlarges; 8× is the 2× result enlarged 4× again. */
+export type UpscaleScale = 2 | 4 | 8;
 
 /** `upscale::UpscaleModelStatus`. */
 export interface UpscaleModelStatus {

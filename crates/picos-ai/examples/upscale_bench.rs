@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo run --release -p picos-ai --example upscale_bench -- \
-//!     [--models DIR] [--runtime FILE] [--model fast|quality|both] [--scale 2|4] \
+//!     [--models DIR] [--runtime FILE] [--model fast|quality|both] [--scale 2|4|8] \
 //!     [--cpu] [--threads N] [--tile N] [--runs N] [--out DIR] IMAGE...
 //! ```
 //!
@@ -63,7 +63,7 @@ fn args() -> Result<Args, String> {
                 }
             }
             Some("--scale") => {
-                scale = Scale::from_factor(number(value()?)?).ok_or("--scale is 2 or 4")?;
+                scale = Scale::from_factor(number(value()?)?).ok_or("--scale is 2, 4 or 8")?;
             }
             Some("--cpu") => options.accelerate = false,
             Some("--threads") => options.threads = number(value()?)? as usize,

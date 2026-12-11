@@ -142,10 +142,14 @@ impl Axis {
 pub(crate) type Infer<'a> = dyn FnMut(&[f32]) -> Result<Vec<f32>, UpscaleError> + 'a;
 
 /// Upscales the RGB of `image` by `scale` in tiles cut as `tiling` says,
-/// running each through `infer` (a 4× model) and blending them, with
-/// `progress` hearing before the first tile and after each, and `cancel`
-/// checked before each. The result is RGB, 8-bit when the image's channels
-/// are 8-bit and 16-bit otherwise; transparency is the caller's.
+/// running each through `infer` (a 4× model) and blending them, in each of
+/// the scale's passes in turn ([`Scale::passes`]), a later one on the
+/// result of the one before. `progress` hears before the first tile and
+/// after each, counting the tiles of every pass in one total known before
+/// the first, so it never goes back; `cancel` is checked before each. The
+/// result is RGB, 8-bit when the image's channels are 8-bit and 16-bit
+/// otherwise, as is what one pass hands the next; transparency is the
+/// caller's.
 pub(crate) fn upscale_rgb(
     image: &DynamicImage,
     scale: Scale,
@@ -154,7 +158,40 @@ pub(crate) fn upscale_rgb(
     progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
 ) -> Result<DynamicImage, UpscaleError> {
-    let factor = scale.factor();
+    let (first, later) = scale
+        .passes()
+        .split_first()
+        .expect("every scale has a pass");
+    let (mut width, mut height) = image.dimensions();
+    let mut total = 0;
+    for &factor in scale.passes() {
+        let tiles = Axis::new(width, tiling).starts.len() * Axis::new(height, tiling).starts.len();
+        total += tiles as u32;
+        (width, height) = (factor * width, factor * height);
+    }
+    let mut done = 0;
+    progress(Progress { done, total });
+    let mut tile_done = || {
+        done += 1;
+        progress(Progress { done, total });
+    };
+    let mut rgb = upscale_pass(image, *first, tiling, infer, &mut tile_done, cancel)?;
+    for &factor in later {
+        rgb = upscale_pass(&rgb, factor, tiling, infer, &mut tile_done, cancel)?;
+    }
+    Ok(rgb)
+}
+
+/// One pass of [`upscale_rgb`]: `image` enlarged `factor` times, 2 or 4,
+/// with `tile_done` hearing after each tile.
+fn upscale_pass(
+    image: &DynamicImage,
+    factor: u32,
+    tiling: Tiling,
+    infer: &mut Infer<'_>,
+    tile_done: &mut dyn FnMut(),
+    cancel: &AtomicBool,
+) -> Result<DynamicImage, UpscaleError> {
     let (width, height) = image.dimensions();
     let columns = Axis::new(width, tiling);
     let rows = Axis::new(height, tiling);
@@ -166,9 +203,6 @@ pub(crate) fn upscale_rgb(
         Output::Rgb8(ImageBuffer::new(out_width, factor * height))
     };
 
-    let total = (columns.starts.len() * rows.starts.len()) as u32;
-    let mut done = 0;
-    progress(Progress { done, total });
     let mut input = vec![0.0; 3 * (tiling.tile * tiling.tile) as usize];
     // Output rows from `band_top` on, RGB as blended so far.
     let mut band: Vec<f32> = Vec::new();
@@ -190,7 +224,7 @@ pub(crate) fn upscale_rgb(
                 &mut input,
             );
             let planes = infer(&input)?;
-            let pixels = tile_output(&planes, tiling.tile, tile_width, tile_height, scale)?;
+            let pixels = tile_output(&planes, tiling.tile, tile_width, tile_height, factor)?;
             let source = pixels.as_raw();
             let source_stride = 3 * pixels.width() as usize;
 
@@ -211,8 +245,7 @@ pub(crate) fn upscale_rgb(
                     }
                 }
             }
-            done += 1;
-            progress(Progress { done, total });
+            tile_done();
         }
         let settled = rows.settled(row, factor);
         let finished = (settled - band_top) as usize * stride;
@@ -247,13 +280,13 @@ fn fill_input(
 
 /// The model's planes for one tile as RGB pixels in 0..1, cut to the part
 /// that holds the image (`width × height` input pixels) and brought to
-/// `scale`.
+/// `factor` times that, 2 or 4.
 fn tile_output(
     planes: &[f32],
     tile: u32,
     width: u32,
     height: u32,
-    scale: Scale,
+    factor: u32,
 ) -> Result<Rgb32FImage, UpscaleError> {
     let side = (MODEL_SCALE * tile) as usize;
     let plane = side * side;
@@ -268,23 +301,21 @@ fn tile_output(
             planes[channel * plane + at].clamp(0.0, 1.0)
         }))
     });
-    match scale {
-        Scale::X4 => Ok(pixels),
-        // Downscaled as Resize downscales (DESIGN.md §6.3). The tile's
-        // edges change at most Lanczos3's 3 output pixels inside them,
-        // which weigh nothing.
-        Scale::X2 => {
-            let resized = edit::apply(
-                DynamicImage::ImageRgb32F(pixels),
-                &[Op::Resize {
-                    width: 2 * width,
-                    height: 2 * height,
-                    filter: Filter::Lanczos3,
-                }],
-            )?;
-            Ok(resized.into_rgb32f())
-        }
+    if factor == MODEL_SCALE {
+        return Ok(pixels);
     }
+    // Downscaled as Resize downscales (DESIGN.md §6.3). The tile's edges
+    // change at most Lanczos3's 3 output pixels inside them, which weigh
+    // nothing.
+    let resized = edit::apply(
+        DynamicImage::ImageRgb32F(pixels),
+        &[Op::Resize {
+            width: factor * width,
+            height: factor * height,
+            filter: Filter::Lanczos3,
+        }],
+    )?;
+    Ok(resized.into_rgb32f())
 }
 
 /// The upscaled RGB, at the depth of the source.
@@ -505,15 +536,84 @@ mod tests {
         assert!(worst > 10.0 / 255.0, "{worst}");
     }
 
+    /// 16-bit images stay 16-bit, also between the two passes of 8×: had
+    /// the 2× result been 8-bit, 32768 would come out 32896.
     #[test]
     fn sixteen_bit_images_stay_sixteen_bit() {
         let pixel = Rgb([65535, 0, 32768]);
         let image = DynamicImage::ImageRgb16(ImageBuffer::from_pixel(5, 3, pixel));
-        let DynamicImage::ImageRgb16(result) = run(&image, Scale::X2, TILING) else {
-            panic!("not 16-bit");
+        for scale in [Scale::X2, Scale::X8] {
+            let DynamicImage::ImageRgb16(result) = run(&image, scale, TILING) else {
+                panic!("{scale:?}: not 16-bit");
+            };
+            let factor = scale.factor();
+            assert_eq!(result.dimensions(), (5 * factor, 3 * factor));
+            assert!(result.pixels().all(|each| *each == pixel), "{scale:?}");
+        }
+    }
+
+    /// 8× is the 4× pass run on the 2× pass's result.
+    #[test]
+    fn eight_times_is_four_times_of_two_times() {
+        let image = gradient(100, 70);
+        let eight = run(&image, Scale::X8, TILING);
+        assert_eq!(eight.dimensions(), (800, 560));
+        let two_then_four = run(&run(&image, Scale::X2, TILING), Scale::X4, TILING);
+        assert!(eight == two_then_four, "8× differs from 4× of 2×");
+    }
+
+    /// 8× counts the tiles of both passes in one total, known before the
+    /// first, so progress never goes back; a cancel stops it before the
+    /// next tile, in the second pass as in the first.
+    #[test]
+    fn eight_times_counts_both_passes_in_one_total() {
+        // 2 × 2 tiles of 64 at 100 × 70, then 4 × 3 at 2×, 200 × 140.
+        let image = gradient(100, 70);
+        let mut heard = Vec::new();
+        let mut runs = 0;
+        let mut model = blur_model(64);
+        let mut infer = |input: &[f32]| {
+            runs += 1;
+            model(input)
         };
-        assert_eq!(result.dimensions(), (10, 6));
-        assert!(result.pixels().all(|each| *each == pixel));
+        upscale_rgb(
+            &image,
+            Scale::X8,
+            TILING,
+            &mut infer,
+            &mut |p| heard.push(p),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(runs, 16);
+        let expected: Vec<Progress> = (0..=16).map(|done| Progress { done, total: 16 }).collect();
+        assert_eq!(heard, expected);
+
+        // As the first pass ends, and 2 tiles into the second.
+        for stop in [4, 6] {
+            let cancel = AtomicBool::new(false);
+            let mut runs = 0;
+            let mut model = blur_model(64);
+            let mut infer = |input: &[f32]| {
+                runs += 1;
+                model(input)
+            };
+            let mut progress = |p: Progress| {
+                if p.done == stop {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            };
+            let result = upscale_rgb(
+                &image,
+                Scale::X8,
+                TILING,
+                &mut infer,
+                &mut progress,
+                &cancel,
+            );
+            assert!(matches!(result, Err(UpscaleError::Cancelled)), "{stop}");
+            assert_eq!(runs, stop);
+        }
     }
 
     #[test]

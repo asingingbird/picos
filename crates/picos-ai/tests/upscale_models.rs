@@ -78,15 +78,15 @@ fn difference(a: &RgbImage, b: &RgbImage, border: u32) -> (f64, u8) {
     (sum as f64 / count as f64, worst)
 }
 
-/// Each model enlarges 4× and 2×, close to what Lanczos makes of the same
-/// picture (it sharpens, it does not invent another picture).
+/// Each model enlarges 4×, 2× and 8×, close to what Lanczos makes of the
+/// same picture (it sharpens, it does not invent another picture).
 #[test]
 #[ignore = "needs the models; see the header"]
 fn both_models_enlarge_to_the_size_asked() {
     let image = DynamicImage::ImageRgb8(picture(203, 147));
     for model in UpscaleModel::ALL {
         let upscaler = open(model, &UpscaleOptions::default());
-        for scale in [Scale::X4, Scale::X2] {
+        for scale in [Scale::X4, Scale::X2, Scale::X8] {
             let factor = scale.factor();
             let result = run(&upscaler, &image, scale).into_rgb8();
             assert_eq!(result.dimensions(), (203 * factor, 147 * factor));
