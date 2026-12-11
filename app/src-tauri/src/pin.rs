@@ -147,7 +147,7 @@ pub async fn pin_image<R: Runtime>(
         || "picos".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
         .title(name)
         .decorations(false)
         .transparent(true)
@@ -157,9 +157,16 @@ pub async fn pin_image<R: Runtime>(
         .resizable(false)
         .visible(false)
         .initialization_script(window::platform_script());
-    if let Some(dir) = &pins.webview_data {
-        builder = builder.data_directory(dir.clone());
-    }
+    // GTK never makes a window that cannot be resized smaller than the size
+    // it was built at, Tauri's 800 × 600 when none is given, so a smaller
+    // pin was stretched to that and could not shrink below it. Built at one
+    // point, it takes any size `set_size` gives it.
+    #[cfg(target_os = "linux")]
+    let builder = builder.inner_size(1.0, 1.0);
+    let builder = match &pins.webview_data {
+        Some(dir) => builder.data_directory(dir.clone()),
+        None => builder,
+    };
     let window = builder.build()?;
     window.set_size(size)?;
     if let Some(position) = position {

@@ -540,9 +540,15 @@ pub fn show_overlay<R: Runtime>(
         screens.get(index).is_some_and(|screen| screen.primary)
             || (index == 0 && !screens.iter().any(|screen| screen.primary))
     };
+    #[cfg(target_os = "linux")]
+    let presented = present_on_x11(&window, primary);
+    #[cfg(not(target_os = "linux"))]
+    let presented = false;
     window.show()?;
     if primary {
-        window.set_focus()?;
+        if !presented {
+            window.set_focus()?;
+        }
         // Built unfocused, the overlay's webview is not the one that takes
         // keys (wry gives it the keyboard only in a window built focused),
         // so Esc, Return, and the arrow keys would wait for a first click.
@@ -551,9 +557,60 @@ pub fn show_overlay<R: Runtime>(
     Ok(())
 }
 
+/// X11: makes the overlay `window` cover its whole monitor and, when
+/// `focus`, take the keyboard. Whether it did: `false` elsewhere, which
+/// leaves both to Tauri.
+///
+/// Window managers keep an ordinary window inside the work area, off the
+/// top bar and the dock (mutter maximized the overlay there), which
+/// shifted the frozen frame against the screen; a full-screen window
+/// covers them. And a shortcut pressed in another app reaches picos on
+/// the shortcut's own X connection, so GTK has no time of a user action to
+/// activate the overlay with: mutter refused the activation Tauri asks for
+/// without one, and the overlay only demanded attention while the keys
+/// went on to the other app. The X server's current time is such a time.
+#[cfg(target_os = "linux")]
+fn present_on_x11<R: Runtime>(window: &WebviewWindow<R>, focus: bool) -> bool {
+    use gtk::prelude::*;
+
+    let Ok(gtk_window) = window.gtk_window() else {
+        return false;
+    };
+    gtk_window.realize();
+    let Some(x11) = gtk_window
+        .window()
+        .and_then(|gdk_window| gdk_window.downcast::<gdkx11::X11Window>().ok())
+    else {
+        return false;
+    };
+    gtk_window.fullscreen();
+    if focus {
+        // Tauri builds an unfocused window refusing focus until its first
+        // draw, and GTK gives a new window the time of the app's last user
+        // action, so the window manager would focus it neither as it maps
+        // nor when asked; with focus accepted and the time now, it does
+        // both.
+        let now = gdkx11::x11_get_server_time(&x11);
+        gtk_window.set_accept_focus(true);
+        x11.set_user_time(now);
+        gtk_window.present_with_time(now);
+    }
+    true
+}
+
 fn focus_overlays<R: Runtime>(app: &AppHandle<R>) {
     for (label, overlay) in app.webview_windows() {
         if label.starts_with(OVERLAY) {
+            #[cfg(target_os = "linux")]
+            {
+                let window = overlay.clone();
+                let _ = overlay.run_on_main_thread(move || {
+                    if !present_on_x11(&window, true) {
+                        let _ = window.set_focus();
+                    }
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
             let _ = overlay.set_focus();
         }
     }

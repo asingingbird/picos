@@ -19,6 +19,17 @@ updates:
       # copies by hand instead (vendor/*/PICOS.md).
       - dependency-name: global-hotkey
       - dependency-name: xcap
+      # Kept at the versions the crates that share them use, so they add no
+      # second copy and their types still match: windows as Tauri, tao, wry,
+      # and xcap have it; moxcms as image and jxl-oxide; lopdf as printpdf,
+      # whose documents picos-core edits. Move each with those by hand.
+      # Patch releases stay compatible.
+      - dependency-name: windows
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: moxcms
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: lopdf
+        update-types: [version-update:semver-major, version-update:semver-minor]
     groups:
       cargo:
         update-types: [minor, patch]
@@ -33,6 +44,10 @@ updates:
     ignore:
       # svelte-check accepts TypeScript 5 and 6 only (DESIGN.md §10.1).
       - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      # The tooling runs on Node 24 (CONTRIBUTING.md); its types stay there
+      # too, so no API Node 24 lacks type-checks.
+      - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
     groups:
       javascript:

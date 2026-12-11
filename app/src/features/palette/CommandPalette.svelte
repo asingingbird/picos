@@ -13,6 +13,12 @@
   let { open = $bindable(), items }: Props = $props();
 
   let search = $state('');
+  /**
+   * Whether a key was pressed in the field since the palette opened. Until then the field names no active
+   * descendant: WebKitGTK reports a combobox that has one as not focused (the item is, instead), so Orca drops
+   * the focus event the opening palette sends and stays where it was.
+   */
+  let keyed = $state(false);
 
   const groups = $derived.by(() => {
     const byGroup = new Map<string, PaletteItem[]>();
@@ -25,7 +31,9 @@
   });
 
   $effect(() => {
-    if (!open) search = '';
+    if (open) return;
+    search = '';
+    keyed = false;
   });
 
   function select(item: PaletteItem): void {
@@ -40,10 +48,19 @@
     <Dialog.Overlay class="palette-overlay" />
     <Dialog.Content class="palette" aria-describedby={undefined}>
       <Dialog.Title class="palette-title">{t('action.commandPalette')}</Dialog.Title>
-      <Command.Root loop>
+      <Command.Root loop label={t('palette.placeholder')}>
         <div class="palette-search">
           <Search size={16} strokeWidth={1.5} />
-          <Command.Input bind:value={search} placeholder={t('palette.placeholder')} class="palette-input" />
+          <Command.Input bind:value={search} placeholder={t('palette.placeholder')} class="palette-input">
+            {#snippet child({ props })}
+              <input
+                {...props}
+                bind:value={search}
+                aria-activedescendant={keyed ? (props['aria-activedescendant'] as string | undefined) : undefined}
+                onkeydown={() => (keyed = true)}
+              />
+            {/snippet}
+          </Command.Input>
         </div>
         <Command.List class="palette-list">
           <Command.Viewport>

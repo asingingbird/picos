@@ -4,6 +4,9 @@
  * renders `toasts.current` with `lib/design/Toast.svelte`.
  */
 
+import { api } from './ipc/api';
+import { platform } from './platform';
+
 export interface ToastAction {
   label: string;
   run: () => void;
@@ -43,4 +46,6 @@ export function showToast(
   current = { id, message, action: options.action };
   const duration = options.durationMs ?? (options.action ? ACTION_DURATION_MS : DEFAULT_DURATION_MS);
   timer = setTimeout(() => toasts.dismiss(id), duration);
+  // WebKitGTK sends nothing when the toast's live region changes, so on Linux the Rust side announces it.
+  if (platform === 'linux') void api.announce(message).catch(() => {});
 }

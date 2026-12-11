@@ -79,9 +79,21 @@
     background: var(--fill-pressed);
   }
 
+  /* The buttons fill the bar up to the window's top and right edges, which
+     would cut off a ring drawn outside them. */
+  .caption:focus-visible {
+    outline-offset: -2px;
+  }
+
   .close:hover,
   .close:active {
     background: var(--danger);
     color: var(--on-danger);
+  }
+
+  /* White on the red, as the × is: the accent ring would barely show on it. */
+  .close:hover:focus-visible,
+  .close:active:focus-visible {
+    outline-color: var(--on-danger);
   }
 </style>

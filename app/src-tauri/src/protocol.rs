@@ -316,11 +316,17 @@ impl ProtocolError {
             }
             Self::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        response(
+        let mut response = response(
             status,
             "text/plain; charset=utf-8",
             self.to_string().into_bytes(),
-        )
+        );
+        // Unlike a thumbnail or rendition, a failure can pass while its URL
+        // stays the same: a file that was locked, a codec installed later.
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
     }
 }
 
@@ -470,6 +476,16 @@ mod tests {
             );
         }
         assert!(id("picos://localhost/img/1/full").is_none());
+    }
+
+    #[test]
+    fn failures_are_not_cached() {
+        let failure = ProtocolError::Failed(picos_core::Error::CodecMissing(
+            picos_core::CodecHint::Libheif,
+        ))
+        .into_response();
+        assert_eq!(failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(failure.headers()[header::CACHE_CONTROL], "no-store");
     }
 
     fn entry(format: picos_core::ImageFormat, animated: bool) -> Entry {

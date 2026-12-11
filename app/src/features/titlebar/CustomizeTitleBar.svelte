@@ -8,7 +8,8 @@
   import Sheet from '../../lib/design/Sheet.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { isMac } from '../../lib/platform';
+  import { api } from '../../lib/ipc/api';
+  import { isMac, platform } from '../../lib/platform';
   import { settings } from '../../lib/settings.svelte';
   import { ACTIONS, actionSpec, chordLabel, type ActionId } from '../../lib/shortcuts';
   import {
@@ -32,6 +33,11 @@
   const uid = $props.id();
   /** How far the pointer moves, in pixels, before a press becomes a drag. */
   const DRAG_START = 4;
+  /**
+   * How long after focus moves a change is announced: the focus is spoken first, and words put in the live
+   * region at the same moment can be cut off by it.
+   */
+  const SAY_AFTER_MS = 100;
 
   const offered = (id: ActionId) => ACTIONS.some((action) => action.id === id);
   const label = (id: ActionId) => t(actionSpec(id).label);
@@ -50,8 +56,10 @@
   /** The bar button and shelf tool reached with Tab; arrow keys move between the others. */
   let barFocus = $state<ActionId | null>(null);
   let shelfFocus = $state<ActionId | null>(null);
-  /** What a screen reader hears after a change made from the keyboard. */
+  /** What a screen reader hears after a change made from the keyboard, in the live region. */
   let announcement = $state('');
+  /** Counts `say` calls, so one still waiting gives way to a newer one. */
+  let saying = 0;
 
   /** Where a drop would go, with the line that shows it, in pixels from the bar's corner. */
   interface Place {
@@ -168,15 +176,36 @@
     stopDrag = stop;
   }
 
+  /**
+   * Tells a screen reader what a change made from the keyboard did, once `focusing` has moved focus to where
+   * the change left it. The region empties at once, so the same words twice are spoken twice. WebKitGTK sends
+   * nothing when a live region changes, so on Linux the Rust side announces the words instead.
+   */
+  function say(text: string, focusing: Promise<unknown>): void {
+    announcement = '';
+    const turn = ++saying;
+    void focusing.then(() =>
+      setTimeout(() => {
+        if (turn !== saying) return;
+        if (platform === 'linux') void api.announce(text).catch(() => {});
+        else announcement = text;
+      }, SAY_AFTER_MS),
+    );
+  }
+
   /** A shelf tool clicked, or chosen with Return or Space: it goes at the end of the left side. */
   function add(id: ActionId): void {
     if (dragged) return;
     const index = shelf.indexOf(id);
     const next = shelf[index + 1] ?? shelf[index - 1] ?? null;
     save(placeTool(layout, id, 'leading', layout.leading.length));
-    announcement = t('titleBar.added', { tool: label(id) });
     shelfFocus = next;
-    if (next) void tick().then(() => shelfList?.querySelector<HTMLElement>(`[data-shelf-tool="${next}"]`)?.focus());
+    say(
+      t('titleBar.added', { tool: label(id) }),
+      tick().then(() => {
+        if (next) shelfList?.querySelector<HTMLElement>(`[data-shelf-tool="${next}"]`)?.focus();
+      }),
+    );
   }
 
   async function focusTool(id: ActionId): Promise<void> {
@@ -194,12 +223,14 @@
       const next = stepTool(layout, id, by);
       save(next);
       const side: TitleBarSide = next.leading.includes(id) ? 'leading' : 'trailing';
-      announcement = t('titleBar.moved', {
-        tool: label(id),
-        position: next[side].indexOf(id) + 1,
-        side: t(`titleBar.side.${side}`),
-      });
-      void focusTool(id);
+      say(
+        t('titleBar.moved', {
+          tool: label(id),
+          position: next[side].indexOf(id) + 1,
+          side: t(`titleBar.side.${side}`),
+        }),
+        focusTool(id),
+      );
     } else if (by !== 0) {
       event.preventDefault();
       const other = order[at + by];
@@ -208,9 +239,12 @@
       event.preventDefault();
       const neighbor = order[at + 1] ?? order[at - 1];
       save(removeTool(layout, id));
-      announcement = t('titleBar.removed', { tool: label(id) });
-      if (neighbor) void focusTool(neighbor);
-      else void tick().then(() => shelfList?.querySelector<HTMLElement>('[data-shelf-tool]')?.focus());
+      say(
+        t('titleBar.removed', { tool: label(id) }),
+        neighbor
+          ? focusTool(neighbor)
+          : tick().then(() => shelfList?.querySelector<HTMLElement>('[data-shelf-tool]')?.focus()),
+      );
     }
   }
 
@@ -301,7 +335,7 @@
         {@render icon(ghost.id, 16)}
       </div>
     {/if}
-    <p class="announce" aria-live="polite">{announcement}</p>
+    <p class="announce" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
   </div>
 
   <footer>

@@ -26,7 +26,12 @@
   const DWELL_MS = 150;
 
   let requested = $state(false);
-  let status = $state<'loading' | 'loaded' | 'failed'>('loading');
+  let loaded = $state(false);
+  // The thumbnail ID that failed, which the cell does not ask for again: a
+  // broken file would be decoded again. The folder lists a file under a new
+  // ID once it changes, or once a codec it lacked may have been installed
+  // (`thumbnails.rs`), and that one is requested.
+  let failed = $state<number | null>(null);
 
   // A fast scroll through a large folder would otherwise ask Rust for every
   // thumbnail it passes. Cells request theirs once the strip stops, or once
@@ -46,7 +51,7 @@
   {id}
   class="cell"
   class:selected
-  class:loaded={status === 'loaded'}
+  class:loaded
   role="option"
   aria-selected={selected}
   aria-label={entry.name}
@@ -59,7 +64,7 @@
   style:width="{size}px"
   style:height="{size}px"
 >
-  {#if status === 'failed'}
+  {#if failed === entry.thumb}
     <ImageOff size={16} strokeWidth={1.5} aria-hidden="true" />
   {:else if requested}
     <img
@@ -67,8 +72,8 @@
       alt=""
       decoding="async"
       draggable="false"
-      onload={() => (status = 'loaded')}
-      onerror={() => (status = 'failed')}
+      onload={() => (loaded = true)}
+      onerror={() => (failed = entry.thumb)}
     />
   {/if}
 </div>

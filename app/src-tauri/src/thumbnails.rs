@@ -2,8 +2,13 @@
 //!
 //! A thumbnail ID stands for one version of one file (path, size, and
 //! modification time). A file that changes gets a new ID the next time its
-//! folder is listed, so the webview may cache responses forever. Only IDs
-//! handed out by [`Thumbnails::register`] are served (DESIGN.md §8.2).
+//! folder is listed, so the webview may cache thumbnails forever. So does a
+//! file whose thumbnail failed for want of a codec, which the user may
+//! install while picos runs (HEIC without libheif): the filmstrip asks for
+//! a failed thumbnail again only under a new ID, while a file that is
+//! simply broken keeps its ID, so listing its folder again does not decode
+//! it again. Only IDs handed out by [`Thumbnails::register`] are served
+//! (DESIGN.md §8.2).
 //!
 //! Thumbnails fit inside [`SIDE`] × [`SIDE`] pixels, as JPEG for opaque
 //! images and PNG for images with alpha
@@ -445,6 +450,11 @@ impl Thumbnails {
         }
         drop(slot);
         drop(in_flight);
+        // The next listing gives this version a new ID, which the filmstrip
+        // asks for once the codec is there.
+        if let Err(picos_core::Error::CodecMissing(_)) = result {
+            lock(&self.ids).by_source.remove(source);
+        }
         result
     }
 
@@ -769,6 +779,36 @@ mod tests {
                 .get_or_render(&source, |_| Ok(encoded(jpeg(8))))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_missing_codec_gives_the_file_a_new_id_and_a_broken_file_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let thumbnails = Thumbnails::with(dir.path().join("cache"), 1 << 20, 1);
+        let heic = file(dir.path(), "photo.heic");
+        let broken = file(dir.path(), "broken.jpg");
+        let heic_id = thumbnails.register(heic.clone());
+        let broken_id = thumbnails.register(broken.clone());
+        let missing = thumbnails.get_or_render(&heic, |_| {
+            Err(picos_core::Error::CodecMissing(
+                picos_core::CodecHint::Libheif,
+            ))
+        });
+        assert!(missing.is_err());
+        let damaged =
+            thumbnails.get_or_render(&broken, |_| Err(picos_core::Error::UnsupportedFormat));
+        assert!(damaged.is_err());
+
+        // The folder is listed again after libheif was installed.
+        let new_id = thumbnails.register(Source::stat(heic.path.clone()));
+        assert_ne!(new_id, heic_id);
+        assert_eq!(
+            thumbnails.register(Source::stat(broken.path.clone())),
+            broken_id
+        );
+        let thumb = thumbnails.get_or_render(&heic, |_| Ok(encoded(jpeg(8))));
+        assert_eq!(thumb.unwrap().bytes, jpeg(8));
+        assert_eq!(thumbnails.register(heic), new_id);
     }
 
     #[test]
