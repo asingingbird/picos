@@ -65,7 +65,7 @@ must serve looking at, tidying up, or sharing images.
 | Package manager | Bun (1.4.3 installed) | Already on the development machine; pnpm is not installed. |
 | License | MIT OR Apache-2.0 | Decided 2026-12-07; the same terms as Tauri and most of the Rust ecosystem. |
 | Minimum macOS | macOS 11 | Decided 2026-12-07. Above Tauri's default floor of 10.13 (config schema **[verified]**). |
-| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. |
+| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. **[verified on macOS 27.2, 2026-12-11]**: English, 简体中文, and System each switched the whole window at once and survived a relaunch; a pin opened after the switch had its menu in the language chosen, while one opened before kept its old language. AppKit's own text stays English with macOS in Chinese, the menu bar and the Save panel ("Where:", "Save As:") alike: the bundle names English as its development region and declares no other localization. |
 | Typed IPC | Hand-written TypeScript types in `app/src/lib/ipc/api.ts` | `tauri-specta`'s stable release (1.0.2) depends on Tauri 1 and its Tauri 2 line is still a release candidate (2.0.0-rc.29) **[verified, crates.io]**. Revisit when 2.0 is stable. |
 | TypeScript | 6.0.x | `svelte-check` 4.7.9 accepts TypeScript `^5 \|\| ^6` only **[verified, npm]**. |
 | Web support | None | Dropped by the user. |
@@ -564,7 +564,12 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
   or a slider as it moves, and one pick or drag is one step of the tool's
   undo: the changes join the step its first change made until anything
   else changes the drawing. A value typed after a right-click on the
-  number (§7.4) is a step of its own.
+  number (§7.4) is a step of its own. **[verified on macOS 27.2,
+  2026-12-11, posted trackpad-path events]**: on a 4032 px wide photo an
+  arrow thickened while the Line Width slider was dragged (27 → 86 px)
+  and one ⌘Z put it back; a typed 1 drew a 1 px line; with the pen at
+  1 px the highlighter read 5; Text Size and Zoom are sliders, and a 4
+  typed on the zoom's number set the selected magnifier to 4×.
 
 ### 6.5 Screenshot
 
@@ -618,7 +623,13 @@ sequenceDiagram
   carry a title of their own, nor helper windows such as the
   single-instance plugin's on Windows (`picos_capture::Own` offers only
   picos's windows it names). xcap on Windows left out every window of
-  picos's process; `vendor/xcap` lists them (`PICOS.md`).
+  picos's process; `vendor/xcap` lists them (`PICOS.md`). **[verified on
+  macOS 27.2, 2026-12-11]**: started from the title bar with picos in
+  front, the frozen frame held picos, its window was outlined at 2240 ×
+  1520, and a click kept exactly that; a pin (1884 × 1280) was picked the
+  same way; no overlay was ever outlined, and each screenshot opened in
+  the annotate tool. The window's rounded corners came out black, not
+  transparent (n = 1).
 - **The screen eyedropper** reuses the frozen frame, so picking a color from
   anywhere on screen works the same way on every OS.
 - **Permissions.** macOS requires the Screen Recording permission; picos
@@ -642,7 +653,12 @@ sequenceDiagram
   (`count_down` in `capture.rs`) and sends each second left: a webview that
   is off screen, as on another desktop or Space, slows its own timers. At
   0 the countdown leaves the page without a transition and the screen is
-  captured 150 ms later, so the screenshot does not show it.
+  captured 150 ms later, so the screenshot does not show it. **[verified
+  on macOS 27.2, 2026-12-11, 5 s]**: a switch to another desktop 2.5 s in
+  put the overlay there 5.6 s after the click; Esc or Cancel during the
+  countdown stopped it (no overlay within 7 s); ⇧⌘X with picos in front
+  counted down and opened one overlay, at 5.5 s. A switch to a full-screen
+  app is under "Desktops and Spaces".
 - **System-wide shortcut** (Settings → General, on by default). While
   picos runs, Take Screenshot's chord, as Settings → Shortcuts binds it, is
   registered with the OS through `tauri-plugin-global-shortcut` 2.4.1
@@ -666,20 +682,37 @@ sequenceDiagram
   points to the delay. The plugin starts the first time a chord is set,
   not at launch, since on X11 its thread wakes every 50 ms. This one
   global shortcut, which lasts only while picos runs, is the exception G2
-  allows (decided 2026-12-11). Registration, the press from another app,
-  desktop, or Space, and a chord another app holds are unchecked on every
-  OS **[to verify]**.
+  allows (decided 2026-12-11). On macOS 27.2 (2026-12-11) registration
+  and the press from another app and from another desktop work, and
+  Settings → Shortcuts recorded ⇧⌘X again without starting a capture
+  **[verified]**; over a full-screen app see "Desktops and Spaces". A
+  chord another app holds fails there **[verified, n = 1 each, with a
+  Carbon test app holding ⌃⌥⌘K]**: `RegisterEventHotKey` refused it in
+  neither order, exclusive or not, so the row never says another app has
+  it; a holder registered with `kEventHotKeyExclusive` gets every press,
+  inside picos too, so the chord does nothing in picos; a plain one
+  shares each press with picos; and while any holder runs, Settings →
+  Shortcuts cannot record the chord, since the press never reaches the
+  page. Windows and Linux are unchecked **[to verify]**.
 - **Desktops and Spaces.** The overlays open where the user is, whichever
   desktop the main window is on: they are built visible on all workspaces,
   which on macOS joins every Space and on X11 makes them sticky, while
   Windows opens new windows on the current virtual desktop anyway. On macOS
   they also get `NSWindowCollectionBehaviorFullScreenAuxiliary`, which
-  admits them to a full-screen app's Space. Written from Apple's and
-  Tauri's documentation and not tried **[to verify]**: Electron's source
-  notes that since macOS 10.14 a regular app's window is not drawn over
-  another app's full-screen Space (Electron hides the Dock icon for it),
-  and another Tauri app found these flags not enough on macOS 27 and moved
-  to a non-activating `NSPanel`; if the check fails, that is the next step.
+  admits them to a full-screen app's Space. On macOS 27.2 (2026-12-11)
+  the overlay opened on another desktop without switching Spaces, and
+  after the capture macOS switched to the main window's Space with the
+  screenshot in the annotate tool **[verified]**. Over a full-screen app
+  (TextEdit, ⌃⌘F) it did not **[verified failure, n = 2, and once at the
+  end of the delay]**: the overlay opened on the main window's Space
+  instead, holding the full-screen app's frozen frame, and picos became
+  the active app unseen, taking the keyboard from the full-screen app.
+  Electron's source notes that since macOS 10.14 a regular app's window
+  is not drawn over another app's full-screen Space (Electron hides the
+  Dock icon for it), and another Tauri app found these flags not enough
+  on macOS 27 and moved to a non-activating `NSPanel`: that is the next
+  step. Until then the General row's promise that the shortcut works in
+  full-screen apps does not hold on macOS.
 - **Pin** (Pin to Screen, in the ⋯ menu's Tools and the palette) puts the
   image as shown, edits included, in a borderless, transparent window above
   all others (`pin.rs`): one screen pixel per image pixel unless that is
@@ -831,7 +864,19 @@ sequenceDiagram
   as it shows, edits included, with a progress bar and Cancel; the result
   opens in picos with a toast. It is not an edit step: running a model again
   on every later edit would be far too slow. Cancel, or closing the sheet,
-  stops it within a tile's operator and writes nothing.
+  stops it within a tile's operator and writes nothing. **[verified on
+  macOS 27.2, 2026-12-11]**: 2×, 4×, and 8× are offered; Fast 8× of a 640
+  × 480 photo wrote `<name>-8x.png`, 5120 × 3840, with no seam (no column
+  or row of the result stands out from its neighbors but the photo's own
+  edges); a 2400 × 2200 photo shows Too Large at 8× with Start off.
+  Cancel during the tiles stopped the run within 47 ms (the sampling
+  interval) and wrote nothing, at 50 % with Fast and 61 % with Quality.
+  **It fails once the tiles are done:** the bar sits at 100 % while the
+  PNG is encoded, `upscale_run` reads the cancel flag only after
+  `export::encode` returns, and Cancel there took 2.0 s and 2.2 s to stop
+  (nothing written); in an 8× Fast run that phase is 70 % of the time. A
+  sheet left open while a screenshot opened stayed open over it and
+  offered to upscale the screenshot.
 - **Execution (`picos_ai::upscale`):** the model runs on 256 px tiles that
   overlap by at least 32 px; across the middle 16 px of each overlap one
   tile fades into the next, so a tile's outer 8 px, where the network saw
@@ -844,14 +889,18 @@ sequenceDiagram
   never held whole. 8× is two passes: the 2× result, held whole, upscaled
   4× again. In this order the second pass runs on 4 times the source's
   tiles, where 4× first would make it 16, so 8× runs the model on about 5
-  times the tiles of 4× and takes about 5 times as long **[to verify]**.
+  times the tiles of 4× and takes about 5 times as long: on the Mac, Fast
+  on a 640 × 480 photo, the tiles took 750 ms at 8× and 145 ms at 4×
+  (5.2×), the whole run 3.2 s and 0.74 s (4.3×) **[verified, n = 2,
+  [p5.md](perf/p5.md)]**.
   Transparency is enlarged once, from the source to the final size, by
   Lanczos3 alone, as the models were trained on opaque photos. 16-bit
   images stay 16-bit, between the passes too; gray ones come out RGB.
   Progress counts tiles, those of both passes of 8× in one total known
   before the first, so the bar never goes back; a cancel stops ONNX Runtime
   inside the running tile (`RunOptions::terminate`), 26 ms after it was
-  asked on a 4.3 s Quality tile **[verified]**.
+  asked on a 4.3 s Quality tile **[verified]**. On the Mac the bar never
+  went back in 8 runs sampled every 50 ms (2026-12-11).
 - **Execution providers:** picos tries DirectML on Windows and Core ML on
   macOS (MLProgram, all compute units, the tile shape fixed) and falls back
   to the CPU when the library lacks the provider or it refuses the model.
@@ -1292,7 +1341,12 @@ edited so far, entering edit mode first if needed.
   no spot of the picker is current, the position reads Custom, and Margin
   hides; choosing a spot puts the mark there, and choosing Tiled, even
   when it is current, centers the pattern again. Reopening the tool keeps
-  where the mark or the pattern was dragged.
+  where the mark or the pattern was dragged. **[verified on macOS 27.2,
+  2026-12-11, posted trackpad-path drags]**: the text mark followed a drag
+  from its corner to the middle with its outline, the picker read Custom
+  and Margin hid; at 265 % a drag beside the mark panned the image; with
+  Tiled a drag shifted the whole pattern and two-finger scroll still
+  panned; a spot snapped the mark back, and Apply added one step.
 - **Preview.** As the adjust tool's (below, "Light adjustments"):
   `edit_preview` applies the operation to the screen-sized proxy, one
   request at a time, the newest waiting (`LatestLoader`), so typing and
@@ -1585,7 +1639,20 @@ every tool the bar does not hold or a narrow window hides, each with the
 icon its button has (menu-only actions have their own), in one list under
 a heading per group (File, Browse, View, Edit, Tools, Window); when it is
 taller than the room below the bar it ends at the window's bottom and
-scrolls. The palette lists every action.
+scrolls. The palette lists every action. **[verified on macOS 27.2,
+2026-12-11, posted events]**: the default bar is as above; at the
+narrowest window (500 × 360) Take Screenshot, Scan QR Code, Recognize
+Text, Copy Image, Move to Trash, and Search hid, Open, Edit, Info, and ⋯
+stayed, and nothing overlapped the traffic lights or the title; the ⋯
+menu listed the hidden tools with their icons under the group headings,
+ended at the window's bottom, and scrolled with two fingers and the
+arrow keys. In the sheet an accent line showed where a dragged tool
+would land; Pin to Screen dragged from the shelf, Open dragged across the
+title, Info dragged off, ⌥→, and ⌫ each showed in the window's bar at
+once and survived a relaunch, and Reset restored the defaults. The
+right-click menu offered Remove “截屏” and Customize Title Bar on a
+button and only the latter between buttons, neither started a window
+drag, and Remove took the button off. VoiceOver was not run.
 
 A right-click on the title bar (owner, 2026-12-11) opens a menu as macOS's
 toolbars do: Remove “tool” when it was on a button, and Customize Title
@@ -1730,6 +1797,13 @@ palette's Copy All, and the QR results' Copy. A failure says so in a toast.
 A copy no button shows keeps its toast: ⌘C on OCR text and a click on a
 palette swatch. The title bar's Copy Image and Copy Path show the check
 and keep their toast, since a shortcut or the ⋯ menu runs them too.
+**[verified on macOS 27.2, 2026-12-11, screen recorded at 60 fps]**: the
+color card's HEX row, the palette's Copy All, a QR result's Copy, OCR's
+Copy All, and an OCR block's button each copied the right text, read
+"已拷贝" for about 1.4 s as the accessibility tree saw it, showed the
+green check for 1.46–1.49 s, grown from a few pixels to full size over
+about 110 ms, and showed no toast; with Reduce motion on, the check was
+full size in its first frame.
 
 **Sliders or segments.** A choice among fewer than 5 options is a
 segmented control, not a slider (owner, 2026-12-11): the screenshot delay
@@ -1745,7 +1819,13 @@ selected (`SliderValue`). Return or leaving the field takes it, kept inside
 the slider's range and moved to its nearest step; Escape closes only the
 field. It reads the number as people type it: a decimal point or comma, a
 true minus sign, and a unit after it. The tooltip on the number says so. A
-typed slideshow interval may fall between the slider's stops.
+typed slideshow interval may fall between the slider's stops. **[verified
+on macOS 27.2, 2026-12-11]**: the right-click opened the field holding
+the value, selected, for the watermark's Size, Exposure, Export quality,
+and the slideshow interval; `-0,5` set Exposure to −0.50 and 7 set the
+interval to 7 s; Return in the watermark panel and in the Export sheet
+took the value without applying or exporting, and Escape closed only
+the field.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 
