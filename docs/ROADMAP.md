@@ -89,10 +89,22 @@ another framework (R1); the Rust core carries over unchanged.
 Carried over from P0:
 
 - [ ] **Gate (R1):** zoom and pan are smooth in WebKitGTK on a Linux
-      machine with NVIDIA's driver, without WebGL.
+      machine with NVIDIA's driver, without WebGL. As shipped it fails on
+      an RTX 4090 with driver 580.196.07: in the measurement run pan and
+      zoom held 30.7–32.2 fps with 79–84 frames dropped per run, and cold
+      start took 1,053–1,489 ms against 500; with
+      `WEBKIT_DISABLE_DMABUF_RENDERER=1` they held 62.2–62.6 fps with 0–1
+      dropped, and cold start 364–381 ms **[verified failure on Ubuntu
+      24.04, X11, 2026-12-11, n = 3]**
+      ([p1.md](perf/p1.md#linux-2026-12-11)). Zoom and pan by hand were
+      not timed, as a screen recording could not count the frames, and
+      Wayland was not run.
 - [ ] picos runs on macOS 11.
 - [ ] The custom caption buttons work on a real Linux desktop (X11 and
-      Wayland).
+      Wayland). On X11 minimize, maximize and restore, close, dragging
+      and double-clicking the title bar, and resizing from an edge and a
+      corner work as in other GNOME apps **[verified on Ubuntu 24.04,
+      X11, 2026-12-11]**; Wayland was not run.
 
 Checks of P1 work that only a Mac can run are listed in
 [macos-checks.md](macos-checks.md), and those that need Linux in
@@ -127,8 +139,17 @@ Viewer:
       lists picos for all 12 extensions, the classes and defaults stay,
       a file opened with the registered command shows, a second launch
       hands over, and uninstalling leaves all 24 extension keys
-      byte-identical to before. The Linux installers are on the Linux
-      list.
+      byte-identical to before. On Ubuntu 24.04 the published 0.1.1
+      `.deb` registered picos for all twelve types, and the types other
+      apps open kept their defaults; Files' Open With opened a `.jxl` in
+      picos at its place in the folder, a second `picos <file>` switched
+      the running window and exited, and uninstalling removed the
+      `.desktop` file and the associations **[verified on Ubuntu 24.04,
+      X11, 2026-12-11]**. While installed it did take the types nothing
+      else claimed: picos became the handler of CR3, NEF, and ARW, and
+      `xdg-mime`'s implicit pick for AVIF, which had no explicit default,
+      moved from Firefox to picos; the `.rpm` on a Fedora desktop was not
+      run.
 - [x] Folder navigation with ±2 prefetch and cancellation of stale decodes;
       first and last in the folder with `Home` / `End`
       ([p1.md](perf/p1.md)).
@@ -141,7 +162,11 @@ Viewer:
       ([p1.md](perf/p1.md)). A pinch on a physical trackpad, on macOS and
       on Linux, is still to check. Decided afterwards: the wheel and a
       two-finger scroll pan, and Ctrl or ⌘ + wheel zooms; unit tests and an
-      end-to-end test with synthesized wheel events cover it.
+      end-to-end test with synthesized wheel events cover it. On Linux,
+      with a mouse, the wheel pans and Ctrl + wheel zooms around the
+      pointer **[verified on Ubuntu 24.04, X11, 2026-12-11]**; a
+      touchpad's pinch and two-finger scroll were not run, as there was
+      no touchpad.
 - [x] Rotate and flip the view; full screen; slideshow (§6.1, items 9–10).
       Unit tests for the orientation geometry (all eight orientations), the
       tiles under a turned view, and the slideshow timer; the end-to-end
@@ -152,7 +177,13 @@ Viewer:
       Leaving full screen left keyboard focus off the page until a click,
       and macOS's menu bar covered the title bar's buttons; picos now
       gives the page the keyboard back, and on macOS the bar also comes in
-      from below (DESIGN.md §7.2, §7.6).
+      from below (DESIGN.md §7.2, §7.6). On Linux `F` hides the title bar
+      and the filmstrip and Esc leaves, and `S` starts the slideshow,
+      Space pauses it, and Esc stops it and leaves full screen **[verified
+      on Ubuntu 24.04, X11, 2026-12-11]**. After a click on a filmstrip
+      cell, though, the keyboard stays in the filmstrip, where
+      `App.svelte`'s `ownsKeys` ignores every shortcut, Ctrl+K included,
+      until the image is clicked; the code does this on every system.
 - [x] Filmstrip backed by the disk thumbnail cache (§5.7, §6.1 item 11).
       Thumbnails: 0.66 s cold and 2–9 ms warm for 20 of the 24 MP JPEGs
       ([p1.md](perf/p1.md)); a folder of 5,000 entries mounts at most 30
@@ -173,7 +204,12 @@ Viewer:
       cover the round trips, the dropped gray profiles, and the routing;
       the end-to-end suite checks both cases with a profile that swaps red
       and blue, on Windows and, in CI on `a735084`, on Linux (where the
-      WebP case matters) and macOS.
+      WebP case matters) and macOS. On an sRGB screen, as no wide-gamut
+      one was at hand, a Display P3 WebP and JPEG looked the same in
+      picos at fill and at 100 % (95th percentile 1 level) and as in
+      GNOME's Image Viewer, while the WebP without its profile differed
+      (blue's 95th percentile 16–19 levels) **[verified on Ubuntu 24.04,
+      X11, 2026-12-11]**.
 - [x] Copy image or path, reveal in folder, move to trash, recent files.
       Each command was run against a real file on Windows (clipboard read
       back, Explorer opened with the file selected, the file in the Recycle
@@ -184,13 +220,23 @@ Viewer:
       §8.4). On macOS 27.2 it asks once for permission to control Finder:
       allowed, the file goes to the Trash and Put Back restores it;
       refused, picos says it couldn't move the file and the file stays.
+      On Linux Delete asks first, the file goes to the Trash and Files'
+      Restore puts it back, Show in Folder opens Files with the file
+      selected, and a copied path pastes as text **[verified on Ubuntu
+      24.04, X11, 2026-12-11]**. Copy Image pasted through GTK for images
+      up to 2304 × 1728 but never for a 4032 × 3024 JPEG, whose transfer
+      never completes **[verified failure on Ubuntu 24.04, X11,
+      2026-12-11]**, probably because the whole PNG is offered in one X
+      property without X11's incremental transfer (not traced).
 - [x] Settings: theme, accent, canvas color, UI scale, update-check choice
       (§7.3, §8.3). The store, the appearance mapping, and the semver
       compare are unit-tested; the sheet was checked in Chromium in both
       themes at 90–130 %; the end-to-end suite saves the Dark theme to
       `settings.json` on Windows. On macOS 27.2 the native window follows
       picos's theme both ways, traffic-light area included, and a setting
-      changed right before ⌘Q is kept.
+      changed right before ⌘Q is kept. On Linux, with the theme on System,
+      picos turned dark within 2 s of GNOME's switch to dark and light
+      again with it **[verified on Ubuntu 24.04, X11, 2026-12-11]**.
 - [x] Command palette and the shortcut table (§7.5), with every shortcut
       rebindable in Settings → Shortcuts (`?` opens it). Unit tests for
       chords and labels on both platforms and for bindings and conflicts;
@@ -215,7 +261,16 @@ Viewer:
       the WebView2 GPU process, whose cache does not shrink on its own
       ([p1.md](perf/p1.md)). macOS meets it at 460–573 MB for the 50 JPEGs
       with the filmstrip (2026-12-10), 410–500 MB for 24 before it. Linux
-      is not measured yet.
+      misses it on the NVIDIA machine: 1,413–1,468 MiB for the 50 JPEGs
+      with the filmstrip (4 runs), 1,044–1,102 MiB of it in picos's own
+      process, and 359–365 MiB idle with one image (3 runs), picos
+      196–198 MiB of it, against 350 and 50 MB **[verified failure on
+      Ubuntu 24.04, X11, 2026-12-11]**
+      ([p1.md](perf/p1.md#linux-2026-12-11)). With `MALLOC_ARENA_MAX=2`
+      and `WEBKIT_DISABLE_DMABUF_RENDERER=1` browsing took 445 MiB
+      (n = 1). A fifth browse run stopped at the tenth image when
+      WebKitWebProcess exited without a message, leaving the window
+      frozen and picos neither recovering nor quitting.
 - [x] Evaluate faster display renditions, such as reduced-scale JPEG
       decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
       the current path, so display renditions do not use it
@@ -270,6 +325,22 @@ date passed, and a locked file gets its own message. Dragging the crop
 frame's corner, edge, and middle and the straighten slider kept 9:16, with
 posted pointer events.
 
+On Linux edit mode and its history, crop with Square and the
+straighten slider, resize by percent, Export through the GTK save
+dialog, the lossless re-tag of an iPhone JPEG, and Save passed
+**[verified on Ubuntu 24.04, X11, 2026-12-11]**: the crop frame and the
+straighten preview kept up with the pointer in WebKitGTK, and the number
+fields show no spin buttons; Export offered `photo-edited.jpg` beside
+the original and wrote a name typed without an extension as typed; the
+re-tag kept the file's size and scan byte for byte; and Save left no
+`.tmp` file on FAT and exFAT volumes mounted from disk images (not a
+real stick) and kept mode 664 and `user.xdg.tags` on ext4. A JPEG
+tagged with orientation 3 shows a 1 px light vertical line across the
+image at fit and fill sizes, in two photos, and not with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` **[verified failure on Ubuntu 24.04,
+X11, 2026-12-11]**: probably a seam of WebKitGTK's DMABUF renderer
+under a 180° turn (not traced).
+
 **Exit criteria:** export matches the preview within the golden-image
 tolerance; a test proves the original file is never modified without
 confirmation.
@@ -310,6 +381,13 @@ CJK face beside Hello in Inter. The PNG export matches the preview (mean
 difference 2 per channel, 0.5 % of pixels over 64) and the redacted area
 is solid black. The ⇧ square was not tried.
 
+On Linux fast pen and highlighter strokes reached the pointer before
+the button was released, a pixelate redaction showed 90 ms after the
+drag ended, and Chinese typed through IBus (Cangjie) landed in the text
+box and was drawn after Apply **[verified on Ubuntu 24.04, X11,
+2026-12-11]**, probably in Noto Sans CJK SC, the only face on
+annotate's list with Chinese installed there (not traced).
+
 **Exit criteria:** pixel-diff between preview and export stays under the
 threshold for every tool; a test proves redacted areas contain no original
 pixels.
@@ -331,7 +409,14 @@ pixels.
       through, and closes with picos; dragging it, ⌘ + scroll, a click
       passing through to the window behind, and Make Pins Clickable work
       too. A pin does not follow to a full-screen app's Space (§6.5);
-      Linux is on its own list.
+      on X11 dragging, Ctrl + scroll, 40 % opacity with the desktop
+      showing through, staying on top, click-through, and Make Pins
+      Clickable work, but no pin goes below Tauri's default window size
+      of 800 × 600 logical pixels, so a smaller image is stretched to it
+      and scrolling cannot shrink a pin past it, only move it **[verified
+      failure on Ubuntu 24.04, X11, 2026-12-11]**; probably GTK keeps a
+      window that cannot be resized at its default size, and the pin sets
+      none (not traced). Wayland was not run.
 - [x] QR decode from image, screen region, and clipboard; QR generator.
       Scanning reads the image as shown, an area chosen with the
       screenshot overlay (started for scanning, so nothing is saved), or an
@@ -339,12 +424,21 @@ pixels.
       the generator previews the code live and exports PNG or SVG, with
       the open image as an optional logo. Checked on Windows end to end
       (generate → export → scan the file, the screen, and the clipboard);
-      macOS and Linux in [macos-checks.md](macos-checks.md) and
-      [linux-checks.md](linux-checks.md).
+      macOS in [macos-checks.md](macos-checks.md). On X11 a drag around a
+      code in another app's window and an image copied in GNOME's Image
+      Viewer each gave the code, the screen scan saved nothing, and Open
+      Link opened the default browser **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**; Wayland was not run.
 - [x] Stitch layouts and options. The sheet starts from the image showing,
       adds and orders images of its folder, and previews the plan from the
       sizes alone; on Windows a three-image Same Height export came out
-      2680 × 800 with the 20 px gap the preview showed.
+      2680 × 800 with the 20 px gap the preview showed. On X11 the
+      preview kept up with Same Height and the PNG's layout matched it,
+      but with a Display P3 photo beside two of another profile the PNG,
+      which then carries no profile (§6.7), holds those two unconverted,
+      12–16 levels darker than the color-managed preview **[verified
+      failure on Ubuntu 24.04, X11, 2026-12-11]**; photos of one profile
+      were not tried.
 
 On macOS 27.2 (2026-12-10): the Screen Recording onboarding (macOS's
 prompt, picos's message, the overlay after allowing and reopening; macOS
@@ -356,6 +450,16 @@ all passed. Picking a window did not work: the Dock's window, offered
 with the apps', covered every point. picos now offers only apps' windows,
 and a click keeps exactly that window, also as the first click in an
 overlay (§6.5). A second display is on the Mac list.
+
+On Linux the capture overlay fails on X11 **[verified failure on Ubuntu
+24.04, X11, 2026-12-11]**: mutter keeps it to the work area, so the
+frozen frame is shifted by the top bar and the dock and loses its right
+and bottom edges; at 200 % window outlines come out at twice the
+windows' size and offset, as xcap gives the monitor in logical pixels
+there but windows in physical ones, so a click keeps the wrong area; and
+Ctrl+Shift+X from another app opens the overlay without the keyboard,
+so Esc goes to that app. The screenshot is still saved and opens in the
+annotate tool, from another workspace too; Wayland was not run.
 
 **Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
 and Wayland; QR encode-then-decode round trips pass for every content type;
@@ -390,8 +494,16 @@ first (decided 2026-12-08):
        Copy All, block copy, delete, removal of ONNX Runtime at the next
        launch) and with the real mouse and keyboard (dragging across level
        and tilted lines, `Ctrl+C`, dragging the bar, the text panel). macOS
-       and Linux in [macos-checks.md](macos-checks.md) and
-       [linux-checks.md](linux-checks.md).
+       in [macos-checks.md](macos-checks.md). On Linux, from the `.deb` on
+       Ubuntu 22.04 and the AppImage on 24.04, the sheet asks before an
+       81.7 MB download, `libonnxruntime.so.1.31.0` loads, and English,
+       Chinese, and tilted lines are outlined, drag-selected, and copied
+       line by line **[verified on Ubuntu 24.04, X11, 2026-12-11]**
+       ([p5.md](perf/p5.md#linux-2026-12-11)). ONNX Runtime, though, sent
+       telemetry to Microsoft (`mobile.events.data.microsoft.com`) despite
+       picos's `with_telemetry(false)` **[verified failure on Ubuntu
+       22.04, X11, 2026-12-11, n = 2]**, which `ORT_DISABLE_TELEMETRY=1`
+       in the environment stopped (n = 1; DESIGN.md §8.3).
 3. [x] AI upscale: Real-ESRGAN converted to ONNX by `tool/upscale/convert.py`
        and added to the mirror; the model manager; tiled inference with
        progress and cancel; execution providers measured
@@ -432,6 +544,18 @@ P3 JPEG XL from `cjxl` showed duller than in Preview; both are fixed, and
 now match Digital Color Meter's sRGB and Preview within 1 (§6.10, §6.1).
 Pinch and scroll on a trackpad and the Intel build are on the Mac list.
 
+On Linux with a mouse, compare with two JPEGs and two TIFFs, Remove
+Metadata, light adjustments, Make PDF, Batch on ext4 and FAT, the
+eyedropper's loupe and pick at 200 %, the text and image watermarks
+with IBus, AI upscale on the CPU ([p5.md](perf/p5.md#linux-2026-12-11)),
+JPEG XL, CR3, NEF, and ARW from the `.deb`, and HEIC through libheif on
+Ubuntu 22.04 and 24.04 and on Fedora with RPM Fusion's libheif passed
+**[verified on Ubuntu 24.04, X11, 2026-12-11]**. The eyedropper's
+overlay has the screenshot overlay's work-area shift (P4); after libheif
+is installed, a HEIC's thumbnail stays blank until picos restarts; with
+Fedora's own libheif the missing-HEVC message names only the Debian and
+Ubuntu package; and the touchpad parts were not run.
+
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
 in `docs/perf/`.
@@ -466,18 +590,36 @@ in `docs/perf/`.
       download was refused. On macOS 27.2 (2026-12-10) the published
       v0.1.1 from its DMG updated itself to v0.1.2 the same way, also from
       a root-owned copy after the administrator password (§10.4); the
-      Intel update and Linux are on the check lists. Screen Recording had
-      to be granted again after that update; one certificate keeps it from
+      Intel update is on the Mac list. Screen Recording had to be granted
+      again after that update; one certificate keeps it from
       the first certificate-signed release on, and an update check that
       cannot run (from a path through a symlink) no longer claims GitHub
-      is unreachable (§10.4).
+      is unreachable (§10.4). On Linux the published v0.1.1 AppImage in
+      `~/Applications` replaced its own file, name unchanged, with v0.1.2
+      and opened again, and the `.deb` installed v0.1.2 after the
+      password in GNOME's dialog **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**; whether the `.deb`'s picos opened again by itself
+      was not observed in this run, because picos ran as a transient
+      systemd user service, which ends with its main process. Cancelling
+      the password fails **[verified failure on Ubuntu 24.04, X11,
+      2026-12-11]**: tauri-plugin-updater 2.14.1 then asks again in a
+      zenity box for `sudo`, and cancelling that too shows 0.1.1's own
+      "The update couldn't be installed. Download it from the release
+      page instead."; the `.rpm` was not run.
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the components the app ships
       (Rust crates, UI packages, Inter, the WebView2 loader) and CI fails
       when they are stale. Checked on Windows, and on macOS 27.2: the app
-      menu's About item opens picos's sheet (2026-12-10). The AppImage's
-      bundled libraries are on the Linux list.
+      menu's About item opens picos's sheet (2026-12-10). On Linux the
+      notices' filter, focus rings, arrow keys, scrolling, and copying
+      work in WebKitGTK, the text stays readable at 90 % and 130 %, and
+      Source Code on GitHub opens the default browser **[verified on
+      Ubuntu 24.04, X11, 2026-12-11]**. The AppImage carries 170
+      libraries from 112 Ubuntu 22.04 packages, with their copyright
+      files: GTK, WebKitGTK, GLib, and GStreamer under the LGPL, libjbig0
+      under the GPL 2 or later, and more; the notices do not list them
+      yet.
 - [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and pull
       request templates, Dependabot, `cargo-deny` (built 2026-12-09): the
       check passes on all four release targets. Left to the owner:
@@ -489,18 +631,30 @@ in `docs/perf/`.
       motion, and the 130 % scale were fixed where they fell short; both
       catalogs reviewed. On macOS 27.2 VoiceOver was run (2026-12-10,
       DESIGN.md §7.6): names, states, the palette row, the trash alert, and
-      toasts are read; Orca is on the Linux list. Reduce motion now applies
-      on macOS without a restart, and toasts now move on every system:
-      the minified CSS gave their duration as `.2s`, read as 0.2 ms.
+      toasts are read. Reduce motion now applies on macOS without a
+      restart, and toasts now move on every system:
+      the minified CSS gave their duration as `.2s`, read as 0.2 ms. On
+      Linux Orca 46.1 reads the title bar, caption, and HUD buttons, the
+      filmstrip, Settings → Shortcuts, and the trash alert by name, and
+      GNOME's Reduced Animation reaches WebKitGTK as
+      `prefers-reduced-motion` while picos runs, so the palette appears
+      without sliding (n = 1) **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**. But with Orca on, the palette's search field gets no
+      focus event and Orca takes typed letters as its own navigation
+      keys, so `crop` cannot be typed, and the caption buttons' focus
+      ring shows only its left and right edges, at 100 % and 130 %
+      **[verified failure on Ubuntu 24.04, X11, 2026-12-11]**.
 - [x] Any color wherever one is chosen (built 2026-12-10, §7.4): annotate,
       watermark, and stitch keep their presets and add a color wheel; the
       QR sheet's two colors are wells. Each opens picos's own picker (area,
       hue, hex, recent colors). Checked on Windows in every surface,
       including a pick undone as one step and Escape closing only the
       picker; WebKit on macOS and Linux is on the check lists. On macOS
-      27.2 every surface passed the same steps (DESIGN.md §7.4); Linux is
-      on its list. Watermark's presets are white, black, gray, red, and
-      blue (2026-12-10).
+      27.2 every surface passed the same steps (DESIGN.md §7.4), and so
+      did every surface on Linux, the picker drawing above the Stitch and
+      QR sheets **[verified on Ubuntu 24.04, X11, 2026-12-11]**.
+      Watermark's presets are white, black, gray, red, and blue
+      (2026-12-10).
 - [x] Customize Title Bar (built 2026-12-10, §7.2): every title bar button
       but the ⋯ menu can be added from a shelf of 41 tools, reordered,
       moved across the title, or removed, by dragging or from the
@@ -508,22 +662,41 @@ in `docs/perf/`.
       it. Buttons a narrow window has no room for hide, nearest the title
       first; the ⋯ menu lists every tool the bar lacks or hides, each with
       its icon, under its group's heading, and scrolls when taller than
-      the window. Checked on Windows; macOS and Linux are on the check
-      lists.
+      the window. Checked on Windows, and on macOS 27.2 but for VoiceOver
+      (DESIGN.md §7.2). On Linux, with the caption buttons picos draws,
+      the default bar, the narrowest window, the ⋯ menu, dragging and the
+      keyboard in the sheet, Reset, and the right-click menu work, and no
+      button goes under the caption buttons **[verified on Ubuntu 24.04,
+      X11, 2026-12-11]**; Orca re-reads the focused button after a move
+      or a removal but never speaks the announcement of it **[verified
+      failure on Ubuntu 24.04, X11, 2026-12-11]**.
 - [x] Language in Settings → General (built 2026-12-10, §3): System,
       English, or 简体中文; the main window switches at once, and pins
       and capture overlays use it as they open. Checked on Windows,
-      English over a Chinese system, a pin included.
+      English over a Chinese system, a pin included. On Linux 简体中文
+      switched the whole window at once and survived a relaunch, the
+      palette still found 贴到屏幕 by typing "Pin", and a pin's menu
+      followed the language **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**.
 - [x] Annotate's style sliders (built 2026-12-10 and 2026-12-11, §6.4):
       line width in the image's pixels from 1 pixel, text size for text
       and badges, and a magnifier's zoom from 1.5× to 8×; each follows
       the selected shape, and a drag is one undo step. Checked on Windows
       on a 1280 × 2781 photo: width 19 px at first, typed down to 1 px;
-      text 93 px; a magnifier set to 4×.
+      text 93 px; a magnifier set to 4×. On Linux, on an iPhone photo, an
+      arrow thickened during a Line Width drag and one Ctrl+Z put it back,
+      a typed 1 gave a 1 px pen with the highlighter at 5 px, and a typed
+      4 set a magnifier to 4× **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**.
 - [x] A right-click on a slider's number types a value (built 2026-12-11,
       §7.4), on every slider that shows one. Checked on Windows in
       annotate and Settings: Escape closes only the field, and a typed
-      7 s slideshow interval falls between the stops and is saved.
+      7 s slideshow interval falls between the stops and is saved. On
+      Linux the field opened on the watermark's Size and Opacity,
+      Exposure (`-0,5` and `-0.5` both read −0.50), Export quality, and
+      the slideshow interval; Return took the value without applying or
+      exporting, and Escape closed only the field **[verified on Ubuntu
+      24.04, X11, 2026-12-11]**.
 - [x] The title bar's right-click menu (built 2026-12-11, §7.2): Remove
       "tool" on a button, and Customize Title Bar; the sheet's Restore
       Defaults is now Reset. Checked on Windows.
@@ -542,12 +715,25 @@ in `docs/perf/`.
       Wayland); a delay of 3, 5, or 10 s with a countdown. Checked on
       Windows: picos in the frozen frame and outlined, the chord from
       another app, the countdown and its Escape, one capture when picos is
-      in front. Another virtual desktop, macOS Spaces and full-screen apps,
-      and Linux are on the check lists.
+      in front. Another virtual desktop and macOS Spaces and full-screen
+      apps are on the check lists. On X11 picos and a pin are in the
+      frozen frame and no helper window is, and from another workspace
+      the overlay shows there **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**; but at 200 % their outlines are doubled (P4),
+      Ctrl+Shift+X from another app leaves the keyboard there, and with a
+      chord another X client grabs, the row says another app uses it
+      while that client gets the press inside picos too, so the row's
+      "works only in picos" at `56024f4` was wrong there **[verified
+      failure on Ubuntu 24.04, X11, 2026-12-11]**. Wayland was not run.
 - [x] Copy buttons as in buddy (built 2026-12-10, §7.4): a green check
       and "Copied" for 1.5 s in place of the success toast. Checked on
       Windows on the color card, the palette's Copy All, and the title
-      bar's Copy Image; OCR's and the QR sheet's were not run.
+      bar's Copy Image; OCR's and the QR sheet's were not run. On Linux
+      the color card's HEX row, the palette's Copy All, a QR result's
+      Copy, OCR's Copy All, and an OCR block's button each copied its
+      text and showed the check, with "Copied" on the labelled ones,
+      still there at 1.0 s and gone by 1.4 s, with no toast **[verified
+      on Ubuntu 24.04, X11, 2026-12-11]**; reduced motion was not tried.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through

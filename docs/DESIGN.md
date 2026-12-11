@@ -65,7 +65,7 @@ must serve looking at, tidying up, or sharing images.
 | Package manager | Bun (1.4.3 installed) | Already on the development machine; pnpm is not installed. |
 | License | MIT OR Apache-2.0 | Decided 2026-12-07; the same terms as Tauri and most of the Rust ecosystem. |
 | Minimum macOS | macOS 11 | Decided 2026-12-07. Above Tauri's default floor of 10.13 (config schema **[verified]**). |
-| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. **[verified on macOS 27.2, 2026-12-11]**: English, 简体中文, and System each switched the whole window at once and survived a relaunch; a pin opened after the switch had its menu in the language chosen, while one opened before kept its old language. AppKit's own text stays English with macOS in Chinese, the menu bar and the Save panel ("Where:", "Save As:") alike: the bundle names English as its development region and declares no other localization. |
+| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. **[verified on macOS 27.2, 2026-12-11]**: English, 简体中文, and System each switched the whole window at once and survived a relaunch; a pin opened after the switch had its menu in the language chosen, while one opened before kept its old language. AppKit's own text stays English with macOS in Chinese, the menu bar and the Save panel ("Where:", "Save As:") alike: the bundle names English as its development region and declares no other localization. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: 简体中文 switched the whole window at once (the title "第 2 张，共 2 张", the tabs, the buttons) and survived a relaunch; the palette still found 贴到屏幕 for "Pin"; a pin's right-click menu read 复制图像, 不透明度, 穿透点击, 关闭, and after a switch to English Copy Image, Opacity, Click Through, Close; System gave English with `LANG=C.UTF-8`. |
 | Typed IPC | Hand-written TypeScript types in `app/src/lib/ipc/api.ts` | `tauri-specta`'s stable release (1.0.2) depends on Tauri 1 and its Tauri 2 line is still a release candidate (2.0.0-rc.29) **[verified, crates.io]**. Revisit when 2.0 is stable. |
 | TypeScript | 6.0.x | `svelte-check` 4.7.9 accepts TypeScript `^5 \|\| ^6` only **[verified, npm]**. |
 | Web support | None | Dropped by the user. |
@@ -320,7 +320,10 @@ sequenceDiagram
    arrives as Ctrl + wheel in WebView2, and as WebKit's gesture events in
    WKWebView, with no Ctrl + wheel alongside **[verified on macOS 27.2
    with magnify events posted through the system's event tap,
-   [p1.md](perf/p1.md)]**; WebKitGTK is **[to verify]**. Two
+   [p1.md](perf/p1.md)]**; in WebKitGTK the pinch is **[to verify]**: on
+   Ubuntu 24.04 (X11, 2026-12-11) only a mouse was tried, whose wheel
+   panned at 100 % and whose Ctrl + wheel zoomed around the pointer, two
+   notches from 100 % to 67 % **[verified]**. Two
    fingers on a touchscreen pinch and pan. Double-click toggles fit and
    1:1. A released pan glides on and slows down (speed falls to 1/e every
    325 ms), stopping at the image's edges; with the OS's reduce-motion
@@ -356,7 +359,25 @@ sequenceDiagram
    animated WebP with a profile still plays in WebKitGTK, its colors read
    as sRGB; copied images (the clipboard takes bare pixels) and the bench's
    raw RGBA renditions carry no profile; and AVIF colors given only as
-   `nclx` code points, without an ICC profile, are not converted.
+   `nclx` code points, without an ICC profile, are not converted. On
+   Ubuntu 24.04 (X11, 2026-12-11), with no wide-gamut screen at hand (the
+   display had no colord profile), a Display P3 WebP and the same photo as
+   a P3 JPEG showed within 0.4 levels of each other on average (95th
+   percentile 1), at fill and at 100 %, and the WebP within 0.1 of GNOME's
+   Image Viewer (signed mean; 95th percentile 4, from resampling), while
+   the same WebP without its profile differed (blue's 95th percentile
+   16–19 levels) **[verified on an sRGB screen]**.
+
+   Copying a large image fails on X11 **[verified failure on Ubuntu
+   24.04, X11, 2026-12-11]**: `Mod+C` on a 4032 × 3024 iPhone JPEG
+   offered `image/png`, but no paste ever completed (GTK gave up after
+   30 s, and `xclip` hung too), while images of 444 × 444, 1152 × 864,
+   and 2304 × 1728 (an 8.7 MB PNG) pasted; the pastes were made through GTK
+   (`Gtk.Clipboard.wait_for_image`), not in GIMP or LibreOffice. The X
+   server's largest request is 16,777,212 bytes, so probably the
+   clipboard's owner (`arboard`, through `tauri-plugin-clipboard-manager`)
+   sets the whole PNG in one property instead of sending it in parts
+   (`INCR`) (not traced).
 8. **SVG** files are not opened; picos makes SVG only for annotations and QR
    codes, and the webview shows those through `<img>`, where scripts do not
    run.
@@ -366,7 +387,13 @@ sequenceDiagram
    fill, and tiles all work on the turned image
    (`features/viewer/orientation.ts`). A turn keeps the fit or fill mode, or
    else the zoom and the point at the window's center. Saving a rotation
-   uses the edit document's `Rotate90` and `Flip` operations (§6.2).
+   uses the edit document's `Rotate90` and `Flip` operations (§6.2). On
+   Ubuntu 24.04 with NVIDIA's driver (X11, 2026-12-11), a JPEG with EXIF
+   orientation 3 showed a light vertical line 1 px wide across the image
+   at fit and fill sizes, not at 100 %, on two photos; with WebKitGTK's
+   DMABUF renderer off (`WEBKIT_DISABLE_DMABUF_RENDERER=1`) it was gone
+   **[verified]**. Probably a seam of that renderer when a layer is turned
+   180° (not traced).
 10. **Full screen** hides the title bar and the filmstrip, and the pointer
     with the HUD when it rests; the title bar slides in while the pointer
     is at the top edge, and on macOS also once it comes within the bar's
@@ -403,9 +430,9 @@ sequenceDiagram
 | JPEG, PNG, GIF (animated), WebP (animated), BMP, ICO | Webview (Rust for thumbnails and edits) | P1 |
 | TIFF | Rust (`image` crate) | P1 |
 | AVIF | Rust (`avif-decode` over `rav1d`, BSD) | P1 |
-| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, EXIF and XMP from the container's boxes. Lossy (XYB) pixels in a color space other than sRGB, named or as an embedded ICC profile, are rendered by `jxl-oxide` into linear sRGB as floating point, colors outside sRGB kept as values below 0 or above 1, and converted by `moxcms` (its `extended_range` feature) into the file's profile: rendering into that profile directly, `jxl-oxide` 0.12.6 first fits the colors into sRGB's gamut, which left a lossy `cjxl -d 1` file with P3 primaries up to 103 levels duller than macOS's ImageIO. Since, its 8 saturated patches decode within 1 level of ImageIO and show within 1 level of Preview on macOS 27.2 (n = 1, 2026-12-10); a lossy file whose profile has sampled curves is still clipped to sRGB, and an HDR lossy file still goes through `jxl-oxide`'s fit | P5 |
-| HEIC / HEIF | The OS's own decoder through `picos-oscodec`, the one picos crate that allows `unsafe` (its FFI); none ships in picos (decided 2026-12-09). Files are told apart by their `ftyp` brands: an HEVC major brand (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `hevm`, `hevs`), or `mif1`/`msf1` with an HEVC brand or `avif` among the compatible ones; a major brand of `avif` stays AVIF, and other ISO base media files are refused. picos reads the container itself (`heif.rs`, sharing AVIF's item properties): the primary picture's size after its `clap` crop, `irot`/`imir` as the orientation (the EXIF orientation is ignored, as HEIF requires), the `colr` ICC profile, `pixi` depth, alpha from `auxC`, and the codec from the item types (a grid's from its tiles); EXIF from the `Exif` item through `kamadak-exif`, also into exported copies; no XMP. Only `ftyp` and `meta` are read to probe, never the pictures. **Windows:** WIC's HEIF decoder (Microsoft's HEIF Image Extensions), which decodes HEVC with the HEVC Video Extensions, applies `clap`, `irot`, and `imir` itself, and leaves pixels in the color space of the file's ICC profile without reporting it (picos applies the container's); a wide-gamut `nclx` (P3, BT.2020) it converts into sRGB itself. It reports every HEIC as 32bpp BGR, 10-bit ones included, so pictures come as RGB/RGBA8 (deeper integer formats would come as 16 bits). At 8 bits it turns HEVC YCbCr into RGB with the BT.709 matrix whatever the file signals, for most color descriptions: a BT.601 file whose `nclx` primaries are BT.709 or unspecified, whose ICC profile is sRGB, moxcms's Display P3, or the red–blue swap test profile, or that has no `colr` box, shows pure red as (255, 25, 0), as Windows Photos does ([libheif#1554](https://github.com/strukturag/libheif/issues/1554)); libheif writes such files by default (`nclx` 1/13/6). Apple's Display P3 profile, which iPhones embed (three photos checked, 45–49 dB from libheif's decode), and a P3 or BT.2020 `nclx` get the signaled matrix, as do 10-bit pictures: the choice follows the profile itself, not only its gamut, and the bitstream's VUI does not count. WIC offers no YCbCr planes and clips even its float output to 0–1, so picos undoes the conversion afterwards (decided 2026-12-09): for an 8-bit HEVC picture whose `nclx`, else whose VUI (`hevc.rs`), names the BT.601 matrix, it asks WIC which matrix it uses for the file's `colr` properties, by decoding the embedded sample below (coded with BT.601, in known colors) with those properties in place of its own, once per distinct set; if the answer is BT.709, it turns the pixels back into YCbCr with BT.709 and out with BT.601, one 3 × 3 matrix on RGB in steps of 2⁻¹⁴. Colors WIC did not clip come back within 1; clipped ones only partly (pure red comes back (235, 3, 3)). A 12-megapixel libheif file then comes out 52.8 dB from libheif's decode instead of 28.0, in a few milliseconds more; iPhone photos are left as WIC gives them (all checked 2026-12-09). Whether the HEVC decoder is installed is learned by decoding a 64 × 48 HEIC embedded in picos, as WIC opens and sizes an HEIC without it and fails only for its pixels (`0xC00D5212`). **macOS:** ImageIO, drawn into a bitmap context in the picture's own color space, whose ICC profile goes with the pixels; the orientation ImageIO reports is applied by picos **[to verify on a Mac]**. **Linux:** `libheif.so.1` loaded with `libloading` when installed (`heif_init` when present, decode to interleaved RGB/RGBA, 8 or 16 bits, transformations applied by libheif, the raw ICC profile). Without a decoder, opening the file shows what to install (`codecMissing`: the HEIF Image or HEVC Video Extensions from the Microsoft Store; `libheif1`, or `libheif-plugin-libde265` when libheif lacks HEVC) instead of a decode error. On Windows the message has a Get from Microsoft Store button that opens that extension's page in the Store app (decided 2026-12-09: the HEVC Video Extensions cost $0.99 there, free when the PC's maker licensed them); a failed check is not kept, so opening the image again once it is installed decodes it (with the extensions installed, picos decodes HEVC; reopening without a restart is checked only in the code). **AV1 pictures** in HEIF are decoded by `avif-decode`, as AVIF files are, on every OS: WIC's HEIF decoder turns AV1 YCbCr into RGB with the BT.709 matrix whatever the file signals (pure red coded with BT.601, as libavif writes by default, comes out (255, 26, 0); blue (0, 15, 255); lime (0, 215, 0)) and offers no YCbCr planes (`IWICPlanarBitmapSourceTransform`) to convert correctly. HEIF exports but is never saved over, Remove Metadata refuses it, and Batch and PDF read it through the same decoder | P5 |
-| RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over | P5 |
+| JPEG XL | `jxl-oxide` (pure Rust, MIT OR Apache-2.0), with `moxcms` for color: the codestream's orientation applied, the first frame of an animation, 16 bits per channel for deeper or floating-point samples, HDR (PQ, HLG) tone-mapped into Display P3, EXIF and XMP from the container's boxes. Lossy (XYB) pixels in a color space other than sRGB, named or as an embedded ICC profile, are rendered by `jxl-oxide` into linear sRGB as floating point, colors outside sRGB kept as values below 0 or above 1, and converted by `moxcms` (its `extended_range` feature) into the file's profile: rendering into that profile directly, `jxl-oxide` 0.12.6 first fits the colors into sRGB's gamut, which left a lossy `cjxl -d 1` file with P3 primaries up to 103 levels duller than macOS's ImageIO. Since, its 8 saturated patches decode within 1 level of ImageIO and show within 1 level of Preview on macOS 27.2 (n = 1, 2026-12-10); a lossy file whose profile has sampled curves is still clipped to sRGB, and an HDR lossy file still goes through `jxl-oxide`'s fit. From the `.deb` on Ubuntu 22.04 (2026-12-11) a `.jxl` showed its thumbnail in the filmstrip and opened upright as "JPEG XL image", 4032 × 3024 **[verified]** | P5 |
+| HEIC / HEIF | The OS's own decoder through `picos-oscodec`, the one picos crate that allows `unsafe` (its FFI); none ships in picos (decided 2026-12-09). Files are told apart by their `ftyp` brands: an HEVC major brand (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `hevm`, `hevs`), or `mif1`/`msf1` with an HEVC brand or `avif` among the compatible ones; a major brand of `avif` stays AVIF, and other ISO base media files are refused. picos reads the container itself (`heif.rs`, sharing AVIF's item properties): the primary picture's size after its `clap` crop, `irot`/`imir` as the orientation (the EXIF orientation is ignored, as HEIF requires), the `colr` ICC profile, `pixi` depth, alpha from `auxC`, and the codec from the item types (a grid's from its tiles); EXIF from the `Exif` item through `kamadak-exif`, also into exported copies; no XMP. Only `ftyp` and `meta` are read to probe, never the pictures. **Windows:** WIC's HEIF decoder (Microsoft's HEIF Image Extensions), which decodes HEVC with the HEVC Video Extensions, applies `clap`, `irot`, and `imir` itself, and leaves pixels in the color space of the file's ICC profile without reporting it (picos applies the container's); a wide-gamut `nclx` (P3, BT.2020) it converts into sRGB itself. It reports every HEIC as 32bpp BGR, 10-bit ones included, so pictures come as RGB/RGBA8 (deeper integer formats would come as 16 bits). At 8 bits it turns HEVC YCbCr into RGB with the BT.709 matrix whatever the file signals, for most color descriptions: a BT.601 file whose `nclx` primaries are BT.709 or unspecified, whose ICC profile is sRGB, moxcms's Display P3, or the red–blue swap test profile, or that has no `colr` box, shows pure red as (255, 25, 0), as Windows Photos does ([libheif#1554](https://github.com/strukturag/libheif/issues/1554)); libheif writes such files by default (`nclx` 1/13/6). Apple's Display P3 profile, which iPhones embed (three photos checked, 45–49 dB from libheif's decode), and a P3 or BT.2020 `nclx` get the signaled matrix, as do 10-bit pictures: the choice follows the profile itself, not only its gamut, and the bitstream's VUI does not count. WIC offers no YCbCr planes and clips even its float output to 0–1, so picos undoes the conversion afterwards (decided 2026-12-09): for an 8-bit HEVC picture whose `nclx`, else whose VUI (`hevc.rs`), names the BT.601 matrix, it asks WIC which matrix it uses for the file's `colr` properties, by decoding the embedded sample below (coded with BT.601, in known colors) with those properties in place of its own, once per distinct set; if the answer is BT.709, it turns the pixels back into YCbCr with BT.709 and out with BT.601, one 3 × 3 matrix on RGB in steps of 2⁻¹⁴. Colors WIC did not clip come back within 1; clipped ones only partly (pure red comes back (235, 3, 3)). A 12-megapixel libheif file then comes out 52.8 dB from libheif's decode instead of 28.0, in a few milliseconds more; iPhone photos are left as WIC gives them (all checked 2026-12-09). Whether the HEVC decoder is installed is learned by decoding a 64 × 48 HEIC embedded in picos, as WIC opens and sizes an HEIC without it and fails only for its pixels (`0xC00D5212`). **macOS:** ImageIO, drawn into a bitmap context in the picture's own color space, whose ICC profile goes with the pixels; the orientation ImageIO reports is applied by picos **[to verify on a Mac]**. **Linux:** `libheif.so.1` loaded with `libloading` when installed (`heif_init` when present, decode to interleaved RGB/RGBA, 8 or 16 bits, transformations applied by libheif, the raw ICC profile). Without a decoder, opening the file shows what to install (`codecMissing`: the HEIF Image or HEVC Video Extensions from the Microsoft Store; `libheif1`, or `libheif-plugin-libde265` when libheif lacks HEVC) instead of a decode error. On Windows the message has a Get from Microsoft Store button that opens that extension's page in the Store app (decided 2026-12-09: the HEVC Video Extensions cost $0.99 there, free when the PC's maker licensed them); a failed check is not kept, so opening the image again once it is installed decodes it (with the extensions installed, picos decodes HEVC; on Windows reopening without a restart is checked only in the code). **On Linux (2026-12-11):** on Ubuntu 24.04 without libheif the viewer said to install libheif (the `libheif1` package) in place of an iPhone HEIC, and the filmstrip showed no thumbnail for the three HEVC files; `apt install libheif1 libheif-plugin-libde265`, with its recommends, installed `libaom3`, `libde265-0`, `libheif1`, `libheif-plugin-aomdec`, `libheif-plugin-aomenc`, and `libheif-plugin-libde265`. Without a restart both iPhone HEICs then opened upright (3024 × 4032 and 2566 × 3313) as "HEIF image" with Display P3 in the info panel **[verified]**, but their thumbnails stayed blank until picos restarted **[verified failure on Ubuntu 24.04, X11, 2026-12-11; cause not traced]**. With `libheif-plugin-libde265` removed and picos restarted, the viewer said "libheif has no HEVC decoder (libheif-plugin-libde265)". On Ubuntu 22.04 (libheif 1.12, HEVC built in) an iPhone HEIC opened upright, within 0.2 levels per channel on average of GNOME's Image Viewer, and a 10-bit gradient from `heif-enc -b 10` showed no banding, its ends within 1 level of Image Viewer's **[verified]**. Fedora 45's own libheif (1.23.7, which came with the `.rpm`) has no HEVC decoder (`openh264dec` only), so an HEIC there showed the message for a missing HEVC decoder, which names only the Debian and Ubuntu package ("on Debian and Ubuntu") and gives Fedora no hint; with RPM Fusion's `libheif-freeworld` all three files opened upright and the gradient was smooth **[verified]**. An AV1 `.heif` from `heif-enc -A`, whose major brand is `avif` and which picos therefore reads as AVIF, opened on Ubuntu 22.04 and Fedora, and had its thumbnail on Ubuntu 24.04 without libheif. Files' Open With was not tried for `.heic`. **AV1 pictures** in HEIF are decoded by `avif-decode`, as AVIF files are, on every OS: WIC's HEIF decoder turns AV1 YCbCr into RGB with the BT.709 matrix whatever the file signals (pure red coded with BT.601, as libavif writes by default, comes out (255, 26, 0); blue (0, 15, 255); lime (0, 215, 0)) and offers no YCbCr planes (`IWICPlanarBitmapSourceTransform`) to convert correctly. HEIF exports but is never saved over, Remove Metadata refuses it, and Batch and PDF read it through the same decoder | P5 |
+| RAW (display only): DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF | The largest JPEG preview the camera embeds, by the pixel count of its own frame header, read in Rust (`raw.rs`); no sensor decoding (decided 2026-12-09). TIFF-based files are walked from IFD0 through the IFD chain, `SubIFDs`, and the EXIF IFD for `JPEGInterchangeFormat`, single JPEG strips (compression 6 or 7; lossless JPEG, which holds sensor data, is skipped), and Panasonic's `JpgFromRaw`; maker notes are not read, except Olympus's camera settings, where an ORF keeps its only large preview. A RAF's header points at its JPEG; a CR3's JPEGs are its `THMB` and `PRVW` boxes and its first track's sample (the camera's full-size JPEG). The orientation is the RAW's own (IFD0, a CR3's `CMT1`), else the preview's. Size and kind in the info panel are the preview's ("Canon CR3 (preview)"). NEF, ARW, PEF, SRW, and DNG start like any TIFF, so their extension tells them apart (a DNG also by `DNGVersion`). A file without such a preview says so instead of a decode error. EXIF is the RAW's (TIFF IFDs; a RAF's JPEG; a CR3's `CMT1`, `CMT2`, `CMT4`), copied into exports without the maker note. Exported, never saved over. **[verified on Ubuntu 22.04, from the `.deb`, 2026-12-11]**: a CR3, a NEF, and an ARW showed their thumbnails in the filmstrip and opened upright as "Canon CR3 (preview)" (5472 × 3648), "Nikon NEF (preview)" (8256 × 5504), and "Sony ARW (preview)" (1616 × 1080, the size of the preview that ARW embeds), with camera, lens, and exposure; Ubuntu 24.04's shared-mime-info knows all three types and `image/jxl` | P5 |
 
 ### 6.2 Editing model
 
@@ -436,7 +463,13 @@ sequenceDiagram
   Windows a file open in another app or marked read-only, on macOS a
   locked file, anywhere a folder that can't be written), picos says so
   instead of showing a generic failure. After Save, picos opens the file
-  again, out of edit mode.
+  again, out of edit mode. **[verified on Ubuntu 24.04, X11,
+  2026-12-11]**: on ext4 a copy with mode 664 and `user.xdg.tags=test`,
+  cropped and saved with Replace, was still 664 with `user.xdg.tags`
+  still `test`, as a new inode (the rename); on FAT and on exFAT, from
+  loop-mounted images with GNOME's automount options rather than a USB
+  stick, Save replaced the file (its new orientation, a new modification
+  time) and left no `.tmp` file beside it.
 - **Metadata.** Copies keep EXIF and XMP by default (EXIF through the
   encoders of the `image` crate, XMP added with `img-parts`), tagged
   upright because the pixels are, and without the EXIF thumbnail, which
@@ -450,7 +483,11 @@ sequenceDiagram
   `tiff:Orientation`), leaving the scan byte for byte as it was, so no
   quality is lost. A JPEG without EXIF gets a minimal one; EXIF without an
   orientation entry is encoded again instead, as picos does not rebuild
-  EXIF structures.
+  EXIF structures. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: an
+  iPhone JPEG tagged 6, turned right once more and saved with Replace,
+  read "Rotate 180" in `exiftool`, its size the same to the byte
+  (6,992,901 bytes) and its scan, everything after the last SOS marker,
+  byte-identical (MD5).
 - **Edit mode.** `E` or the title bar's edit button (✎) replaces the info
   panel with the edit inspector: undo and redo, the tools, the history of
   operations, Revert to Original, and Done. In edit mode, turning and
@@ -570,6 +607,17 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
   and one ⌘Z put it back; a typed 1 drew a 1 px line; with the pen at
   1 px the highlighter read 5; Text Size and Zoom are sliders, and a 4
   typed on the zoom's number set the selected magnifier to 4×.
+  **[verified on Ubuntu 24.04, X11, 2026-12-11]**: on an iPhone photo an
+  arrow thickened while the Line Width slider was dragged (95 px at the
+  end) and one Ctrl+Z put it back; a typed 1 drew a 1 px line; with the
+  pen at 1 px the highlighter read 5; Text Size is a slider (48 px), and
+  a 4 typed on a magnifier's 2× set it to 4×, its content growing. Fast
+  pen and highlighter strokes reached the pointer in a capture taken
+  before the button was released, and a pixelate redaction showed 90 ms
+  after the drag ended. Text typed through IBus (Cangjie5) landed in the
+  text box, and after Apply the Chinese was drawn, probably in Noto Sans
+  CJK SC, the one family of the text's list with Chinese that was
+  installed (not traced).
 
 ### 6.5 Screenshot
 
@@ -602,7 +650,27 @@ sequenceDiagram
 - **Coordinates.** Each monitor has its own scale factor. The overlay works
   in logical pixels and converts the selection to physical pixels per
   monitor before cropping. On macOS 27.2 (2026-12-10) a 400 × 300 pt drag
-  saved exactly 800 × 600 px of that area, without picos.
+  saved exactly 800 × 600 px of that area, without picos. On X11 at
+  GNOME's 200 % (`Xft.dpi` 192, one 5120 × 2880 framebuffer) the overlay
+  neither covered its monitor nor outlined windows where they were
+  **[verified failure on Ubuntu 24.04, X11, 2026-12-11, at `56024f4`]**.
+  Mutter placed the overlay in the work area, beside the dock and below
+  the top bar (at 132, 64, 4988 × 2816), maximized, and with mutter's
+  `auto-maximize` off still clamped it there; the frozen frame, drawn
+  from the overlay's corner, showed a second top bar and dock inside the
+  real ones and lost its right 132 and bottom 64 pixels. On X11 the
+  overlay needs full screen or an override-redirect window. And every
+  window was outlined at twice its size and offset, a click keeping that
+  rectangle: hovering picos (2240 × 1520 at 182, 114) outlined "4480 ×
+  2652", clipped to the frame, whose PNG held part of picos and part of
+  Chrome, and a click on the desktop saved 4856 × 2752 of Chrome,
+  maximized, doubled and clipped, rather than the whole screen. Read from
+  the code (`vendor/xcap`'s `src/linux/impl_monitor.rs` and
+  `picos_capture`'s `place`): on X11 xcap divides the monitor's position
+  and size by `Xft.dpi` / 96 but reports windows in physical pixels, and
+  `place` takes the image's width over the monitor's, here 2, as the
+  scale and multiplies the windows by it, so any X11 session whose
+  `Xft.dpi` is not 96 is hit.
 - **Windows offered.** macOS lists the menu bar, the Dock, and its other
   system windows above the apps' (window layer 0), and the Dock's window
   covers the whole screen, so picos offers only layer 0, as Chromium's
@@ -629,7 +697,13 @@ sequenceDiagram
   1520, and a click kept exactly that; a pin (1884 × 1280) was picked the
   same way; no overlay was ever outlined, and each screenshot opened in
   the annotate tool. The window's rounded corners came out black, not
-  transparent (n = 1).
+  transparent (n = 1). On X11 (2026-12-11), with picos and a pin at 40 %
+  open, both were in the frozen frame and no helper window showed, but
+  hovering the pin outlined picos's main window's doubled rectangle, the
+  pin's own lying off at the bottom right, as under "Coordinates"
+  **[verified failure]**; the PNG landed in the profile's `screenshots`
+  folder and opened in the annotate tool, and a capture started from the
+  palette held the palette still open.
 - **The screen eyedropper** reuses the frozen frame, so picking a color from
   anywhere on screen works the same way on every OS.
 - **Permissions.** macOS requires the Screen Recording permission; picos
@@ -639,7 +713,8 @@ sequenceDiagram
   opens the Screen Recording list **[verified on macOS 27.2]**.
 - **Wayland** restricts both silent capture and absolute window placement,
   so capture on Wayland goes through the desktop portal and may show the
-  portal's own picker **[to verify]** in P4.
+  portal's own picker **[to verify]** in P4. The Linux checks of
+  2026-12-11 ran on X11 only.
 - **Starting a capture.** Take Screenshot (`Mod+Shift+X`, the title bar's
   button, the ⋯ menu, or the palette), Scan QR Code on Screen, and Pick
   Color from Screen capture the screen as it is, picos included. After a
@@ -704,8 +779,25 @@ sequenceDiagram
   left the usual text, and each press went to both, picos capturing at
   once from Safari and after the delay's countdown in front; with none the
   row read as usual. While any app holds a chord, Settings → Shortcuts
-  cannot record it, since the press never reaches the page. Windows and
-  Linux are unchecked **[to verify]**.
+  cannot record it, since the press never reaches the page. Windows is
+  unchecked **[to verify]**. On X11 (Ubuntu 24.04, GNOME 46, 2026-12-11,
+  at `56024f4`, before the copy of `global-hotkey`) Ctrl+Shift+X with
+  Chrome in front opened the overlay but did not take the keyboard
+  **[verified failure]**: the overlay was only marked as demanding
+  attention (`_NET_WM_STATE_DEMANDS_ATTENTION`), Esc went to Chrome, and
+  the overlay stayed until it was focused, when Esc cancelled it. While
+  another X client held a passive grab of Ctrl+Alt+Y on the root window
+  (with and without Lock and NumLock), that client got the chord when
+  Settings → Shortcuts tried to record it, and picos left recording with
+  Ctrl+Shift+X kept, probably because the grab's focus change ends the
+  recording (not traced): a chord another X client grabs cannot be
+  recorded. Bound before the grab and picos restarted, the row read
+  "Another app uses Ctrl+Alt+Y, so it works only in picos. Choose
+  another in Shortcuts." **[verified]**, but with picos in front the
+  press went to the grabbing client and no overlay opened **[verified
+  failure, n = 1]**: a passive grab on the root window takes the chord
+  from every window, picos's too, so that text was wrong on X11, and the
+  current one, that picos may not get the chord, fits what X11 does.
 - **Desktops and Spaces.** The overlays open where the user is, whichever
   desktop the main window is on: they are built visible on all workspaces,
   which on macOS joins every Space and on X11 makes them sticky, while
@@ -742,6 +834,10 @@ sequenceDiagram
   and Esc left Safari in front there; a click on Safari's window saved it
   (2648 × 1880 px) and switched to picos's desktop. Started from picos's
   title bar, Esc left picos in front with its Dock icon and menu bar back.
+  On X11 (2026-12-11) Ctrl+Shift+X from workspace 2 showed the sticky
+  overlay there, shifted as under "Coordinates", and a click saved the
+  screenshot, after which GNOME switched to workspace 1, where picos
+  showed it in the annotate tool **[verified]**.
 - **Pin** (Pin to Screen, in the ⋯ menu's Tools and the palette) puts the
   image as shown, edits included, in a borderless, transparent window above
   all others (`pin.rs`): one screen pixel per image pixel unless that is
@@ -757,9 +853,24 @@ sequenceDiagram
   Windows, building a window in a synchronous one deadlocks (WebView2).
   Transparency, opacity, and click-through work on Windows **[verified]**;
   transparency, opacity, ⌘ + scroll, click-through, and Make Pins Clickable
-  also on macOS 27.2 **[verified]**; Linux is in its check list. On macOS
-  a pin stays on its own Space: with TextEdit in full screen it was not
-  shown there (n = 1).
+  also on macOS 27.2 **[verified]**. On X11 (Ubuntu 24.04, GNOME 46,
+  2026-12-11, at `56024f4`) a drag moved a pin, Ctrl + scroll set its
+  opacity (60 % after four notches), the menu's Opacity → 40 % let the
+  desktop show through, it stayed above Chrome (`_NET_WM_STATE_ABOVE`),
+  Click Through let a click activate Chrome behind it, and after Make
+  Pins Clickable the next click reached the pin **[verified]**. Its size
+  fails there **[verified failure]**: a pin is never smaller than Tauri's
+  default window of 800 × 600 logical pixels (1600 × 1200 at 200 %,
+  which `WM_NORMAL_HINTS` then gives as both minimum and maximum), so a
+  444 × 444 QR code opened as a 1600 × 1200 pin, stretched to 4:3 by the
+  page's `img { width: 100%; height: 100% }`, and scrolling over it only
+  moved it, as the anchored zoom would; a 4032 × 3024 photo opened at its
+  size (2504 × 1878), grew with the wheel, and shrank no further than
+  1600 × 1200. Probably GTK keeps a window that cannot be resized at
+  least at its default size, and the pin is built without
+  `.inner_size(…)`, so that default is 800 × 600 (not traced). Wayland
+  was not run. On macOS a pin stays on its own Space: with TextEdit in
+  full screen it was not shown there (n = 1).
 
 ### 6.6 QR
 
@@ -782,6 +893,14 @@ sequenceDiagram
   | `email` | `mailto:` or `MATMSG:` | Copy the address |
   | `phone` | `tel:` | Copy the number |
   | `text` | anything else | Copy |
+
+  **[verified on Ubuntu 24.04, X11, 2026-12-11]**: Scan QR Code on Screen
+  over a code in GNOME's Image Viewer (the overlay shifted as in §6.5)
+  listed "LINK https://github.com/asingingbird/picos" and saved nothing,
+  in `screenshots` or the capture cache; Open Link opened a new tab in
+  the default browser (Chrome). A code copied in Image Viewer was found by
+  Scan QR Code on Clipboard, and text on the clipboard gave "No QR code
+  or barcode on the clipboard. Copy an image that has one."
 
 - **Encode** with `qrcode` 0.15 (MIT OR Apache-2.0) from a `Content` of
   any type (`qr::payload` writes its text: `mailto:` for an email, `tel:`
@@ -817,7 +936,16 @@ sequenceDiagram
   has alpha, at 8 bits. When every input carries the same ICC profile the
   output keeps it; otherwise it carries none and colors are taken as sRGB.
   The limits of §6.2 apply, and picos warns before producing more than
-  100 MP (`LARGE_OUTPUT` in `features/stitch/stitch.ts`).
+  100 MP (`LARGE_OUTPUT` in `features/stitch/stitch.ts`). **[verified on
+  Ubuntu 24.04, X11, 2026-12-11]**: three photos side by side, 40 px
+  apart, at the same height: the preview had changed in the first
+  capture, 104 ms after Same Height was clicked, and the PNG (1618 × 450,
+  600 + 600 + 338 + 2 × 40) had the preview's order and spacing. One
+  photo was Display P3 and two had another profile, so the PNG carries
+  none and holds the two's values unconverted: they came out 12–16
+  levels darker than in the preview, which shows each image
+  color-managed **[verified failure of the PNG matching the preview, as
+  designed]**; inputs sharing one profile were not tried.
 - **Later:** stitching scrolling screenshots by finding where consecutive
   frames overlap (comparing row hashes), then joining them.
 
@@ -840,7 +968,13 @@ sequenceDiagram
   **[verified]**, so OCR and AI upscale need macOS 14 on Apple Silicon and
   are hidden on older or Intel Macs (decided 2026-12-08): the model catalog
   (`picos_ai::models`) has no runtime for them, and the UI then lists none
-  of their actions or settings.
+  of their actions or settings. On Linux, from the `.deb` on Ubuntu 22.04
+  (glibc 2.35) and from the AppImage on Ubuntu 24.04, OCR's sheet asked
+  before downloading 81.7 MB, the runtime with the OCR models, and
+  Microsoft's `libonnxruntime.so.1.31.0` then loaded from the profile's
+  `data/models/runtime/onnxruntime/v1/` **[verified, 2026-12-11]**. That
+  library sends telemetry to Microsoft although picos turns it off
+  **[verified failure, §8.3]**.
 - **Models:** Real-ESRGAN (BSD-3-Clause) **[verified]**: `realesr-general-x4v3`
   (Fast, 4.9 MB, the default) and `RealESRGAN_x4plus` (Quality, 67.1 MB).
   Both are published only as PyTorch `.pth` files, so
@@ -872,7 +1006,13 @@ sequenceDiagram
   picos refers to it. The PP-OCRv6 files from both sites match the SHA-256
   buddy records and PaddlePaddle's own Hugging Face exports **[verified]**.
   Downloads use `ureq` on rustls (no OpenSSL on any OS) and honor the
-  standard proxy variables.
+  standard proxy variables. On a fresh minimal Ubuntu 22.04 without the
+  `ca-certificates` package the download failed with "Couldn't reach
+  ModelScope. Check your connection, then try again.", which does not say
+  a certificate was the cause; once the package was installed, Try Again
+  downloaded and OCR read the image in about 12 s **[verified,
+  2026-12-11]**. The `.deb` does not depend on `ca-certificates`, which
+  Ubuntu desktops have, so only minimal systems meet this.
 - **Model manager:** the first use asks in a sheet that shows the download
   size, then shows its progress; closing the sheet stops the download, and
   the next one resumes it. Models are stored in the data directory under
@@ -883,7 +1023,16 @@ sequenceDiagram
   Runtime goes with the last model that uses it, never before; it cannot be
   unloaded, and Windows cannot delete a library in use, so once it has
   loaded in this run, Delete removes the models now and the runtime at the
-  next launch.
+  next launch. **[verified on Ubuntu 24.04, 2026-12-11, the AppImage]**:
+  Delete on Text recognition, which asks nothing, left only
+  `.remove-runtime` and `runtime/onnxruntime/v1/` (the loaded library,
+  its license and notices, the check's marker) in `data/models`, and
+  after a restart the folder was empty. Meanwhile the row read "Not
+  downloaded: 52 MB from ModelScope", the models alone, although the next
+  download, after the restart, is the 81.7 MB one with the runtime. The
+  AI upscale rows read "Downloaded (4.9 MB)" and "Downloaded (67.1 MB)",
+  each with Delete; Delete on the fast one gave "Not downloaded: 4.9 MB
+  from ModelScope." with Download and removed its folder.
 - **Upscale with AI** (the palette and the ⋯ menu, where OCR is offered)
   opens a sheet: the model (Fast or Quality), the scale (2×, 4× or 8×), the
   size it makes (refused, with Start off, past the limits Resize refuses),
@@ -910,7 +1059,23 @@ sequenceDiagram
   57 ms, writing nothing, while an uncancelled 8× still took 3.18 s and
   wrote a valid 5120 × 3840 PNG, 4× 0.73 s **[verified]**. A sheet left
   open while a screenshot opened stayed open over it and offered to
-  upscale the screenshot.
+  upscale the screenshot. **[verified on Ubuntu 24.04, X11, 2026-12-11,
+  the AppImage on the CPU]**: the sheet offered Fast and Quality, 2×, 4×,
+  and 8×, and the size it makes ("A new 4608 x 3456 PNG, beside the
+  original."); Start opened the GTK save dialog with `photo-1mp-4x.png`
+  (`-2x` for 2×) beside the photo; the bar went from the download
+  ("Downloading... 0 bytes of 34.6...", the size cut off by an ellipsis)
+  to "Upscaling... N %", and the result opened in the viewer. Fast 8× of a
+  640 × 480 photo wrote `small-8x.png`, 5120 × 3840, and a 2400 × 1800
+  photo at 8× read "Too large: picos makes images of up to 65,535 pixels
+  a side and 268 million pixels in all." with Start off; seams were not
+  inspected. Cancel at 43 % of a Quality 4× run on a 4 MP photo closed the
+  sheet by the next capture, 1.2 s later (the captures' spacing), leaving
+  no PNG and no temporary file, and picos idle. At `56024f4`, before the
+  row-by-row encoding, the bar sat at 100 % for about 3 s while an 8× PNG
+  was written, and Cancel then closed the sheet by the next capture,
+  1.1 s later, with nothing written. The times are in
+  [p5.md](perf/p5.md#linux-2026-12-11).
 - **Execution (`picos_ai::upscale`):** the model runs on 256 px tiles that
   overlap by at least 32 px; across the middle 16 px of each overlap one
   tile fades into the next, so a tile's outer 8 px, where the network saw
@@ -926,7 +1091,11 @@ sequenceDiagram
   times the tiles of 4× and takes about 5 times as long: on the Mac, Fast
   on a 640 × 480 photo, the tiles took 750 ms at 8× and 145 ms at 4×
   (5.2×), the whole run 3.2 s and 0.74 s (4.3×) **[verified, n = 2,
-  [p5.md](perf/p5.md)]**.
+  [p5.md](perf/p5.md)]**. On Linux (Core i9-13900K, the CPU), Fast on a
+  640 × 480 photo took 10.9 s at 8× with the model loaded and 3.3 s at
+  4×, timed to about a second from the save dialog to the file, so about
+  3.3 times as long, the PNG's writing included (n = 1,
+  [p5.md](perf/p5.md#linux-2026-12-11)).
   Transparency is enlarged once, from the source to the final size, by
   Lanczos3 alone, as the models were trained on opaque photos. 16-bit
   images stay 16-bit, between the passes too; gray ones come out RGB.
@@ -934,7 +1103,9 @@ sequenceDiagram
   before the first, so the bar never goes back; a cancel stops ONNX Runtime
   inside the running tile (`RunOptions::terminate`), 26 ms after it was
   asked on a 4.3 s Quality tile **[verified]**. On the Mac the bar never
-  went back in 8 runs sampled every 50 ms (2026-12-11).
+  went back in 8 runs sampled every 50 ms (2026-12-11); on Linux it only
+  grew, in captures about 0.6 s apart (n = 1), and finer smoothness was
+  not measured.
 - **Execution providers:** picos tries DirectML on Windows and Core ML on
   macOS (MLProgram, all compute units, the tile shape fixed) and falls back
   to the CPU when the library lacks the provider or it refuses the model.
@@ -1007,7 +1178,22 @@ sequenceDiagram
   running it again hides the layer. With reduced motion, nothing sweeps and
   the outlines appear at once. Copying puts a line break between lines and
   a blank line between blocks, because joining lines as running text ran a
-  block's separate lines together.
+  block's separate lines together. **[verified on Linux, 2026-12-11]**,
+  from the `.deb` on Ubuntu 22.04 and the AppImage on Ubuntu 24.04, on
+  X11: on a screenshot with two English and two Chinese lines each line
+  was outlined, and Copy All gave the four a blank line apart, each line
+  being a block of its own; the Chinese showed as boxes in the text panel
+  only on the 22.04 system, which had no CJK font. On a photo of a tilted
+  page (1582 × 1938) the light swept down (seen at 273 and 387 ms),
+  recognition was done by about 490 ms, and the six lines were outlined
+  along their slant; whether WebKitGTK keeps the sweep smooth could not
+  be told from captures about 55 ms apart over less than 0.5 s. A drag
+  across the first two lines selected them, and Ctrl+C gave them with
+  one line break between. The bar dragged by its grip and stopped at the
+  canvas's bottom-left corner when dragged past the window; Show Text
+  then opened with the bar moved up so the panel fitted. The panel held
+  only four lines, so its scrolling was not tried. Escape with the text
+  panel focused hides the whole layer, not the panel alone.
 
 ### 6.10 Other extras
 
@@ -1096,7 +1282,14 @@ from the image as it shows, edits included; the UI is
   on a wide-gamut monitor a flat sRGB (200, 60, 40) in Preview is picked as
   `#C83D28`, (200, 61, 40), as Digital Color Meter reads it in sRGB; before,
   it was the display's (165, 67, 41) (n = 1). Saved screenshots still carry
-  no profile, while macOS's own embed the display's.
+  no profile, while macOS's own embed the display's. On X11 at 200 %
+  (Ubuntu 24.04, 2026-12-11) the loupe showed the frozen frame at the
+  pointer, each cell one physical pixel (16 physical pixels wide, 8 CSS
+  pixels at `Xft.dpi` 192), and a click on a flat `#1E90FF` in GNOME's
+  Image Viewer put `#1E90FF`, rgb(30, 144, 255), and hsl(210, 100%, 56%)
+  on the card, saving nothing; its HEX and RGB buttons copied those texts
+  **[verified]**. The overlay had the shift of §6.5 ("Coordinates") and
+  did not cover the monitor **[verified failure]**; Wayland was not run.
 - **Palette.** Extract Palette opens a sheet with the image's main colors
   as swatches, ordered by how much of the image each stands for, each with
   its hex below and its share in its tooltip; a click copies the hex. A
@@ -1179,7 +1372,16 @@ image in the folder, or the previous one for the last.
 - **Resolution.** Each image starts from its display rendition for the
   canvas area (the first image's is the one the viewer already decoded)
   and, zoomed past it, swaps in the original or draws tiles exactly as the
-  viewer does (§6.1, items 3 and 4), each image on its own.
+  viewer does (§6.1, items 3 and 4), each image on its own. **[verified
+  on Ubuntu 24.04, X11, 2026-12-11, with a mouse]**: two 6000 × 4000
+  JPEGs zoomed together with Ctrl + wheel (both at 138 % after ten
+  notches) and panned together with a drag; Swipe's divider was at the
+  pointer in the first capture, 67 ms after each fast move; Onion Skin
+  opened at 50 %, and a pan showed in full in the first capture, 62 ms
+  later. Two 6000 × 4000 TIFFs (72 MB each) at 458 % showed
+  full-resolution detail on both sides in the first capture, 190 ms after
+  the last notch, equally sharp (edge variance 206 and 214). The pinch
+  was not tried (no touchpad).
 
 #### Batch
 
@@ -1257,7 +1459,15 @@ applied, which the sheet says. The plan is `picos_core::batch`; the job is
   nothing of it on disk. The summary counts converted, skipped, failed
   (with the reason, and the error in English as its tooltip), and files
   not converted, and Show in Finder (File Explorer, Folder) selects the
-  first result.
+  first result. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: Choose
+  opened the GTK folder dialog and Save To showed `out`; on ext4, with
+  `a.jpg` and `A.jpg` in `out`, only `A.jpg`'s row was marked Exists, and
+  Keep Both wrote `A (1).jpg` and `b.jpg`, leaving `a.jpg` and `A.jpg` as
+  they were and no `.tmp`; Show in Folder opened Files in `out` with
+  `A (1).jpg` selected (`FileManager1.ShowItems`). On a loop-mounted FAT
+  image (GNOME's automount options; not a USB stick) whose `out` held only
+  `a.jpg`, `A.jpg` was marked Exists too, and Keep Both wrote `A (1).jpg`
+  and `b.jpg`, leaving no `.tmp`.
 
 #### Watermark
 
@@ -1322,7 +1532,10 @@ edited so far, entering edit mode first if needed.
   a size and modification-time check was the alternative: it would make
   an export fail once the file moved, and miss a file rewritten within
   the time stamp's resolution. The image's color profile is not applied:
-  its values are drawn as sRGB, as annotation colors are.
+  its values are drawn as sRGB, as annotation colors are. **[verified on
+  Ubuntu 24.04, X11, 2026-12-11]**: the GTK open dialog listed images
+  only; a PNG logo was tiled with its transparent corners; after the file
+  was deleted, the next JPEG export still held it.
 - **Drawing.** The mark is drawn once into an 8-bit premultiplied
   `tiny-skia` pixmap: text through `resvg`; an image scaled to the mark's
   size in pixels with Lanczos3 (`Op::Resize`'s code), then copied pixel
@@ -1355,7 +1568,17 @@ edited so far, entering edit mode first if needed.
   Opening the tool right after a watermark takes it back and shows its
   settings, so it is changed rather than stacked; Cancel puts it back.
   The history names it by its text, cut at 32 characters ("Watermark
-  “© 2026 Ada”"), or by the image's file name.
+  “© 2026 Ada”"), or by the image's file name. **[verified on Ubuntu
+  24.04, X11, 2026-12-11, with a mouse]**: typing "WER rew " in the field
+  triggered none of picos's keys; "© 2026 Ada " and 水印 through IBus
+  (Cangjie5) landed in the field and the preview; the color wheel opened
+  picos's picker over the panel, a picked blue reached the preview, and
+  Esc closed only the picker; the preview followed Opacity and Size as
+  they were dragged; with Tiled at −7°, Return, then `W` again changed
+  the same step, and Return kept one Watermark step. A PNG export matched
+  picos's view (mean difference within 1.2 levels, 95th percentile 4).
+  Which face drew 水印 was not recorded. Return with Choose Image focused
+  opens the file dialog again, since the button takes Return.
 - **Dragging on the image.** A layer over the viewer's image
   (`WatermarkLayer`) moves the mark where it is drawn. A single mark is
   found under the pointer by its box as Rust lays it out
@@ -1381,6 +1604,12 @@ edited so far, entering edit mode first if needed.
   and Margin hid; at 265 % a drag beside the mark panned the image; with
   Tiled a drag shifted the whole pattern and two-finger scroll still
   panned; a spot snapped the mark back, and Apply added one step.
+  **[verified on Ubuntu 24.04, X11, 2026-12-11, with a mouse]**: the text
+  mark followed a drag from its corner to the middle with its outline,
+  the position read Custom and Margin hid; at 169 % a drag beside the
+  mark panned the image; with Tiled a drag shifted the pattern, not the
+  image, and the wheel panned; the bottom-right spot snapped the mark
+  back, Margin showing again, and Apply added one step.
 - **Preview.** As the adjust tool's (below, "Light adjustments"):
   `edit_preview` applies the operation to the screen-sized proxy, one
   request at a time, the newest waiting (`LatestLoader`), so typing and
@@ -1414,7 +1643,12 @@ PDF made last, so the UI never passes a path to reveal (§8.2). The PDF
 uses the files as saved, and the sheet says so: edits not yet saved are
 not in it (decided 2026-12-09: the folder's other images have no edits to
 take, and taking them for the image showing alone would make the rule
-harder to tell).
+harder to tell). **[verified on Ubuntu 24.04, X11, 2026-12-11, with a
+mouse]**: Add All took the folder's three images; a row's grip dragged
+to the top showed an accent line where it would land and moved the row
+there; Export offered `3-rounded.pdf`, the first row's name, in that
+folder; Show in Folder in the toast opened Files with the PDF selected
+(`FileManager1.ShowItems`). A touchpad drag was not tried.
 
 - **Pages** (`picos_core::pdf::plan`), from the files' headers alone, so
   the preview decodes nothing. Paper is A4 (210 × 297 mm), US Letter
@@ -1434,7 +1668,13 @@ harder to tell).
   scan of an A4 sheet makes an A4 page, or at 72 dpi, a pixel to a point,
   when the file records none. Pixels are taken as square. Page sides stay
   between 3 and 14,400 points, what PDF readers take (ISO 32000-1,
-  Annex C): a larger image is scaled down to fit.
+  Annex C): a larger image is scaled down to fit. **[verified on Ubuntu
+  24.04, 2026-12-11]**: A4, Automatic, Small gave three pages in the
+  sheet's order (`pdfinfo`, `pdftoppm`), the two wide images on landscape
+  A4 pages (841.89 × 595.28 pt), the photo tagged to turn 90° upright on
+  a portrait one, and the PNG's transparent corners white; Evince opened
+  it, its Properties giving the paper size as "A4, Landscape (297 x 210
+  mm)".
 - **Images in the file** (`picos_core::pdf::make`). An 8-bit gray or
   YCbCr JPEG goes in as its own bytes, unchanged (`DCTDecode`), and the
   page's transform applies its EXIF orientation, so no JPEG is encoded
@@ -1452,7 +1692,10 @@ harder to tell).
   readers ignore the copy inside it; without one, colors are sRGB
   (`DeviceRGB`). The header says PDF 1.4, for soft masks; the document's
   title is the file's name, picos its creator, and "picos (printpdf)" its
-  producer.
+  producer. Evince read the title (`3-rounded`) and the producer, and
+  the JPEGs went in as they were (9.0 MB in all) (2026-12-11). The
+  creation date is written in UTC (`D:20261211071554+00'00'`), which
+  Evince showed as 07:15:54 while the local time was 15:15 (CST).
 - **Memory and writing.** Images are read one at a time, and each one's
   decoded pixels are dropped once its stream is made, so memory holds one
   decoded image and the streams made so far; writing copies the streams
@@ -1521,7 +1764,17 @@ the pixels again to strip them.
   messages when the OS refuses. A replaced file keeps its permissions,
   creation date, and extended attributes: Finder tags and comments, and
   also macOS's "Where from", which belong to the file system, not to the
-  image.
+  image. **[verified on Ubuntu 24.04, ext4, 2026-12-11]**: an iPhone JPEG
+  given a location, mode 664, and `user.xdg.tags=test` listed Location
+  31.2304° N, 121.4737° E, Camera Apple iPhone 11 Pro Max, Date Taken,
+  Software, EXIF, and Other as Removed and its Display P3 profile as
+  Kept; Save Copy offered `photo-clean.jpg` beside it in the GTK dialog,
+  and the copy had no GPS or Model tag, only the profile (`exiftool -a
+  -G1 -gps:all`). Remove from Original asked first ("… picos can't bring
+  it back."), then left the file with no GPS or Model tag, still 664 with
+  `user.xdg.tags` (a new inode), and the info panel showed File and
+  Color but no Camera. Nautilus 46 has no Image tab in Properties, so
+  `exiftool` was the check.
 - **The report** cuts comments at 200 characters and names compressed PNG
   text (zTXt, compressed iTXt) by its keyword only.
 
@@ -1587,6 +1840,13 @@ edit mode first if needed.
   build adjusts a 2560 × 1707 proxy of a 24 MP photo in 5 ms and the whole
   photo in 25 ms, makes the proxy in 22 ms once the photo is decoded, and
   takes about 50 ms more for each preview's display rendition.
+  **[verified on Ubuntu 24.04, X11, 2026-12-11, with a mouse]**:
+  `Mod+Alt+C` reached picos; after a fast slider drag the preview settled
+  within 197 ms of the release and stayed; a double-click put Contrast
+  back at 0; Return added "Adjust Exposure", and `Mod+Alt+C` again showed
+  Exposure −1.85; a JPEG export looked like the preview in GNOME's Image
+  Viewer (mean difference within 0.6 levels, 95th percentile 1). The
+  touchpad and Wayland were not tried.
 - **Why the preview matches the export.** Both run the same function
   (`picos_core::edit::apply`) with the same parameters on the same pixels;
   the preview only scales them down first, so the one difference is
@@ -1687,6 +1947,21 @@ once and survived a relaunch, and Reset restored the defaults. The
 right-click menu offered Remove “截屏” and Customize Title Bar on a
 button and only the latter between buttons, neither started a window
 drag, and Remove took the button off. VoiceOver was not run.
+**[verified on Ubuntu 24.04, X11, 2026-12-11, mouse and keyboard]**:
+the default bar is as above; narrowing hid the trailing side's buttons
+first, nearest the title first (at 700 CSS pixels only Info stayed
+there), and nothing went under the caption buttons, but at 500 CSS
+pixels the title's "· 1 of 3" ran into the ⋯ button with no gap or
+ellipsis. The ⋯ menu listed the hidden tools with their icons under the
+group headings and scrolled when taller than the window (End reached
+Check for Updates), ending at the window's bottom in a window 360 CSS
+pixels tall. In the sheet an accent line showed where a dragged tool
+would land; Pin to Screen dragged from the shelf, Open dragged across
+the title, Info dragged off, Alt+→ twice, and Delete each showed in the
+window's bar at once and survived a relaunch, and Reset restored the
+defaults. Orca re-read the dialog and the focused button after Alt+→ and
+Delete but never spoke the live region's text ("… moved to place N on
+the left", "… removed") **[verified failure]**.
 
 A right-click on the title bar (owner, 2026-12-11) opens a menu as macOS's
 toolbars do: Remove “tool” when it was on a button, and Customize Title
@@ -1699,7 +1974,14 @@ Cut, Copy, and Paste, and a pin keeps its own menu (§6.5). In the macOS
 release build a right-click on the image, OCR text, OCR's text panel, and
 the title bar (before its menu) opened nothing, and the palette's field
 showed WKWebView's text menu **[verified on macOS 27.2 with posted
-right-clicks]**.
+right-clicks]**. On Ubuntu 24.04 (X11, 2026-12-11) the title bar's menu
+offered Remove “Pin to Screen” and Customize Title Bar on a button and
+only the latter between buttons, neither moved the window, and Remove
+took the button off; a right-click on the image, on selected OCR text,
+on the canvas, in OCR's text panel, and on text selected there opened
+nothing, and the palette's field showed WebKitGTK's edit menu (Cut,
+Copy, Paste, Delete, Select All, Insert Emoji, Insert Unicode Control
+Character); Back, Forward, Stop, and Reload showed nowhere **[verified]**.
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
@@ -1723,7 +2005,13 @@ right-clicks]**.
   hover **[verified in P0]**. The minimum width is 500 effective pixels,
   the most Microsoft allows so a window fits the snap zones.
 - **Linux:** `decorations: false` and picos draws minimize, maximize, and
-  close at the right in its own style.
+  close at the right in its own style. On Ubuntu 24.04 with GNOME 46 on
+  X11 (2026-12-11) they work as in other GNOME apps **[verified]**:
+  Maximize filled the work area and, pressed again, restored the
+  window's size and place, as a double-click on the bar did; dragging
+  the bar moved the window, and an edge and a corner resized it;
+  Minimize hid the window until it was activated; Close quit picos.
+  Wayland was not run.
 - **Modes:** *View* (default), *Edit* (crop, resize, adjust, annotate,
   watermark share the inspector), *Tools* (screenshot, QR, stitch, batch,
   PDF), which open as sheets or their own windows, and *Compare*, which
@@ -1820,7 +2108,13 @@ closes only the picker (in the QR sheet a second Esc closes the sheet);
 one ⌘Z undoes the whole pick. In the Stitch and QR sheets the picker sits
 above the sheet, and clicks in the part of it outside the sheet leave the
 sheet open. Recent gains the color each picker closes with, not the ones
-passed on the way.
+passed on the way. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: the
+wheels in annotate, Add Watermark, and Stitch and both wells of Create QR
+Code opened picos's picker; a drag in the area moved its thumb with the
+pointer and the color reached the preview at once (the QR code turned
+red); → moved the focused hue and area; Esc closed only the picker; in
+the Stitch and QR sheets it drew above the sheet, past its edge,
+unclipped.
 
 **Copy buttons** work as buddy's do: a click copies, the button's icon
 turns into a green check (`--success-text`) and its label or tooltip says
@@ -1837,7 +2131,13 @@ Copy All, and an OCR block's button each copied the right text, read
 "已拷贝" for about 1.4 s as the accessibility tree saw it, showed the
 green check for 1.46–1.49 s, grown from a few pixels to full size over
 about 110 ms, and showed no toast; with Reduce motion on, the check was
-full size in its first frame.
+full size in its first frame. **[verified on Ubuntu 24.04, X11,
+2026-12-11]**: the same five buttons copied the right text, showed the
+green check ("Copied" on the labelled ones) at 0.3 s and about 1.0 s,
+were back by 1.4 s, and showed no toast; Reduce motion was not tried.
+"Copied" is narrower than "Copy All", so the palette's Export Strip
+button moves left while it shows, and an OCR block's copy button sits on
+the line above the block, covering part of that line's text.
 
 **Sliders or segments.** A choice among fewer than 5 options is a
 segmented control, not a slider (owner, 2026-12-11): the screenshot delay
@@ -1859,7 +2159,14 @@ the value, selected, for the watermark's Size, Exposure, Export quality,
 and the slideshow interval; `-0,5` set Exposure to −0.50 and 7 set the
 interval to 7 s; Return in the watermark panel and in the Export sheet
 took the value without applying or exporting, and Escape closed only
-the field.
+the field. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: the field
+opened holding the value, selected, for the watermark's Size; 50 typed
+for its Opacity and Return gave 50 % without applying the watermark;
+Exposure read both `-0,5` and `-0.5` as −0.50; 80 typed for Export
+quality and Return kept the sheet open, with no save dialog; Escape
+closed only the field, for Size and the slideshow interval. The tooltip
+"Right-click to type a value" stayed over the next control (Shadow)
+after a value was typed.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 
@@ -1905,6 +2212,16 @@ dialog.
 | Pick color; leave it / pick color from the screen; extract palette | `Shift+I`; `Esc` / none by default (the ⋯ menu's Tools group and the palette) | P5 |
 | About picos and its third-party notices | None by default (the ⋯ menu's Window group and the palette; on macOS also picos ▸ About picos in the menu bar) | P6 |
 
+Two faults found on Linux hold on every OS, as the code shows
+**[verified failure on Ubuntu 24.04, X11, 2026-12-11]**: Settings →
+Shortcuts shows Zoom In's first chord, `+`, as an empty chip, since
+`chordLabel` splits a chord on `+` and drops the empty parts, handling
+only a trailing `++` (`chordKeyInit` handles `+`); and once a filmstrip
+cell is clicked, focus stays in the filmstrip, a `role=listbox`, for
+which `ownsKeys` in `App.svelte` returns, so every shortcut, `Mod+K`
+included, is ignored until focus leaves the strip (a click on the
+image).
+
 ### 7.6 Accessibility
 
 - Text meets WCAG 2.2 AA contrast (4.5:1) in both themes, and the marks
@@ -1935,7 +2252,11 @@ dialog.
   started with, picos reads `NSWorkspace`'s
   `accessibilityDisplayShouldReduceMotion` when a window opens and
   whenever one of its windows gains focus (`motion.rs`) and sends a change
-  to every webview.
+  to every webview. On Ubuntu 24.04 (GNOME 46, X11, 2026-12-11)
+  WebKitGTK reported the setting from GNOME's `enable-animations`, live:
+  turned off while picos ran, the palette appeared in about 100 ms
+  without moving, against about 200 ms with a slide when on **[verified,
+  the palette only, n = 1]**.
 - A UI scale setting (90–130 %) is offered in addition to the OS scale.
 
 **How it was checked (P6, Windows 11, WebView2 158).** axe-core 4.14.1
@@ -2021,8 +2342,37 @@ Left as they are, on purpose:
 - The screenshot overlay and pins are separate windows over the whole
   screen and were read in code, not audited live.
 
-Narrator and Orca were not run; the names, roles, and states they read
-were checked in the DOM. VoiceOver was run on macOS (above).
+**On Linux (Ubuntu 24.04, GNOME 46 on X11, WebKitGTK, 2026-12-11).**
+Orca 46.1 read the title-bar, caption, and HUD buttons by name ("Open
+push button", "Minimize push button", "Zoom In push button", "Zoom level
+100% push button. Actual Size 1", "Edit toggle button not pressed",
+"More combo box opens popup"), the filmstrip as "Filmstrip List with 3
+items" and each image's name as the arrows moved, Settings' tabs
+("General page tab"), Rotate Right's keys with the hint ("Rotate Right
+Rotate Right R push button. Click a shortcut, then press the new keys.
+Esc cancels.", the name twice), and the trash alert's title, text, and
+buttons ("alert Move “p3-photo.jpg” to the Trash? You can restore it
+from the Trash. Move to Trash push button."); Esc there kept the file.
+Found:
+
+- The palette cannot be used with Orca on **[verified failure]**: Orca
+  got no focus event for the search field, stayed in browse mode, and
+  took typed letters as its own navigation keys ("c": "No more combo
+  boxes"), so `crop` never reached the field; ↓ then read "Suggestions…
+  list box, File panel, Copy Image Ctrl+C". Also with Orca on, `Mod+K`
+  after a click on the image opened no palette, twice; without Orca it
+  did (not pursued).
+- The filmstrip leaves one silent Tab stop after it, focus staying on
+  its item.
+- At 130 %, light and dark, and at 100 %, the 2 px ring of Minimize,
+  Maximize, and Close shows only its left and right edges, Close losing
+  its right edge too at the window's edge **[verified failure]**; Close's
+  hover red keeps its white × readable. Probably the ring's 2 px
+  `outline-offset` (`base.css`) puts it outside buttons that fill the
+  bar's height at the window's top edge (not traced).
+
+Narrator was not run; the names, roles, and states it reads were checked
+in the DOM. VoiceOver was run on macOS and Orca on Linux (above).
 
 ### 7.7 Localization
 
@@ -2041,21 +2391,23 @@ Messages about work in progress keep theirs ("Recognizing text…").
 Measured in P0 and P1 on three reference machines: the development Windows
 PC, an Apple Silicon Mac, and a Linux PC with an NVIDIA GPU (the riskiest
 webview setup, §12). Windows and macOS results from P0 are in
-[perf/p0.md](perf/p0.md); Linux is still to be measured. macOS memory is
-the physical footprint, which is not the same measure as Windows private
-bytes.
+[perf/p0.md](perf/p0.md); Linux's, from the NVIDIA machine on
+2026-12-11, in [perf/p1.md](perf/p1.md#linux-2026-12-11). macOS memory
+is the physical footprint, which is not the same measure as Windows
+private bytes; Linux memory is private (`Private_Clean +
+Private_Dirty`), summed over picos and its child processes.
 
-| Metric | Target | Windows (P0 unless noted) | macOS (P0 unless noted) |
-|---|---|---|---|
-| Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF; 5.73 MiB in P3, +1.30 MiB for annotation rendering ([p3.md](perf/p3.md)) | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) |
-| Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback; 352–368 ms in P1 |
-| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms; 120–141 ms in P1 |
-| Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms; 4–5 ms in P1, one of eight 22 ms |
-| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan; 78–80 fps, p95 14 ms in P1 on a 160 Hz display, the same first-frame stall |
-| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept; 33 MB in P1 at rest, 36–39 MB while thumbnails generate |
-| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it; 308–309 MB in P1 with the filmstrip |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 460–573 MB in P1 for 50 JPEGs with the filmstrip, met (410–500 MB for 24 before it); most in WebContent, 107–112 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) |
-| CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core |
+| Metric | Target | Windows (P0 unless noted) | macOS (P0 unless noted) | Linux (2026-12-11, at `56024f4`; 3 runs unless noted) |
+|---|---|---|---|---|
+| Installer size, without models | ≤ 15 MB (not the AppImage, see below) | 2.68 MiB; 4.22 MiB (NSIS) in P1, with AVIF; 5.73 MiB in P3, +1.30 MiB for annotation rendering ([p3.md](perf/p3.md)) | 3.10 MiB (Apple Silicon), 4.10 MiB (Intel) | `.deb` 14.58 MiB (15,289,264 bytes: over 15 MB, under 15 MiB); `.rpm` 14.59 MiB; 4.8 MiB each in P0 |
+| Cold start to a visible window | ≤ 500 ms | 299 ms; 358 and 453 ms in P1 (back-to-back runs, settings read first) | 324 ms after a fix; 3,222 ms before it, when the window waited for a 3 s fallback; 352–368 ms in P1 | 1,053–1,489 ms, missed; 364–381 ms with the DMABUF renderer off |
+| Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms; 120–141 ms in P1 | 165–198 ms |
+| Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms; 4–5 ms in P1, one of eight 22 ms | 8–30 ms |
+| Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan; 78–80 fps, p95 14 ms in P1 on a 160 Hz display, the same first-frame stall | Missed: pan 30.7–31.4 fps, 82–84 of 93–95 frames dropped, p95 frame 36–38 ms; zoom 31.2–32.2 fps, 79–84 dropped. 62.2–62.6 fps, 0–1 dropped, p95 17 ms with the DMABUF renderer off |
+| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept; 33 MB in P1 at rest, 36–39 MB while thumbnails generate | 196–198 MiB, missed; 200 MiB with the DMABUF renderer off, 104 MiB with `MALLOC_ARENA_MAX=2` (n = 1 each) |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it; 308–309 MB in P1 with the filmstrip | 359–365 MiB with the filmstrip, missed; 314 MiB with the DMABUF renderer off (n = 1) |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 460–573 MB in P1 for 50 JPEGs with the filmstrip, met (410–500 MB for 24 before it); most in WebContent, 107–112 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) | 1,413–1,468 MiB for 50 JPEGs and a TIFF with the filmstrip (4 runs), missed; 1,044–1,102 MiB of it in picos; 646 MiB with `MALLOC_ARENA_MAX=2`, 445 MiB with that and the DMABUF renderer off (n = 1 each) |
+| CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core | 0.34–0.47 % of one core |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
 142 MB WebView2 baseline from a published test
@@ -2067,7 +2419,7 @@ In P1 the browse figure moved to 15 s after the last image, once decode
 buffers are freed. Chromium's cache of recently drawn images did not shrink
 within 60 s, so it, not picos, sets most of that figure, and the target was
 raised from 600 to 1,000 MB for every platform. macOS meets it with room
-to spare; Linux is still to be measured.
+to spare; Linux missed it (below).
 
 On macOS, P0 first missed three targets ([p0.md](perf/p0.md)); both causes
 are fixed. Cold start: the UI waited for a frame that
@@ -2076,6 +2428,29 @@ keeps freed large blocks, such as decode buffers, in the process
 footprint, so picos held over 100 MB it no longer used. The app's
 `Info.plist` now sets `MallocLargeCache=0` through `LSEnvironment`, which
 returns them at once for about 5 ms per large allocation.
+
+On Linux the NVIDIA reference machine (Ubuntu 24.04, GNOME 46 on X11, an
+RTX 4090 with NVIDIA's driver 580.196.07, a Core i9-13900K, one 4K
+monitor at 60 Hz and 200 %) missed the cold start, the frame rate, and
+all three memory targets with the release build of `56024f4` on
+2026-12-11, and its `.deb` is 15.29 MB, over the installer target in MB
+though under 15 MiB ([p1.md](perf/p1.md#linux-2026-12-11)). Cold start
+and frame rate come from WebKitGTK's DMABUF renderer with this driver:
+with `WEBKIT_DISABLE_DMABUF_RENDERER=1`, one of the NVIDIA workarounds
+Tauri documents (§9), cold start took 364–381 ms and zoom and pan ran at
+62 fps with at most one frame dropped (n = 3). Most of picos's own
+memory is probably freed decode buffers that glibc's per-thread arenas
+keep (not traced): after browsing, 971 MiB of its 1,074 MiB were
+anonymous mappings outside the heap, and with `MALLOC_ARENA_MAX=2` the
+browse total fell to 646 MiB, and to 445 MiB with both settings (n = 1
+each). At `56024f4` picos sets neither. One browse run of five stalled:
+WebKitWebProcess exited about 8.6 s in, at image 10 of 51, leaving no
+log, and the window stayed frozen on its last frame, picos neither
+recovering nor exiting.
+By hand, drags, a fling, the wheel, and Ctrl + wheel worked, but no
+frame rate on screen could be measured: a screen recording used to
+count frames failed its control, showing 30–38 distinct pictures a
+second while the page drew 62.
 
 The P0 test release also gives the Linux installers: `.deb` and `.rpm`
 are 4.8 MiB, but the AppImage is 79.3 MiB. It bundles WebKitGTK,
@@ -2086,13 +2461,14 @@ installers, not the AppImage. The AppImage stays as the download that
 runs on any distribution, such as Arch, which neither package serves, at
 the cost of its size on every download and update and of running the web
 engine it bundles (Ubuntu 22.04's WebKitGTK) rather than the
-distribution's.
+distribution's. At `56024f4` the AppImage is 88.04 MiB; it runs on Arch
+(§10.4).
 
 A Linux data point from a container on the Mac, in software rendering
 ([p0.md](perf/p0.md)), met the time and idle budgets and the one-image
 total (283 MiB private); the picos process held 71 MiB, over its 50 MB.
-It says nothing about frame rates on real GPUs; the reference Linux machine
-is still to be measured.
+It says nothing about frame rates on real GPUs; the reference Linux
+machine's are above.
 
 ### 8.2 Security
 
@@ -2131,7 +2507,36 @@ is still to be measured.
 
 ### 8.3 Privacy
 
-- No telemetry or analytics.
+- No telemetry or analytics. **This fails on Linux [verified failure on
+  Ubuntu 22.04, 2026-12-11; n = 1 each way]**: Microsoft's build of ONNX
+  Runtime 1.31.0, which OCR and AI upscale load (§6.8), keeps its
+  telemetry on although picos turns it off (`with_telemetry(false)` in
+  `crates/picos-ai/src/runtime.rs`). Loading it created
+  `~/.cache/Microsoft/DeveloperTools/.onnxruntime/` holding `deviceid`
+  and `onnxruntime.db`, and `/tmp/.ses` (twice, the second time after
+  they were deleted). On the second run, about 10 s after OCR started, a
+  picos thread connected through the HTTP proxy to
+  `mobile.events.data.microsoft.com:443`, completed a TLS handshake,
+  sent 85, 405, and 725 bytes, and closed, and the queue table was empty
+  afterwards, which fits events deleted once uploaded. So events,
+  carrying a device ID, the CPU and OS details, and the process's path,
+  reached Microsoft's telemetry collector, twice, from the `.deb` on a
+  fresh Ubuntu 22.04. With `ORT_DISABLE_TELEMETRY=1` set at launch, the
+  AppImage on Ubuntu 24.04 ran OCR and loaded the same library, and in
+  over 60 s looked up and connected to no such host and made neither the
+  folder nor `/tmp/.ses`. A third-party measurement, not verified here
+  ([research.strata2signal.com](https://research.strata2signal.com/onnx-runtime-telemetry-on-linux)),
+  reports that Microsoft's builds send telemetry by default on Linux and
+  macOS since 1.29, that `DisableTelemetryEvents` does not stop the
+  uploader, that only `ORT_DISABLE_TELEMETRY=1` in the environment
+  before the library initializes does, and that builds made with
+  `--no_telemetry`, such as conda-forge's, carry none; macOS was not
+  checked. Options, neither chosen nor tried: set
+  `ORT_DISABLE_TELEMETRY=1` in picos's environment before
+  `ort::init_from` (Rust 2024 makes `std::env::set_var` unsafe and the
+  workspace forbids `unsafe`, so it needs picos to start itself again
+  with the variable, or a launcher), or ship an ONNX Runtime built with
+  `--no_telemetry`.
 - Network requests: the update check, and downloads the user confirms
   (models, updates). Nothing else. The update check asks once, on the first
   launch (a card, "Check for updates automatically?"); when allowed, each
@@ -2265,6 +2670,38 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
   Tauri's NSIS uninstaller keeps `HKCU\Software\<publisher>\picos`, the
   install folder, unless the user also deletes the app's data, and a later
   MSI installs into that folder **[verified]**.
+- **Linux packages** (2026-12-11, at `56024f4`): on fresh Ubuntu 22.04
+  and 24.04, `apt install ./picos_0.1.2_amd64.deb` pulled in `libgbm1`
+  (the package declares `libgbm1`, `libwebkit2gtk-4.1-0`, and
+  `libgtk-3-0`), and on Fedora 45 `dnf install` pulled in `mesa-libgbm`
+  (declared: `libgtk-3.so.0`, `libwebkit2gtk-4.1.so.0`, `mesa-libgbm`);
+  on all three `ldd /usr/bin/picos` found the Wayland, GBM, and DRM
+  libraries, none missing and no PipeWire, and picos started and showed
+  an image **[verified]**. The AppImage ran on Arch with no WebKitGTK
+  installed, given the desktop's base libraries it leaves out (X11, XCB,
+  fontconfig, FreeType, HarfBuzz, FriBidi, Wayland, Mesa, libdrm,
+  libglvnd, fonts): it ran the WebKitGTK it bundles and opened a JPEG and
+  a WebP **[verified]**. The published 0.1.1 `.deb` on Ubuntu 24.04 left
+  GNOME's default apps as they were (Image Viewer for JPEG, PNG, GIF,
+  WebP, BMP, TIFF, AVIF, JPEG XL, and HEIF) and made picos the handler
+  only for the RAW types tried (CR3, NEF, ARW), which nothing else there
+  registers. `xdg-mime query default` stayed the same for JPEG, PNG, GIF,
+  WebP, BMP, and TIFF, but for `image/avif`, which had no explicit
+  default, its implicit pick moved from Firefox to picos. picos was
+  registered and recommended for all twelve types; Files' Open With
+  listed it under Recommended Apps for a `.jxl` and a JPEG, with Image
+  Viewer the default and "Always use for this file type" off, and opened
+  the `.jxl` at its place in the folder ("3 of 4"). Uninstalling removed
+  `/usr/bin/picos`, `picos.desktop`, and picos from `mimeinfo.cache`, and
+  put `xdg-mime`'s picks back **[verified]**. Not tried: the `.rpm` on a
+  Fedora desktop, the app-menu entry by eye (the `.desktop` file was
+  checked instead), and Files' Open With with this build's own `.deb`.
+  Without an installed `.desktop` file whose `StartupWMClass` matches
+  picos's `WM_CLASS` ("picos", "Picos"), as for a build run from
+  `target/` or an AppImage started directly, GNOME Shell 46 shows a
+  generic gear in the dock even when the window sets its own icon
+  (`_NET_WM_ICON`); with one it shows picos's icon. The `.deb`'s
+  `picos.desktop` sets `StartupWMClass=picos`.
 - **Updates:** `tauri-plugin-updater` 2.14.1, called from
   `app/src-tauri/src/update.rs` only. It reads
   `https://github.com/asingingbird/picos/releases/latest/download/latest.json`,
@@ -2314,8 +2751,27 @@ a branch with a leaked token, or a pull request from a fork, gets nothing.
     from the list and allowing it again did (n = 1, 2026-12-10). macOS
     knows an ad hoc app by its exact code, so releases are now signed with
     one certificate ("Code signing" below), and picos's alert for a missing
-    permission says to remove and allow it (§6.5). **[to verify on
-    Linux]**: see its check list.
+    permission says to remove and allow it (§6.5). **[verified on Ubuntu
+    24.04, X11, 2026-12-11]**: the published v0.1.1 AppImage in
+    `~/Applications` found v0.1.2 through Check for Updates (the automatic
+    check's toast had come and gone before it was watched); Install Update
+    replaced the file in place with v0.1.2 (the published AppImage's MD5)
+    under its old name, `picos_0.1.1_amd64.AppImage`, and 10.5 s later
+    0.1.2 was running, whose About said 0.1.2 and whose Check for Updates
+    said "picos is up to date.". The published 0.1.1 `.deb` ran `pkexec
+    dpkg -i` on the downloaded package, shown as GNOME's Authentication
+    Required dialog; with the password it installed 0.1.2 (`dpkg -l`,
+    `/usr/bin/picos` replaced), and picos started again said 0.1.2 and up
+    to date. Whether it reopened by itself was not observed in this run,
+    because picos ran as a transient systemd user service, which ends
+    with its main process. Cancelling the password failed **[verified
+    failure]**: `tauri-plugin-updater` 2.14.1 then falls back from
+    `pkexec` to a zenity (or kdialog) password box for `sudo -S`, then to
+    `sudo` in a terminal, so a second box asked "Enter your password to
+    install the update:", and only when that was cancelled too did 0.1.1
+    say "The update couldn't be installed. Download it from the release
+    page instead.", its own text; "picos isn't allowed to replace
+    itself…" never showed. The `.rpm` was not tried.
   - **A copy not installed from a bundle** (`tauri dev`, `cargo run`, the
     binary of `--no-bundle`) carries no bundle type, so the toast offers
     **View**, which opens the release page, and picos never replaces it.
@@ -2492,8 +2948,17 @@ notice) ships inside the app's About window.
   the AppImage carries from the build machine (Tauri's bundler copies
   WebKitGTK's helper processes and runs linuxdeploy's GTK plugin, which
   deploys GTK and the shared libraries picos links); their notices are not
-  in the file **[to verify: which libraries, and how to list them]**. The
-  `.deb` and `.rpm` use the distribution's packages instead.
+  in the file yet. The AppImage of `56024f4` carries 170 shared libraries
+  from 112 Ubuntu 22.04 packages, 241 MiB unpacked, with the packages'
+  copyright files under `usr/share/doc` **[verified, 2026-12-11]**: LGPL
+  for GTK 3.24.33, WebKitGTK 2.50.4, GLib, GStreamer, libsoup, and
+  GnuTLS; GPL-2+ alone for `libjbig0` (through libtiff); parts under
+  GPL-3 in `dconf-gsettings-backend`, `libgcrypt20`, ICU (`libicu70`),
+  and `libtiff5` (Hylafax); and many X and XCB libraries under MIT.
+  `dpkg` matched three `-dev` packages, for the loader modules of
+  gdk-pixbuf, Pango, and librsvg. How to list them in the notices is open
+  **[to verify]**. The `.deb` and `.rpm` use the distribution's packages
+  instead.
 - **About sheet** (`app/src/features/about/`). *About picos* is in the ⋯
   menu and the command palette (Window group, no default key). On macOS
   the menu bar is Tauri's default one, whose About item opened the
@@ -2517,7 +2982,16 @@ notice) ships inside the app's About window.
   own, the first time the notices open; Tauri compresses release assets
   with Brotli at quality 9, at which the chunk is 34.7 KB (577 KB
   uncompressed), what it adds to the binary **[verified on the chunk; not
-  measured in an installer]**.
+  measured in an installer]**. **[verified on Ubuntu 24.04, X11,
+  2026-12-11]**: in WebKitGTK typing `gtk` filtered the list (gtk,
+  gtk-sys, gtk3-macros, webkit2gtk…); Tab put a visible ring on the
+  list's row and on the license pane; ↓, ↑, Home, and End moved through
+  the list; ↓ and Page Down scrolled the pane; a selected passage copied
+  as plain text; both read well at 130 % dark and 90 % light; Source Code
+  on GitHub opened the repository in the default browser. The pane wraps
+  a line a word too long, leaving one-word lines ("THE"). Native
+  Libraries lists only the WebView2 loader on Linux, not the libraries
+  the AppImage carries (above).
 
 ## 11. Dependencies
 
@@ -2566,7 +3040,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 
 | # | Risk | Evidence | Mitigation | Phase |
 |---|---|---|---|---|
-| R1 | Slow or broken rendering in WebKitGTK on Linux, especially with NVIDIA drivers | Tauri's [Linux graphics page](https://tauri.app/develop/debug/linux-graphics) lists blank windows, flicker, and silent WebGL slow paths; the [Orrery](https://hankanman.github.io/Orrery/rendering-performance) app left Tauri over it | No WebGL, no blur; test on NVIDIA in P0. **Gate:** if zoom and pan are not smooth there, revisit the UI framework (GPUI was the runner-up) before P1 | P0 |
+| R1 | Slow or broken rendering in WebKitGTK on Linux, especially with NVIDIA drivers | Tauri's [Linux graphics page](https://tauri.app/develop/debug/linux-graphics) lists blank windows, flicker, and silent WebGL slow paths; the [Orrery](https://hankanman.github.io/Orrery/rendering-performance) app left Tauri over it. **Measured 2026-12-11** on the NVIDIA reference machine (§8.1, [p1.md](perf/p1.md#linux-2026-12-11)): as shipped at `56024f4`, zoom and pan ran at 31–32 fps with most frames dropped, so the gate failed; with WebKitGTK's DMABUF renderer off (`WEBKIT_DISABLE_DMABUF_RENDERER=1`) they ran at 62 fps with at most one frame dropped, and the gate passes (n = 3 each) | No WebGL, no blur; test on NVIDIA in P0. **Gate:** if zoom and pan are not smooth there, revisit the UI framework (GPUI was the runner-up) before P1 | P0 |
 | R2 | The three webviews differ in codecs, color management, and CSS details | Tauri renders through WebView2, WKWebView, and WebKitGTK, whose version varies by distribution | Rust decodes every format not supported everywhere; visual tests on all three OSes | P0–P1 |
 | R3 | Moving pixels through IPC freezes the UI | Benchmark in §5.4 | `picos://` protocol only, enforced in code review | All |
 | R4 | Screen capture differs per OS | macOS needs Screen Recording permission; Wayland restricts capture and window placement | Permission onboarding on macOS; desktop portal path on Wayland | P4 |
