@@ -129,25 +129,34 @@ fn alpha_text(alpha: u8) -> String {
     }
 }
 
-/// Converts 8-bit RGBA pixels from an image's color profile to sRGB, as
-/// the webview converts the image for the screen (DESIGN.md §6.1, item 7),
-/// so a picked color is the color the viewer shows. moxcms stands in for
-/// the webview's color management: both apply the profile's matrix and
-/// curves, or its perceptual tables.
+/// Converts 8-bit RGBA or RGB pixels from an image's color profile to
+/// sRGB, as the webview converts the image for the screen (DESIGN.md §6.1,
+/// item 7), so a picked color or a stitched image is the color the viewer
+/// shows. moxcms stands in for the webview's color management: both apply
+/// the profile's matrix and curves, or its perceptual tables.
 pub struct ToSrgb(Option<Arc<Transform8BitExecutor>>);
 
 impl ToSrgb {
-    /// For pixels in `profile` (`render::Decoded::icc_profile`; `None` is
-    /// sRGB). A profile moxcms cannot read or convert from counts as none,
-    /// as a damaged profile does everywhere else in picos.
+    /// For RGBA pixels in `profile` (`render::Decoded::icc_profile`; `None`
+    /// is sRGB). A profile moxcms cannot read or convert from counts as
+    /// none, as a damaged profile does everywhere else in picos.
     pub fn new(profile: Option<&[u8]>) -> Self {
+        Self::for_layout(profile, Layout::Rgba)
+    }
+
+    /// As [`ToSrgb::new`], for RGB pixels, without alpha.
+    pub fn rgb(profile: Option<&[u8]>) -> Self {
+        Self::for_layout(profile, Layout::Rgb)
+    }
+
+    fn for_layout(profile: Option<&[u8]>, layout: Layout) -> Self {
         let transform = profile.and_then(|profile| {
             let source = ColorProfile::new_from_slice(profile).ok()?;
             source
                 .create_transform_8bit(
-                    Layout::Rgba,
+                    layout,
                     &ColorProfile::new_srgb(),
-                    Layout::Rgba,
+                    layout,
                     TransformOptions::default(),
                 )
                 .ok()
@@ -155,16 +164,23 @@ impl ToSrgb {
         Self(transform)
     }
 
-    /// Converts `pixels`, RGBA samples, in place; alpha stays as it is.
+    /// Converts `pixels`, samples in the layout this was made for, in
+    /// place; alpha stays as it is.
     pub fn convert(&self, pixels: &mut [u8]) {
-        let Some(transform) = &self.0 else {
-            return;
-        };
-        let source = pixels.to_vec();
-        // Fails only when the lengths differ or are not whole pixels, which
-        // a copy of an RGBA buffer cannot; the pixels then stay as they are.
-        if transform.transform(&source, pixels).is_err() {
-            pixels.copy_from_slice(&source);
+        if self.0.is_some() {
+            let source = pixels.to_vec();
+            self.convert_into(&source, pixels);
+        }
+    }
+
+    /// Writes `source`'s pixels, converted, to `target`, which must be as
+    /// long; alpha stays as it is.
+    pub fn convert_into(&self, source: &[u8], target: &mut [u8]) {
+        // A transform fails only when the lengths differ or are not whole
+        // pixels; the pixels are then copied as they are.
+        match &self.0 {
+            Some(transform) if transform.transform(source, target).is_ok() => {}
+            _ => target.copy_from_slice(source),
         }
     }
 }

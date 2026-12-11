@@ -142,6 +142,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 # `MainThreadMarker`, which AppKit's windows need (above). Already in the
 # tree through Tauri.
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+# Linux: GTK and WebKitGTK calls Tauri does not offer (DESIGN.md §6.1, §6.5,
+# §8.4): the clipboard for images too large for one X request, focus with
+# the X server's time for the capture overlay, and a reload when WebKit's
+# web process dies. The versions already in the tree through Tauri.
+gtk = "0.19"
+gdkx11 = "0.19"
+webkit2gtk = "3.1"
 # HEIC and HEIF through the operating system's own decoders (DESIGN.md
 # §6.1), in picos-oscodec alone: Windows Imaging Component on Windows,
 # ImageIO on macOS (with the CoreGraphics bindings above), and libheif

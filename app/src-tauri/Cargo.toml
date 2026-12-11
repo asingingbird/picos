@@ -39,6 +39,14 @@ trash.workspace = true
 [target.'cfg(unix)'.dependencies]
 xattr.workspace = true
 
+# GTK and WebKitGTK calls Tauri does not offer: the clipboard for large
+# images (`files.rs`), the capture overlay's focus (`capture.rs`), and a
+# reload when WebKit's web process dies (`window.rs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+gdkx11.workspace = true
+webkit2gtk.workspace = true
+
 # The "Reduce motion" setting (`motion.rs`), and the capture overlays'
 # collection behavior and the app in front of them (`capture.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]

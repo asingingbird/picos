@@ -477,6 +477,11 @@ export const api = {
   copyText: (text: string) => invoke<void>('copy_text', { text }),
   /** Opens an `http` or `https` address in the browser; anything else is refused. */
   openScannedUrl: (url: string) => invoke<void>('open_scanned_url', { url }),
+  /**
+   * Has the screen reader say `text`. On Linux this is an AT-SPI announcement, since WebKitGTK reports no change
+   * to a live region; elsewhere it does nothing, and the page's live regions speak.
+   */
+  announce: (text: string) => invoke<void>('announce', { text }),
   /** Pins the image `id` as shown above every other window (DESIGN.md §6.5). */
   pinImage: (id: number) => invoke<void>('pin_image', { id }),
   /** What the pin window calling it shows. */

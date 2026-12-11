@@ -3,7 +3,8 @@
 //! downloads that release's bundle for this OS, checks its signature against
 //! the public key in `tauri.conf.json`, and installs it; `update_cancel`
 //! stops the download. `tauri-plugin-updater` does each step in Rust, so the
-//! webview needs no network access for updates.
+//! webview needs no network access for updates; a `.deb` or `.rpm` picos
+//! installs itself (`package`).
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use tauri::async_runtime;
 use tauri::ipc::Channel;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Runtime, State};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::commands::CommandError;
 
@@ -96,8 +97,8 @@ pub fn error_kind(error: &tauri_plugin_updater::Error) -> &'static str {
         | Error::SignatureUtf8(_)
         | Error::InvalidUpdaterFormat
         | Error::BinaryNotFoundInArchive => "damaged",
-        // The app's folder is not writable, or on Linux the password prompt
-        // for a .deb or .rpm was refused.
+        // The app's folder is not writable, or on Linux the administrator
+        // password for a .deb or .rpm was refused (`package`).
         Error::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied => "denied",
         Error::AuthenticationFailed => "denied",
         Error::Io(_) => "io",
@@ -158,14 +159,201 @@ pub async fn update_install<R: Runtime>(
     };
     // Too late to cancel from here: an install must not stop halfway.
     download.cancel();
-    // Unpacks the archive and replaces the app, or on Windows starts the
-    // installer and exits.
-    async_runtime::spawn_blocking(move || update.install(bytes)).await??;
+    async_runtime::spawn_blocking(move || install(&update, bytes)).await??;
     app.restart()
+}
+
+/// Installs the downloaded, checked bundle. picos installs a `.deb` or
+/// `.rpm` itself (`package`); otherwise the plugin unpacks the archive and
+/// replaces the app, or on Windows starts the installer and exits.
+fn install(update: &Update, bytes: Vec<u8>) -> Result<(), tauri_plugin_updater::Error> {
+    #[cfg(target_os = "linux")]
+    if let Some(kind) = package::PackageKind::current() {
+        return package::install(&bytes, kind);
+    }
+    update.install(bytes)
 }
 
 /// Stops the download `update_install` is running.
 #[tauri::command]
 pub fn update_cancel(download: State<'_, Download>) {
     download.cancel();
+}
+
+/// A copy installed from the release's `.deb` or `.rpm` is updated by the
+/// package manager, as root. The plugin runs `pkexec dpkg -i` (or `rpm -U`),
+/// and when that fails for any reason, a dismissed password dialog
+/// included, asks for the password again with zenity or kdialog, then with
+/// `sudo` in a terminal, and reports a refusal as a failed install. picos
+/// runs `pkexec` once itself, so a refusal shows as one.
+#[cfg(target_os = "linux")]
+mod package {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::{Command, ExitStatus};
+
+    use tauri::utils::config::BundleType;
+    use tauri::utils::platform::bundle_type;
+    use tauri_plugin_updater::Error;
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum PackageKind {
+        Deb,
+        Rpm,
+    }
+
+    impl PackageKind {
+        /// The package this copy was installed from, if any: the bundle type
+        /// the bundler stamped into the binary, from which the plugin also
+        /// picked the bundle it downloaded. An AppImage is stamped as one,
+        /// and the plugin replaces it.
+        pub fn current() -> Option<Self> {
+            match bundle_type()? {
+                BundleType::Deb => Some(Self::Deb),
+                BundleType::Rpm => Some(Self::Rpm),
+                _ => None,
+            }
+        }
+
+        /// The package manager and its install option, as the plugin runs
+        /// them.
+        fn command(self) -> [&'static str; 2] {
+            match self {
+                Self::Deb => ["dpkg", "-i"],
+                Self::Rpm => ["rpm", "-U"],
+            }
+        }
+
+        fn file_name(self) -> &'static str {
+            match self {
+                Self::Deb => "package.deb",
+                Self::Rpm => "package.rpm",
+            }
+        }
+
+        /// Whether `bytes` begin as this kind of package does, the plugin's
+        /// check (`infer`): a bundle of the wrong kind is refused before the
+        /// password is asked for.
+        fn matches(self, bytes: &[u8]) -> bool {
+            match self {
+                Self::Deb => bytes.starts_with(b"!<arch>\ndebian-binary"),
+                Self::Rpm => bytes.len() > 96 && bytes.starts_with(&[0xED, 0xAB, 0xEE, 0xDB]),
+            }
+        }
+    }
+
+    /// Why `install_package` did not install the package.
+    #[derive(Debug)]
+    pub enum InstallFailure {
+        /// `pkexec` could not be started, as when it is not installed.
+        NoPkexec,
+        /// `pkexec`, or the package manager it ran, exited with this status.
+        Exit(ExitStatus),
+    }
+
+    /// The updater error the UI's message comes from (`super::error_kind`).
+    impl From<InstallFailure> for Error {
+        fn from(failure: InstallFailure) -> Self {
+            match failure {
+                // pkexec exits with 126 when the password dialog is
+                // dismissed and with 127 when the user is not allowed or
+                // could not authenticate. Without pkexec picos cannot ask
+                // for the password at all.
+                InstallFailure::NoPkexec => Self::AuthenticationFailed,
+                InstallFailure::Exit(status) if matches!(status.code(), Some(126 | 127)) => {
+                    Self::AuthenticationFailed
+                }
+                // dpkg or rpm failed, or pkexec was killed.
+                InstallFailure::Exit(_) => Self::PackageInstallFailed,
+            }
+        }
+    }
+
+    /// Writes the downloaded package as `package.deb` or `package.rpm` into
+    /// a new folder only this user can open, installs it, and deletes the
+    /// folder.
+    pub fn install(bytes: &[u8], kind: PackageKind) -> Result<(), Error> {
+        if !kind.matches(bytes) {
+            return Err(Error::InvalidUpdaterFormat);
+        }
+        let folder = tempfile::Builder::new()
+            .prefix("picos-update")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let path = folder.path().join(kind.file_name());
+        std::fs::write(&path, bytes)?;
+        install_package(&path, kind).map_err(Error::from)
+    }
+
+    /// Installs the package at `path` as root, asking for the administrator
+    /// password once, in polkit's dialog (`pkexec`).
+    pub fn install_package(path: &Path, kind: PackageKind) -> Result<(), InstallFailure> {
+        let status = Command::new("pkexec")
+            .args(kind.command())
+            .arg(path)
+            .status()
+            .map_err(|_| InstallFailure::NoPkexec)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(InstallFailure::Exit(status))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::process::ExitStatusExt;
+
+        use super::*;
+        use crate::update::error_kind;
+
+        /// The `kind` the UI gets for `failure`.
+        fn kind(failure: InstallFailure) -> &'static str {
+            error_kind(&failure.into())
+        }
+
+        /// The status of a process that exited with `code`.
+        fn exited(code: i32) -> ExitStatus {
+            ExitStatus::from_raw(code << 8)
+        }
+
+        #[test]
+        fn a_refused_password_is_denied() {
+            // The dialog dismissed; the user not allowed, or the password
+            // wrong.
+            assert_eq!(kind(InstallFailure::Exit(exited(126))), "denied");
+            assert_eq!(kind(InstallFailure::Exit(exited(127))), "denied");
+            assert_eq!(kind(InstallFailure::NoPkexec), "denied");
+        }
+
+        #[test]
+        fn a_failed_install_is_an_update_error() {
+            // dpkg's and rpm's own failures, and pkexec killed (SIGKILL).
+            assert_eq!(kind(InstallFailure::Exit(exited(1))), "update");
+            assert_eq!(kind(InstallFailure::Exit(exited(2))), "update");
+            assert_eq!(
+                kind(InstallFailure::Exit(ExitStatus::from_raw(9))),
+                "update"
+            );
+        }
+
+        #[test]
+        fn only_a_package_of_the_right_kind_is_installed() {
+            // The start of a package `dpkg-deb --build` wrote.
+            let deb =
+                b"!<arch>\ndebian-binary   1796992350  0     0     100644  4         `\n2.0\n";
+            // An RPM lead (version 3.0, binary) and the start of its header.
+            let mut rpm = vec![0xED, 0xAB, 0xEE, 0xDB, 3, 0, 0, 0];
+            rpm.resize(96, 0);
+            rpm.extend_from_slice(&[0x8E, 0xAD, 0xE8, 0x01]);
+            assert!(PackageKind::Deb.matches(deb));
+            assert!(PackageKind::Rpm.matches(&rpm));
+            assert!(!PackageKind::Deb.matches(&rpm));
+            assert!(!PackageKind::Rpm.matches(deb));
+            assert_eq!(
+                error_kind(&install(&rpm, PackageKind::Deb).unwrap_err()),
+                "damaged"
+            );
+        }
+    }
 }

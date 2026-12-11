@@ -4409,6 +4409,8 @@ version = "0.1.2"
 dependencies = [
  "blake3",
  "chrono",
+ "gdkx11",
+ "gtk",
  "image",
  "lru",
  "objc2",
@@ -4430,6 +4432,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "trash",
+ "webkit2gtk",
  "xattr",
 ]
 

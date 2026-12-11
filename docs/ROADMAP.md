@@ -89,16 +89,19 @@ another framework (R1); the Rust core carries over unchanged.
 Carried over from P0:
 
 - [ ] **Gate (R1):** zoom and pan are smooth in WebKitGTK on a Linux
-      machine with NVIDIA's driver, without WebGL. As shipped it fails on
-      an RTX 4090 with driver 580.196.07: in the measurement run pan and
-      zoom held 30.7–32.2 fps with 79–84 frames dropped per run, and cold
-      start took 1,053–1,489 ms against 500; with
-      `WEBKIT_DISABLE_DMABUF_RENDERER=1` they held 62.2–62.6 fps with 0–1
-      dropped, and cold start 364–381 ms **[verified failure on Ubuntu
-      24.04, X11, 2026-12-11, n = 3]**
-      ([p1.md](perf/p1.md#linux-2026-12-11)). Zoom and pan by hand were
-      not timed, as a screen recording could not count the frames, and
-      Wayland was not run.
+      machine with NVIDIA's driver, without WebGL. On an RTX 4090 with
+      driver 580.196.07, with the variables picos now sets at launch on
+      Linux, `WEBKIT_DISABLE_DMABUF_RENDERER=1` among them when NVIDIA's
+      driver is loaded, pan and zoom held 62.2–62.7 fps in the
+      measurement run, with one frame dropped in one zoom run, and cold
+      start took 382–393 ms against 500 **[verified on Ubuntu 24.04, X11,
+      2026-12-11, n = 3]**
+      ([p1.md](perf/p1.md#with-picoss-launch-settings-2026-12-11-evening)).
+      At `56024f4`, without them, WebKitGTK's DMABUF renderer held pan and
+      zoom to 30.7–32.2 fps with 79–84 frames dropped per run, and cold
+      start took 1,053–1,489 ms. Zoom and pan by hand were not timed, as a
+      screen recording could not count the frames, and Wayland was not
+      run.
 - [ ] picos runs on macOS 11.
 - [ ] The custom caption buttons work on a real Linux desktop (X11 and
       Wayland). On X11 minimize, maximize and restore, close, dragging
@@ -180,10 +183,13 @@ Viewer:
       from below (DESIGN.md §7.2, §7.6). On Linux `F` hides the title bar
       and the filmstrip and Esc leaves, and `S` starts the slideshow,
       Space pauses it, and Esc stops it and leaves full screen **[verified
-      on Ubuntu 24.04, X11, 2026-12-11]**. After a click on a filmstrip
-      cell, though, the keyboard stays in the filmstrip, where
-      `App.svelte`'s `ownsKeys` ignores every shortcut, Ctrl+K included,
-      until the image is clicked; the code does this on every system.
+      on Ubuntu 24.04, X11, 2026-12-11]**. At `56024f4` a click on a
+      filmstrip cell kept the keyboard in the filmstrip, where
+      `App.svelte`'s `ownsKeys` ignored every shortcut, Ctrl+K included,
+      until the image was clicked, on every system; the filmstrip now
+      passes on every key it does not handle itself (←, →, Home, End),
+      and after a click on a cell Ctrl+K opened the palette **[verified
+      on Ubuntu 24.04, X11, 2026-12-11]**.
 - [x] Filmstrip backed by the disk thumbnail cache (§5.7, §6.1 item 11).
       Thumbnails: 0.66 s cold and 2–9 ms warm for 20 of the 24 MP JPEGs
       ([p1.md](perf/p1.md)); a folder of 5,000 entries mounts at most 30
@@ -223,11 +229,13 @@ Viewer:
       On Linux Delete asks first, the file goes to the Trash and Files'
       Restore puts it back, Show in Folder opens Files with the file
       selected, and a copied path pastes as text **[verified on Ubuntu
-      24.04, X11, 2026-12-11]**. Copy Image pasted through GTK for images
-      up to 2304 × 1728 but never for a 4032 × 3024 JPEG, whose transfer
-      never completes **[verified failure on Ubuntu 24.04, X11,
-      2026-12-11]**, probably because the whole PNG is offered in one X
-      property without X11's incremental transfer (not traced).
+      24.04, X11, 2026-12-11]**. At `56024f4` Copy Image pasted through
+      GTK for images up to 2304 × 1728 but never for a 4032 × 3024 JPEG,
+      as the clipboard plugin does not send large data in parts (X11's
+      incremental transfer). On X11 picos now puts the PNG on the
+      clipboard through GTK, which does, and a GTK paste got the 4032 ×
+      3024 image in 0.26 s **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**; on Wayland the plugin is used as before, not run.
 - [x] Settings: theme, accent, canvas color, UI scale, update-check choice
       (§7.3, §8.3). The store, the appearance mapping, and the semver
       compare are unit-tested; the sheet was checked in Chromium in both
@@ -261,16 +269,21 @@ Viewer:
       the WebView2 GPU process, whose cache does not shrink on its own
       ([p1.md](perf/p1.md)). macOS meets it at 460–573 MB for the 50 JPEGs
       with the filmstrip (2026-12-10), 410–500 MB for 24 before it. Linux
-      misses it on the NVIDIA machine: 1,413–1,468 MiB for the 50 JPEGs
-      with the filmstrip (4 runs), 1,044–1,102 MiB of it in picos's own
-      process, and 359–365 MiB idle with one image (3 runs), picos
-      196–198 MiB of it, against 350 and 50 MB **[verified failure on
-      Ubuntu 24.04, X11, 2026-12-11]**
-      ([p1.md](perf/p1.md#linux-2026-12-11)). With `MALLOC_ARENA_MAX=2`
-      and `WEBKIT_DISABLE_DMABUF_RENDERER=1` browsing took 445 MiB
-      (n = 1). A fifth browse run stopped at the tenth image when
-      WebKitWebProcess exited without a message, leaving the window
-      frozen and picos neither recovering nor quitting.
+      meets it on the NVIDIA machine with the variables picos now sets at
+      launch, among them `MALLOC_ARENA_MAX=2` and
+      `MALLOC_MMAP_THRESHOLD_=131072` for glibc's malloc: 358–628 MiB for
+      the 50 JPEGs with the filmstrip, and 179 MiB in all idle with one
+      image, against 1,000 and 350 MB **[verified on Ubuntu 24.04, X11,
+      2026-12-11, n = 3 each]**
+      ([p1.md](perf/p1.md#with-picoss-launch-settings-2026-12-11-evening)),
+      where `56024f4` took 1,413–1,468 MiB and 359–365 MiB. picos's own
+      process with one image open, 66 MiB, is still over its 50 MB
+      **[verified failure on Ubuntu 24.04, X11, 2026-12-11, n = 3]**;
+      18.8 MiB of it is the picos binary's own code pages, which Windows'
+      private bytes do not count. One browse run at `56024f4` froze when
+      WebKitWebProcess exited; picos now reloads its page when that
+      process dies, and after a `kill -9` of it the window showed picos's
+      start page again **[verified on Ubuntu 24.04, X11, 2026-12-11]**.
 - [x] Evaluate faster display renditions, such as reduced-scale JPEG
       decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
       the current path, so display renditions do not use it
@@ -334,12 +347,15 @@ fields show no spin buttons; Export offered `photo-edited.jpg` beside
 the original and wrote a name typed without an extension as typed; the
 re-tag kept the file's size and scan byte for byte; and Save left no
 `.tmp` file on FAT and exFAT volumes mounted from disk images (not a
-real stick) and kept mode 664 and `user.xdg.tags` on ext4. A JPEG
-tagged with orientation 3 shows a 1 px light vertical line across the
-image at fit and fill sizes, in two photos, and not with
+real stick) and kept mode 664 and `user.xdg.tags` on ext4. At `56024f4`
+a JPEG tagged with orientation 3 showed a 1 px light vertical line
+across the image at fit and fill sizes, in two photos, and not with
 `WEBKIT_DISABLE_DMABUF_RENDERER=1` **[verified failure on Ubuntu 24.04,
 X11, 2026-12-11]**: probably a seam of WebKitGTK's DMABUF renderer
-under a 180° turn (not traced).
+under a 180° turn (not traced). picos now sets that variable at launch
+with NVIDIA's driver; whether the line is gone is not known, as a
+scripted re-check found no line with the renderer off but none with it
+forced on either.
 
 **Exit criteria:** export matches the preview within the golden-image
 tolerance; a test proves the original file is never modified without
@@ -411,12 +427,13 @@ pixels.
       too. A pin does not follow to a full-screen app's Space (§6.5);
       on X11 dragging, Ctrl + scroll, 40 % opacity with the desktop
       showing through, staying on top, click-through, and Make Pins
-      Clickable work, but no pin goes below Tauri's default window size
-      of 800 × 600 logical pixels, so a smaller image is stretched to it
-      and scrolling cannot shrink a pin past it, only move it **[verified
-      failure on Ubuntu 24.04, X11, 2026-12-11]**; probably GTK keeps a
-      window that cannot be resized at its default size, and the pin sets
-      none (not traced). Wayland was not run.
+      Clickable work, and a pin takes its image's size and scrolling
+      resizes it: a 444 × 444 PNG pinned at 444 × 444, three notches down
+      400 × 400, six up 524 × 524, square **[verified on Ubuntu 24.04,
+      X11, 2026-12-11]**. At `56024f4` no pin went below Tauri's default
+      window size of 800 × 600 logical pixels, as GTK never shrinks a
+      window that cannot be resized below the size it was built at; pins
+      are now built at 1 × 1 points first. Wayland was not run.
 - [x] QR decode from image, screen region, and clipboard; QR generator.
       Scanning reads the image as shown, an area chosen with the
       screenshot overlay (started for scanning, so nothing is saved), or an
@@ -433,12 +450,14 @@ pixels.
       adds and orders images of its folder, and previews the plan from the
       sizes alone; on Windows a three-image Same Height export came out
       2680 × 800 with the 20 px gap the preview showed. On X11 the
-      preview kept up with Same Height and the PNG's layout matched it,
-      but with a Display P3 photo beside two of another profile the PNG,
-      which then carries no profile (§6.7), holds those two unconverted,
-      12–16 levels darker than the color-managed preview **[verified
-      failure on Ubuntu 24.04, X11, 2026-12-11]**; photos of one profile
-      were not tried.
+      preview kept up with Same Height and the PNG's layout matched it
+      **[verified on Ubuntu 24.04, X11, 2026-12-11]**; with a Display P3
+      photo beside two of another profile, the PNG at `56024f4` held
+      those two unconverted, 12–16 levels darker than the color-managed
+      preview. Inputs whose profiles differ are now each converted to
+      sRGB as they are drawn, and the PNG carries an sRGB profile, which a
+      unit test checks (a Display P3 panel within 1 level of a
+      reference); the sheet was not run again.
 
 On macOS 27.2 (2026-12-10): the Screen Recording onboarding (macOS's
 prompt, picos's message, the overlay after allowing and reopening; macOS
@@ -451,15 +470,22 @@ with the apps', covered every point. picos now offers only apps' windows,
 and a click keeps exactly that window, also as the first click in an
 overlay (§6.5). A second display is on the Mac list.
 
-On Linux the capture overlay fails on X11 **[verified failure on Ubuntu
-24.04, X11, 2026-12-11]**: mutter keeps it to the work area, so the
-frozen frame is shifted by the top bar and the dock and loses its right
-and bottom edges; at 200 % window outlines come out at twice the
-windows' size and offset, as xcap gives the monitor in logical pixels
-there but windows in physical ones, so a click keeps the wrong area; and
-Ctrl+Shift+X from another app opens the overlay without the keyboard,
-so Esc goes to that app. The screenshot is still saved and opens in the
-annotate tool, from another workspace too; Wayland was not run.
+On Linux the capture overlay covers its monitor on X11 and takes the
+keyboard **[verified on Ubuntu 24.04, X11, 2026-12-11]**: at 200 % it
+opened at 0,0, 5120 × 2880, full screen and focused, the frozen frame
+lined up with the screen, picos's window was outlined at its place,
+2240 × 1520, and a click saved it at that size; Ctrl+Shift+X with
+Chrome in front gave the overlay the keyboard in 5 of 5 runs, and Esc
+closed it; Pick Color's and Scan QR Code on Screen's overlays covered
+the monitor too. At `56024f4` mutter kept the overlay, a normal window,
+to the work area, so the frozen frame was shifted by the top bar and
+the dock, and left the keyboard with the app in front; and at 200 %
+xcap gives the monitor in logical pixels but windows in physical ones,
+so outlines came out at twice the windows' size and offset. picos now asks
+GTK for full screen on the overlay's monitor, presents it with the X
+server's current time, and maps windows in physical pixels. The
+screenshot is saved and opens in the annotate tool, from another
+workspace too; Wayland was not run.
 
 **Exit criteria:** screenshot → annotate → copy works on Windows, macOS, X11,
 and Wayland; QR encode-then-decode round trips pass for every content type;
@@ -499,11 +525,15 @@ first (decided 2026-12-08):
        81.7 MB download, `libonnxruntime.so.1.31.0` loads, and English,
        Chinese, and tilted lines are outlined, drag-selected, and copied
        line by line **[verified on Ubuntu 24.04, X11, 2026-12-11]**
-       ([p5.md](perf/p5.md#linux-2026-12-11)). ONNX Runtime, though, sent
-       telemetry to Microsoft (`mobile.events.data.microsoft.com`) despite
-       picos's `with_telemetry(false)` **[verified failure on Ubuntu
-       22.04, X11, 2026-12-11, n = 2]**, which `ORT_DISABLE_TELEMETRY=1`
-       in the environment stopped (n = 1; DESIGN.md §8.3).
+       ([p5.md](perf/p5.md#linux-2026-12-11)). At `56024f4` ONNX Runtime
+       sent telemetry to Microsoft (`mobile.events.data.microsoft.com`)
+       despite picos's `with_telemetry(false)` **[verified failure on
+       Ubuntu 22.04, X11, 2026-12-11, n = 2]**, which
+       `ORT_DISABLE_TELEMETRY=1` in the environment stopped (n = 1), so
+       picos now starts on Linux with it set (DESIGN.md §8.3). With it,
+       OCR under `strace` made no connection at all and left no
+       `.onnxruntime` folder **[verified on Ubuntu 24.04, X11,
+       2026-12-11, n = 1]**.
 3. [x] AI upscale: Real-ESRGAN converted to ONNX by `tool/upscale/convert.py`
        and added to the mirror; the model manager; tiled inference with
        progress and cancel; execution providers measured
@@ -551,10 +581,19 @@ with IBus, AI upscale on the CPU ([p5.md](perf/p5.md#linux-2026-12-11)),
 JPEG XL, CR3, NEF, and ARW from the `.deb`, and HEIC through libheif on
 Ubuntu 22.04 and 24.04 and on Fedora with RPM Fusion's libheif passed
 **[verified on Ubuntu 24.04, X11, 2026-12-11]**. The eyedropper's
-overlay has the screenshot overlay's work-area shift (P4); after libheif
-is installed, a HEIC's thumbnail stays blank until picos restarts; with
-Fedora's own libheif the missing-HEVC message names only the Debian and
-Ubuntu package; and the touchpad parts were not run.
+overlay, shifted by the work area at `56024f4`, now covers the monitor
+as the screenshot overlay does (P4), and a HEIC's thumbnail, blank at
+`56024f4` after libheif was installed until picos restarted, now
+shows: a thumbnail that failed for a missing codec gets a new ID at the
+next folder listing, and after `apt install libheif1
+libheif-plugin-libde265` opening the same HEIC again showed all four
+thumbnails without a restart **[verified on Ubuntu 24.04, X11,
+2026-12-11]**. Arrow keys or a click in the filmstrip alone do not list
+the folder again, and a decoder plugin added to a libheif picos has
+already loaded is seen only after a restart (from libheif's source, not
+run). With Fedora's own libheif the missing-HEVC message named only the
+Debian and Ubuntu package; the messages now name Fedora's packages too,
+not yet seen on Fedora. The touchpad parts were not run.
 
 **Exit criteria:** every feature has tests; downloaded models are verified
 by hash and work offline afterwards; execution-provider results are recorded
@@ -601,11 +640,16 @@ in `docs/perf/`.
       2026-12-11]**; whether the `.deb`'s picos opened again by itself
       was not observed in this run, because picos ran as a transient
       systemd user service, which ends with its main process. Cancelling
-      the password fails **[verified failure on Ubuntu 24.04, X11,
-      2026-12-11]**: tauri-plugin-updater 2.14.1 then asks again in a
-      zenity box for `sudo`, and cancelling that too shows 0.1.1's own
-      "The update couldn't be installed. Download it from the release
-      page instead."; the `.rpm` was not run.
+      the password there brought up a second prompt, tauri-plugin-updater
+      2.14.1's zenity box for `sudo`, and then 0.1.1's own "The update
+      couldn't be installed." picos now installs a `.deb` or `.rpm`
+      itself with one `pkexec dpkg -i` or `pkexec rpm -U` and no
+      fallback: run through that step, a cancelled password came back as
+      refused (`pkexec` exit 126), which picos words as "picos isn't
+      allowed to replace itself…", with no second prompt and nothing
+      installed **[verified on Ubuntu 24.04, X11, 2026-12-11]**. A whole
+      update through it needs a signed release newer than the first with
+      it, so it was not run, nor was the `.rpm`.
 - [x] About window with third-party notices (built 2026-12-09, §10.5): the
       ⋯ menu, the palette, and on macOS the app menu open it; `bun run
       notices` regenerates the notices of the components the app ships
@@ -639,11 +683,20 @@ in `docs/perf/`.
       GNOME's Reduced Animation reaches WebKitGTK as
       `prefers-reduced-motion` while picos runs, so the palette appears
       without sliding (n = 1) **[verified on Ubuntu 24.04, X11,
-      2026-12-11]**. But with Orca on, the palette's search field gets no
-      focus event and Orca takes typed letters as its own navigation
-      keys, so `crop` cannot be typed, and the caption buttons' focus
-      ring shows only its left and right edges, at 100 % and 130 %
-      **[verified failure on Ubuntu 24.04, X11, 2026-12-11]**.
+      2026-12-11]**. With Orca on, the palette's search field, now
+      labelled and naming no active descendant before the first key, gets
+      Orca's focus event ("Search actions and recent files combo box"),
+      toasts are spoken through ATK's announcement signal, which picos
+      now sends on Linux (ATK 2.46 or later; Ubuntu 22.04's 2.36 has
+      none), and the caption buttons' focus ring, now drawn inside them,
+      shows whole in the light theme **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**; the dark theme was not checked again. Orca 46.1
+      still takes letters typed in the palette's field as structural
+      navigation, so `crop` cannot be typed, and it takes picos's
+      one-letter shortcuts the same way **[verified failure on Ubuntu
+      24.04, X11, 2026-12-11]**: its WebKitGTK script, unlike its web
+      script, never suspends structural navigation in a text field, which
+      picos cannot change; Orca+Z, which toggles it, was not tried.
 - [x] Any color wherever one is chosen (built 2026-12-10, §7.4): annotate,
       watermark, and stitch keep their presets and add a color wheel; the
       QR sheet's two colors are wells. Each opens picos's own picker (area,
@@ -667,9 +720,12 @@ in `docs/perf/`.
       the default bar, the narrowest window, the ⋯ menu, dragging and the
       keyboard in the sheet, Reset, and the right-click menu work, and no
       button goes under the caption buttons **[verified on Ubuntu 24.04,
-      X11, 2026-12-11]**; Orca re-reads the focused button after a move
-      or a removal but never speaks the announcement of it **[verified
-      failure on Ubuntu 24.04, X11, 2026-12-11]**.
+      X11, 2026-12-11]**. Orca, which at `56024f4` re-read the focused
+      button after a move or a removal but never spoke the announcement,
+      now says "Take Screenshot moved to place 3 on the left" and "Take
+      Screenshot removed", sent through ATK's announcement signal
+      **[verified on Ubuntu 24.04, X11, 2026-12-11]**; with ATK before
+      2.46, as on Ubuntu 22.04, picos says nothing there.
 - [x] Language in Settings → General (built 2026-12-10, §3): System,
       English, or 简体中文; the main window switches at once, and pins
       and capture overlays use it as they open. Checked on Windows,
@@ -717,14 +773,16 @@ in `docs/perf/`.
       another app, the countdown and its Escape, one capture when picos is
       in front. Another virtual desktop and macOS Spaces and full-screen
       apps are on the check lists. On X11 picos and a pin are in the
-      frozen frame and no helper window is, and from another workspace
-      the overlay shows there **[verified on Ubuntu 24.04, X11,
-      2026-12-11]**; but at 200 % their outlines are doubled (P4),
-      Ctrl+Shift+X from another app leaves the keyboard there, and with a
-      chord another X client grabs, the row says another app uses it
-      while that client gets the press inside picos too, so the row's
-      "works only in picos" at `56024f4` was wrong there **[verified
-      failure on Ubuntu 24.04, X11, 2026-12-11]**. Wayland was not run.
+      frozen frame and no helper window is, from another workspace the
+      overlay shows there, at 200 % picos's window is outlined at its
+      place (P4), and Ctrl+Shift+X with Chrome in front gives the overlay
+      the keyboard, Esc closing it, in 5 of 5 runs **[verified on Ubuntu
+      24.04, X11, 2026-12-11]**. With a chord another X client grabbed,
+      the row said another app uses it while that client got the press
+      inside picos too, so the row's "works only in picos" at `56024f4`
+      was wrong there **[verified failure on Ubuntu 24.04, X11,
+      2026-12-11]**; `ef0e975` has changed the row's text since. Wayland
+      was not run.
 - [x] Copy buttons as in buddy (built 2026-12-10, §7.4): a green check
       and "Copied" for 1.5 s in place of the success toast. Checked on
       Windows on the color card, the palette's Copy All, and the title

@@ -32,12 +32,55 @@ pub async fn copy_image<R: Runtime>(
         // The clipboard takes bare pixels, so the file's color profile is
         // left behind (DESIGN.md §6.1, item 7).
         let pixels = app.state::<Edits>().decode(&entry)?.image.into_rgba8();
+        #[cfg(target_os = "linux")]
+        let pixels = match copy_png_on_x11(&app, pixels)? {
+            None => return Ok(()),
+            Some(pixels) => pixels,
+        };
         let (width, height) = pixels.dimensions();
         let image = tauri::image::Image::new(pixels.as_raw(), width, height);
         app.clipboard().write_image(&image)?;
         Ok(())
     })
     .await?
+}
+
+/// X11: puts `pixels` on the clipboard as a PNG through GTK, which sends
+/// one too large for a single X request in parts (`INCR`), as the
+/// clipboard plugin's arboard does not: a 4032 × 3024 photo never pasted.
+/// Gives the pixels back when GTK does not run on X11.
+#[cfg(target_os = "linux")]
+fn copy_png_on_x11<R: Runtime>(
+    app: &AppHandle<R>,
+    pixels: image::RgbaImage,
+) -> Result<Option<image::RgbaImage>, CommandError> {
+    use gtk::prelude::*;
+    use picos_core::render::{self, Encoding};
+    use std::sync::mpsc;
+
+    let (sender, receiver) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let on_x11 =
+            gtk::gdk::Display::default().is_some_and(|display| display.is::<gdkx11::X11Display>());
+        let _ = sender.send(on_x11);
+    })?;
+    if !receiver.recv().unwrap_or(false) {
+        return Ok(Some(pixels));
+    }
+    let png = render::encode(
+        &image::DynamicImage::ImageRgba8(pixels),
+        None,
+        Encoding::Png,
+    )?
+    .bytes;
+    app.run_on_main_thread(move || {
+        let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        let target = gtk::TargetEntry::new("image/png", gtk::TargetFlags::empty(), 0);
+        clipboard.set_with_data(&[target], move |_, selection, _| {
+            selection.set(&selection.target(), 8, &png);
+        });
+    })?;
+    Ok(None)
 }
 
 /// Puts the image's full path on the clipboard as text.

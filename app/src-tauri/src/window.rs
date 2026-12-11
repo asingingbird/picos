@@ -65,7 +65,10 @@ pub fn create_main<R: Runtime>(
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let builder = builder.decorations(false);
 
-    builder.build()?;
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    let main = builder.build()?;
+    #[cfg(target_os = "linux")]
+    reload_when_web_process_dies(&main)?;
 
     let app = app.clone();
     std::thread::spawn(move || {
@@ -77,4 +80,54 @@ pub fn create_main<R: Runtime>(
         }
     });
     Ok(())
+}
+
+/// Linux: when WebKit's web process dies, the window stays frozen on its
+/// last frame for good (seen once in five browse runs with NVIDIA's driver,
+/// DESIGN.md §8.1). Reloading starts the page again in a new one; not twice
+/// within 10 s, so a page that kills it every time does not reload forever.
+#[cfg(target_os = "linux")]
+fn reload_when_web_process_dies<R: Runtime>(window: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        use std::cell::Cell;
+        use std::time::Instant;
+        use webkit2gtk::WebViewExt;
+
+        let last = Cell::new(None::<Instant>);
+        webview
+            .inner()
+            .connect_web_process_terminated(move |webview, _reason| {
+                if last
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
+                {
+                    last.set(Some(Instant::now()));
+                    webview.reload();
+                }
+            });
+    })
+}
+
+/// Has the screen reader say `text` (DESIGN.md §7.6). WebKitGTK sends no
+/// accessibility event when a live region's text changes, so Orca never
+/// spoke picos's; on Linux picos raises ATK's `announcement` on the window
+/// instead, which AT-SPI passes on (ATK 2.46 and later; older ones lack it
+/// and stay silent). Elsewhere the page's live regions speak, and this does
+/// nothing.
+#[tauri::command]
+pub fn announce<R: Runtime>(window: tauri::WebviewWindow<R>, text: String) {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::glib::subclass::signal::SignalId;
+        use gtk::prelude::*;
+
+        if let Ok(gtk_window) = window.gtk_window()
+            && let Some(accessible) = gtk_window.accessible()
+            && SignalId::lookup("announcement", accessible.type_()).is_some()
+        {
+            accessible.emit_by_name::<()>("announcement", &[&text]);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, text);
 }

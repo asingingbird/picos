@@ -1046,14 +1046,18 @@
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
   }
 
-  /** Keys typed into fields, menus, and dialogs belong to them, not to the viewer. */
+  /**
+   * Keys typed into fields, menus, and dialogs belong to them, not to the viewer. A widget marked
+   * `data-passes-shortcuts` (the filmstrip) stops the keys it handles itself and lets the others through.
+   */
   function ownsKeys(target: EventTarget | null): boolean {
-    return (
-      target instanceof Element &&
-      target.closest(
-        'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]',
-      ) !== null
-    );
+    const owner =
+      target instanceof Element
+        ? target.closest(
+            'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]',
+          )
+        : null;
+    return owner !== null && !owner.hasAttribute('data-passes-shortcuts');
   }
 
   function onkeydown(event: KeyboardEvent): void {

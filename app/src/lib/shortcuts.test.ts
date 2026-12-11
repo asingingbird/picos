@@ -76,6 +76,18 @@ describe('chordLabel', () => {
     expect(mac.chordLabel('Mod+Alt+Ctrl+F')).toBe('⌃⌥⌘F');
     expect(mac.chordLabel('Mod+Backspace')).toBe('⌘⌫');
   });
+
+  it('shows a chord whose key is + with that key', async () => {
+    const windows = await on('windows');
+    expect(windows.chordLabel('+')).toBe('+');
+    expect(windows.chordLabel('Shift++')).toBe('Shift++');
+    expect(windows.chordLabel('Mod+Alt++')).toBe('Ctrl+Alt++');
+    expect(windows.shortcutLabel('zoomIn', {})).toBe('+');
+    const mac = await on('macos');
+    expect(mac.chordLabel('+')).toBe('+');
+    expect(mac.chordLabel('Mod++')).toBe('⌘+');
+    expect(mac.chordLabel('Mod+Shift++')).toBe('⇧⌘+');
+  });
 });
 
 describe('bindings', () => {

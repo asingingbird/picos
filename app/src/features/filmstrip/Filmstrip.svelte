@@ -157,11 +157,14 @@
   }
 </script>
 
+<!-- The strip stops the keys it handles; every other key, Ctrl+K included,
+     reaches the window's shortcuts (`ownsKeys` in App.svelte). -->
 <div
   bind:this={strip}
   class="filmstrip"
   role="listbox"
   tabindex="0"
+  data-passes-shortcuts
   aria-label={t('filmstrip.label')}
   aria-orientation="horizontal"
   aria-activedescendant={selected >= 0 ? `${uid}-${selected}` : undefined}

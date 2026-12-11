@@ -11,6 +11,8 @@ mod edits;
 mod export;
 mod files;
 mod hotkey;
+#[cfg(target_os = "linux")]
+mod launch;
 #[cfg(target_os = "macos")]
 mod menu;
 #[cfg(target_os = "macos")]
@@ -38,6 +40,9 @@ use std::time::Instant;
 use tauri::Manager;
 
 fn main() {
+    // Before anything reads the environment: may start picos again (Linux).
+    #[cfg(target_os = "linux")]
+    launch::ensure();
     let started = Instant::now();
     let builder = tauri::Builder::default()
         // Must come first so a second launch hands over before doing any work.
@@ -153,6 +158,7 @@ fn main() {
             update::update_check,
             update::update_install,
             update::update_cancel,
+            window::announce,
         ])
         .setup(|app| {
             let profile = profile::Profile::resolve(app.handle())?;

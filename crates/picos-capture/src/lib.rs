@@ -5,7 +5,10 @@
 //! xcap reports places in the units the OS places windows in: physical
 //! pixels on Windows and X11, points on macOS. picos never assumes which:
 //! comparing a monitor's reported width with its captured image says, and
-//! every window is mapped into the pixels of the image it shows on.
+//! every window is mapped into the pixels of the image it shows on. One
+//! exception: on Linux xcap divides a monitor's place by the display's
+//! scale (`Xft.dpi` / 96 on X11) but leaves windows in physical pixels
+//! ([`window_units`]).
 //!
 //! On macOS a capture holds the display's own values, which on a
 //! wide-gamut display are not sRGB, so each screen comes with its display's
@@ -144,13 +147,14 @@ pub fn capture(own: Own<'_>) -> Result<Vec<Screen>> {
                 Units::Logical
             };
             let size = (image.width(), image.height());
+            let (origin, window_scale) = window_units((x, y), scale);
             let windows = windows
                 .iter()
                 .filter_map(|window| {
                     let (wx, wy, ww, wh) = place(
                         (window.x, window.y, window.width, window.height),
-                        (x, y),
-                        scale,
+                        origin,
+                        window_scale,
                         size,
                     )?;
                     Some(Area {
@@ -242,6 +246,21 @@ fn display_profile(_monitor: &xcap::Monitor) -> Option<Vec<u8>> {
     None
 }
 
+/// The origin of a monitor at `origin` (in its units, `scale` image pixels
+/// to a unit) and the image pixels per unit, in the units xcap gives
+/// windows in. On Linux, monitors come divided by the display's scale while
+/// windows stay in the physical pixels X11 places them in, so at 200 % a
+/// window's place taken as the monitor's units outlined it at twice its
+/// size and offset; elsewhere both share one unit.
+fn window_units((x, y): (i32, i32), scale: f64) -> ((i32, i32), f64) {
+    if cfg!(target_os = "linux") {
+        let physical = |unit: i32| (f64::from(unit) * scale).round() as i32;
+        ((physical(x), physical(y)), 1.0)
+    } else {
+        ((x, y), scale)
+    }
+}
+
 /// Where a window at `rect` (x, y, width, height, in a monitor's units)
 /// shows on that monitor, whose origin is `origin` in the same units and
 /// whose image is `size` pixels, `scale` pixels to a unit: clipped to the
@@ -323,6 +342,19 @@ mod tests {
         );
         // Touching the edge is not showing.
         assert_eq!(place((1920, 0, 100, 100), (0, 0), 1.0, (1920, 1080)), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn x11_windows_keep_their_physical_pixels_on_a_scaled_display() {
+        // GNOME at 200 %: xcap gives the second 5120 px monitor as 2560
+        // units wide at x = 2560, its image 5120 pixels wide, and a window
+        // at its physical place.
+        let (origin, scale) = window_units((2560, 0), 2.0);
+        assert_eq!(
+            place((5302, 114, 2240, 1520), origin, scale, (5120, 2880)),
+            Some((182, 114, 2240, 1520))
+        );
     }
 
     #[test]

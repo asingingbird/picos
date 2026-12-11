@@ -10,8 +10,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use image::{DynamicImage, ImageBuffer, Pixel, Rgb, Rgba};
+use moxcms::ColorProfile;
 use serde::{Deserialize, Serialize};
 
+use crate::color::ToSrgb;
 use crate::edit::{self, Filter, MAX_PIXELS, MAX_SIDE, Op};
 use crate::render::Decoded;
 use crate::{Error, Result};
@@ -275,9 +277,11 @@ fn starts(lengths: &[u32], options: &StitchOptions) -> Vec<u32> {
 ///
 /// The output is 8-bit RGB, or RGBA when the background is transparent or
 /// an image has alpha. An image keeps its own transparency: the background
-/// only fills what no image covers. The output carries the images' ICC
-/// profile when all of them carry the same one; otherwise none, and their
-/// colors are taken as sRGB, unconverted.
+/// only fills what no image covers. When every image carries the same ICC
+/// profile, or none does, the output carries it and the colors as they
+/// are. Otherwise each image is converted to sRGB from its profile (none
+/// is sRGB), as the viewer shows it, and the output carries an sRGB
+/// profile.
 pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decoded> {
     let sizes: Vec<_> = images
         .iter()
@@ -290,8 +294,11 @@ pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decod
     let icc_profile = if same_profile {
         images[0].icc_profile.take()
     } else {
-        None
+        // moxcms writes its own sRGB profile; without one, the output
+        // would be taken as sRGB all the same.
+        ColorProfile::new_srgb().encode().ok()
     };
+    let to_srgb = !same_profile;
     let alpha = options.background == Background::Transparent
         || images
             .iter()
@@ -302,6 +309,7 @@ pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decod
             &plan,
             Rgb([red, green, blue]),
             options.filter,
+            to_srgb,
             |image| DynamicImage::ImageRgb8(image.into_rgb8()),
         )?),
         background => {
@@ -309,9 +317,14 @@ pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decod
                 Background::Color([red, green, blue]) => Rgba([red, green, blue, u8::MAX]),
                 Background::Transparent => Rgba([0; 4]),
             };
-            DynamicImage::ImageRgba8(compose(images, &plan, fill, options.filter, |image| {
-                DynamicImage::ImageRgba8(image.into_rgba8())
-            })?)
+            DynamicImage::ImageRgba8(compose(
+                images,
+                &plan,
+                fill,
+                options.filter,
+                to_srgb,
+                |image| DynamicImage::ImageRgba8(image.into_rgba8()),
+            )?)
         }
     };
     Ok(Decoded { image, icc_profile })
@@ -319,22 +332,31 @@ pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decod
 
 /// Fills a canvas of `plan`'s size with `fill`, then copies each image
 /// over its placement, after `convert` turns it into `P` pixels (converting
-/// before scaling keeps the resizer on its fast 8-bit paths).
+/// before scaling keeps the resizer on its fast 8-bit paths) and, with
+/// `to_srgb`, converting its colors to sRGB from its profile on the way
+/// into the canvas (after scaling, which leaves fewer pixels to convert).
 fn compose<P>(
     images: Vec<Decoded>,
     plan: &Plan,
     fill: P,
     filter: Filter,
+    to_srgb: bool,
     convert: impl Fn(DynamicImage) -> DynamicImage,
 ) -> Result<ImageBuffer<P, Vec<u8>>>
 where
     P: Pixel<Subpixel = u8>,
 {
     let channels = usize::from(P::CHANNEL_COUNT);
+    let colors = if channels == 4 {
+        ToSrgb::new
+    } else {
+        ToSrgb::rgb
+    };
     let stride = plan.width as usize * channels;
     let mut canvas = ImageBuffer::from_pixel(plan.width, plan.height, fill);
     let bytes: &mut [u8] = &mut canvas;
     for (decoded, place) in images.into_iter().zip(&plan.placements) {
+        let colors = colors(decoded.icc_profile.as_deref().filter(|_| to_srgb));
         let mut image = convert(decoded.image);
         if (image.width(), image.height()) != (place.width, place.height) {
             let resize = Op::Resize {
@@ -350,7 +372,7 @@ where
             .chunks_mut(stride)
             .zip(image.as_bytes().chunks_exact(row))
         {
-            target[..row].copy_from_slice(source);
+            colors.convert_into(source, &mut target[..row]);
         }
     }
     Ok(canvas)
@@ -871,23 +893,130 @@ mod tests {
 
     #[test]
     fn a_profile_is_kept_only_when_every_image_carries_it() {
-        const P3: &[u8] = b"display p3";
-        const ADOBE: &[u8] = b"adobe rgb";
+        let p3 = ColorProfile::new_display_p3().encode().unwrap();
+        let adobe = ColorProfile::new_adobe_rgb().encode().unwrap();
+        let srgb = ColorProfile::new_srgb().encode().unwrap();
+        let (p3, adobe, srgb) = (p3.as_slice(), adobe.as_slice(), srgb.as_slice());
         let tagged = |profile: Option<&[u8]>| Decoded {
             icc_profile: profile.map(<[u8]>::to_vec),
             ..solid(2, 2, [50, 60, 70])
         };
         let row = options(Layout::Horizontal, Align::Start, false);
         for (profiles, kept) in [
-            (vec![Some(P3), Some(P3), Some(P3)], Some(P3)),
-            (vec![Some(P3), Some(P3), Some(ADOBE)], None),
-            (vec![Some(P3), None], None),
-            (vec![None, Some(P3)], None),
+            (vec![Some(p3), Some(p3), Some(p3)], Some(p3)),
             (vec![None, None], None),
+            (vec![Some(p3), Some(p3), Some(adobe)], Some(srgb)),
+            (vec![Some(p3), None], Some(srgb)),
+            (vec![None, Some(p3)], Some(srgb)),
         ] {
             let images = profiles.iter().map(|&profile| tagged(profile)).collect();
             let result = stitch(images, &row).unwrap();
             assert_eq!(result.icc_profile.as_deref(), kept, "{profiles:?}");
+            if kept != Some(srgb) {
+                // Kept with its profile, each image keeps its values too.
+                let unchanged = |pixel: &Rgb<u8>| pixel.0 == [50, 60, 70] || pixel.0 == [255; 3];
+                let image = result.image.as_rgb8().unwrap();
+                assert!(image.pixels().all(unchanged), "{profiles:?}");
+            }
+        }
+    }
+
+    /// 8-bit RGB `pixels` in Display P3 converted to sRGB in floating
+    /// point: what the 8-bit conversion is held to.
+    fn p3_to_srgb(pixels: &[u8]) -> Vec<u8> {
+        let transform = ColorProfile::new_display_p3()
+            .create_transform_f32(
+                moxcms::Layout::Rgb,
+                &ColorProfile::new_srgb(),
+                moxcms::Layout::Rgb,
+                moxcms::TransformOptions::default(),
+            )
+            .unwrap();
+        let source: Vec<f32> = pixels
+            .iter()
+            .map(|&value| f32::from(value) / 255.0)
+            .collect();
+        let mut converted = vec![0.0; source.len()];
+        transform.transform(&source, &mut converted).unwrap();
+        converted
+            .iter()
+            .map(|&value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect()
+    }
+
+    /// Whether `a` and `b` differ by at most one level in every sample.
+    fn within_a_level(a: &[u8], b: &[u8]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1)
+    }
+
+    #[test]
+    fn images_in_different_profiles_meet_in_srgb() {
+        let p3 = ColorProfile::new_display_p3().encode().unwrap();
+        let ramp = RgbImage::from_fn(6, 4, |x, y| {
+            let (x, y) = (x as u8, y as u8);
+            Rgb([20 + 40 * x, 10 + 60 * y, 200 - 30 * x])
+        });
+        let expected = RgbImage::from_raw(6, 4, p3_to_srgb(&ramp)).unwrap();
+        assert!(
+            !within_a_level(&expected, &ramp),
+            "the conversion moves these colors"
+        );
+        let rgb = DynamicImage::ImageRgb8(ramp);
+        let mut glass = rgb.to_rgba8();
+        for (x, _, pixel) in glass.enumerate_pixels_mut() {
+            pixel[3] = x as u8 * 50;
+        }
+        let row = StitchOptions {
+            spacing: 0,
+            padding: 0,
+            ..options(Layout::Horizontal, Align::Start, false)
+        };
+        let in_color = Background::Color([9, 9, 9]);
+        for (image, background) in [
+            (rgb.clone(), in_color),
+            (rgb.clone(), Background::Transparent),
+            (rgb.to_rgb16().into(), in_color),
+            (glass.into(), in_color),
+        ] {
+            let case = format!("{:?} on {background}", image.color());
+            let alpha = image.to_rgba8();
+            let images = vec![
+                Decoded {
+                    image,
+                    icc_profile: Some(p3.clone()),
+                },
+                solid(2, 4, [50, 60, 70]),
+            ];
+            let result = stitch(images, &StitchOptions { background, ..row }).unwrap();
+            let stitched = result.image.to_rgba8();
+            for (x, y, pixel) in stitched.view(0, 0, 6, 4).pixels() {
+                let [red, green, blue] = expected.get_pixel(x, y).0;
+                let wanted = [red, green, blue, alpha.get_pixel(x, y)[3]];
+                assert!(
+                    within_a_level(&pixel.0, &wanted),
+                    "{case}: {pixel:?} at {x}, {y}, not {wanted:?}"
+                );
+            }
+            // An image without a profile is in sRGB already.
+            assert!(
+                stitched
+                    .view(6, 0, 2, 4)
+                    .pixels()
+                    .all(|(_, _, pixel)| pixel.0 == [50, 60, 70, 255]),
+                "{case}"
+            );
+
+            // The output says it is in sRGB, in a profile picos keeps and
+            // names, and its colors are shown as they are.
+            let profile = result.icc_profile.unwrap();
+            assert!(crate::icc::describes_rgb(&profile));
+            assert_eq!(
+                crate::icc::profile_description(&profile).as_deref(),
+                Some("sRGB IEC61966-2.1")
+            );
+            let mut shown = expected.clone().into_raw();
+            ToSrgb::rgb(Some(&profile)).convert(&mut shown);
+            assert!(within_a_level(&shown, &expected), "{case}");
         }
     }
 }
