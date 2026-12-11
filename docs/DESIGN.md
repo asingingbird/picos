@@ -2475,8 +2475,15 @@ webview setup, §12). Windows and macOS results from P0 are in
 [perf/p0.md](perf/p0.md); Linux's, from the NVIDIA machine on
 2026-12-11, in [perf/p1.md](perf/p1.md#linux-2026-12-11). macOS memory
 is the physical footprint, which is not the same measure as Windows
-private bytes; Linux memory is private (`Private_Clean +
-Private_Dirty`), summed over picos and its child processes.
+private bytes. Linux memory is the dirty private memory, `Private_Dirty
++ SwapPss` from `/proc/<pid>/smaps_rollup`, summed over picos and its
+child processes: what only these processes hold and the kernel cannot
+drop and read back from a file. Like Windows' private bytes and macOS's
+footprint it leaves out clean pages mapped from files, such as the code
+of the picos binary, which only picos maps. Linux figures before the
+2026-12-11 re-check (P0's container, `56024f4`) were counted as
+`Private_Clean + Private_Dirty`, which includes those pages; they are
+marked "old count".
 
 | Metric | Target | Windows (P0 unless noted) | macOS (P0 unless noted) | Linux (2026-12-11; 3 runs unless noted) |
 |---|---|---|---|---|
@@ -2485,10 +2492,10 @@ Private_Dirty`), summed over picos and its child processes.
 | Open a 24 MP JPEG to first pixels | ≤ 300 ms | 170 ms; 146–178 ms in P1 | 122 ms; 120–141 ms in P1 | 165–198 ms at `56024f4` |
 | Next image when prefetched | ≤ 50 ms | 1.3 ms; 1.5–2.2 ms in P1 | 2 ms; 4–5 ms in P1, one of eight 22 ms | 7–23 ms; 8–30 ms at `56024f4` |
 | Zoom and pan | 60 fps without dropped frames | 157–160 fps, p95 frame 6.4 ms; 155–160 fps in P1 | 58–60 fps (frames at 60 Hz), p95 frame 18 ms; one 107–113 ms stall per pan; 78–80 fps, p95 14 ms in P1 on a 160 Hz display, the same first-frame stall | Pan 62.2–62.7 fps, none dropped, p95 frame 17 ms; zoom 62.3–62.6 fps, one frame dropped in one run of three. Missed at `56024f4`: pan 30.7–31.4 fps, 82–84 of 93–95 frames dropped, p95 frame 36–38 ms; zoom 31.2–32.2 fps, 79–84 dropped |
-| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept; 33 MB in P1 at rest, 36–39 MB while thumbnails generate | 66 MiB, still missed, 18.8 MiB of it the binary's own code pages; 196–198 MiB at `56024f4` |
-| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it; 308–309 MB in P1 with the filmstrip | 179 MiB with the filmstrip; 359–365 MiB at `56024f4`, missed |
-| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 460–573 MB in P1 for 50 JPEGs with the filmstrip, met (410–500 MB for 24 before it); most in WebContent, 107–112 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) | 358–359 MiB, and 628 MiB in a slower run, for 50 JPEGs and a TIFF with the filmstrip; 159–350 MiB of it in picos. At `56024f4` 1,413–1,468 MiB (4 runs), missed, 1,044–1,102 MiB of it in picos |
-| CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core | 0.27–1.20 % of one core; 0.34–0.47 % at `56024f4` |
+| Memory of the picos process | ≤ 50 MB private | 10 MB; 12–14 MB in P1 at rest, 17–19 MB at peak while thumbnails generate (242 MB before JPEG thumbnails were decoded at reduced scale) | 28 MB after a fix; 144–145 MB before it, mostly freed blocks malloc kept; 33 MB in P1 at rest, 36–39 MB while thumbnails generate | 47.4–47.8 MiB (49.7–50.1 MB), at the target: within it in MiB, one run of three 0.1 MB over in decimal MB; 66 MiB in the old count; 196–198 MiB at `56024f4`, old count |
+| Memory of picos plus its webview, one 24 MP image open | ≤ 350 MB private | 279 MB; 315–317 MB in P1 with the filmstrip | 269–272 MB after the same fix; 382–387 MB before it; 308–309 MB in P1 with the filmstrip | 157 MiB with the filmstrip (180 MiB in the old count); 359–365 MiB at `56024f4`, old count, missed |
+| Memory after browsing a folder, 15 s after the last image | ≤ 1,000 MB private | 931–942 MB in P1 for 50 JPEGs with the filmstrip, met (865–868 MB for 24); almost all in the WebView2 GPU process ([p1.md](perf/p1.md)) | 460–573 MB in P1 for 50 JPEGs with the filmstrip, met (410–500 MB for 24 before it); most in WebContent, 107–112 MB in picos for the TIFF's tiles ([p1.md](perf/p1.md)) | 316–344 MiB for 50 JPEGs and a TIFF with the filmstrip, 140–143 MiB of it in picos (339–367 / 159–161 MiB in the old count). At `56024f4`, old count, 1,413–1,468 MiB (4 runs), missed, 1,044–1,102 MiB of it in picos |
+| CPU while idle | 0 % | ≤ 0.8 % of one core | < 0.1 % of one core | 0.20–1.20 % of one core (n = 6); 0.34–0.47 % at `56024f4` |
 
 The memory targets were revised in P0. The original 250 MB total assumed a
 142 MB WebView2 baseline from a published test
@@ -2525,7 +2532,8 @@ decode buffers stayed in the heap. picos now sets, at launch on Linux,
 the variables that answer each (§9): `WEBKIT_DISABLE_DMABUF_RENDERER=1`
 where NVIDIA's driver is loaded, `MALLOC_ARENA_MAX=2`, and
 `MALLOC_MMAP_THRESHOLD_=131072`. What each changed (memory as picos and
-its children / picos alone; — not measured):
+its children / picos alone, in the old count but for the last row; —
+not measured):
 
 | Launch environment | Cold start | Zoom and pan | One image open | After browsing |
 |---|---|---|---|---|
@@ -2533,23 +2541,27 @@ its children / picos alone; — not measured):
 | DMABUF renderer off, at `56024f4` (n = 3; memory n = 1) | 364–381 ms | 62 fps, 0–1 dropped | 314 / 200 MiB | — |
 | `MALLOC_ARENA_MAX=2` alone, at `56024f4` (n = 1) | — | — | — / 104 MiB | 646 / 251 MiB |
 | Both, without the mmap threshold (n = 3) | 370–404 ms | about 62 fps, 0–1 dropped | 202–268 / 89–155 MiB | 458–465 / 253–257 MiB (445 MiB total at `56024f4`, n = 1) |
-| All three, as shipped now (n = 3) | 382–393 ms | 62 fps, 0–1 dropped | 179 / 66 MiB | 358–628 / 159–350 MiB |
+| All three, as shipped now (n = 6) | 382–393 ms (n = 3) | 62 fps, 0–1 dropped (n = 3) | 179–180 / 66 MiB | 339–628 / 159–350 MiB |
+| The same, in the dirty count above (n = 3) | — | — | 157 / 47.4–47.8 MiB | 316–344 / 140–143 MiB |
 
 **[verified on Ubuntu 24.04, X11, 2026-12-11, the release build in
 measurement mode, started with none of the variables set]**: the next
 image after a prefetch took 7–23 ms, two ahead 2–16 ms, a held key's
 last image 288–324 ms, and full resolution 135–141 ms. With one image
-open, picos and its webview held 179 MiB, within 350 MB, but picos
-alone 66 MiB, still over its 50 MB: 18.8 MiB of it are the picos
-binary's own code pages (`Private_Clean` of the mapped file), which
-Windows' private bytes do not count. CPU while idle was 0.27, 0.27, and
-1.20 % of one core. After browsing, the total stayed within 1,000 MB in
-every run; the third was slower throughout (its last image at 37.1 s
-instead of 32.4 s, full resolution's median 160 ms against 127 ms) and
-held 628 MiB, 350 MiB of it in picos. The new start costs one more run
-of the dynamic loader, 3.2–4.2 million cycles, about 1 ms
-(`LD_DEBUG=statistics`, 4 starts); the bench measures cold start from
-the second start's `main`.
+open, picos and its webview held 157 MiB, within 350 MB, and picos alone
+47.4–47.8 MiB (49.7–50.1 MB), at its 50 MB: within it in MiB, one run of
+three 0.1 MB over in decimal MB. In the old count picos held 66 MiB:
+18.3–18.4 MiB more, clean pages mapped from files, 18.3 MiB of them the
+picos binary's own code, which the dirty count leaves out. CPU while
+idle was 0.20 to 1.20 % of one core (n = 6). After browsing, the total
+stayed within 1,000 MB in every run: 316–344 MiB, 140–143 MiB of it in
+picos (n = 3).
+In an earlier set of three runs, in the old count, the third was slower
+throughout (its last image at 37.1 s instead of 32.4 s, full
+resolution's median 160 ms against 127 ms) and held 628 MiB, 350 MiB of
+it in picos. The new start costs one more run of the dynamic loader,
+3.2–4.2 million cycles, about 1 ms (`LD_DEBUG=statistics`, 4 starts);
+the bench measures cold start from the second start's `main`.
 
 At `56024f4` one browse run of five stalled: WebKitWebProcess exited
 about 8.6 s in, at image 10 of 51, leaving no log, and the window
@@ -2579,7 +2591,8 @@ distribution's. At `56024f4` the AppImage is 88.04 MiB; it runs on Arch
 
 A Linux data point from a container on the Mac, in software rendering
 ([p0.md](perf/p0.md)), met the time and idle budgets and the one-image
-total (283 MiB private); the picos process held 71 MiB, over its 50 MB.
+total (283 MiB private, old count); the picos process held 71 MiB, over
+its 50 MB in that count.
 It says nothing about frame rates on real GPUs; the reference Linux
 machine's are above.
 

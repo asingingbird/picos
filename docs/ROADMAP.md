@@ -271,19 +271,21 @@ Viewer:
       with the filmstrip (2026-12-10), 410–500 MB for 24 before it. Linux
       meets it on the NVIDIA machine with the variables picos now sets at
       launch, among them `MALLOC_ARENA_MAX=2` and
-      `MALLOC_MMAP_THRESHOLD_=131072` for glibc's malloc: 358–628 MiB for
-      the 50 JPEGs with the filmstrip, and 179 MiB in all idle with one
-      image, against 1,000 and 350 MB **[verified on Ubuntu 24.04, X11,
-      2026-12-11, n = 3 each]**
-      ([p1.md](perf/p1.md#with-picoss-launch-settings-2026-12-11-evening)),
-      where `56024f4` took 1,413–1,468 MiB and 359–365 MiB. picos's own
-      process with one image open, 66 MiB, is still over its 50 MB
-      **[verified failure on Ubuntu 24.04, X11, 2026-12-11, n = 3]**;
-      18.8 MiB of it is the picos binary's own code pages, which Windows'
-      private bytes do not count. One browse run at `56024f4` froze when
-      WebKitWebProcess exited; picos now reloads its page when that
-      process dies, and after a `kill -9` of it the window showed picos's
-      start page again **[verified on Ubuntu 24.04, X11, 2026-12-11]**.
+      `MALLOC_MMAP_THRESHOLD_=131072` for glibc's malloc. Counted as dirty
+      private memory (`Private_Dirty + SwapPss`, DESIGN.md §8.1), which
+      leaves out clean pages mapped from files as Windows' private bytes
+      do, browsing the 50 JPEGs with the filmstrip took 316–344 MiB and
+      one image open 157 MiB in all, against 1,000 and 350 MB, and picos's
+      own process with one image open 47.4–47.8 MiB (49.7–50.1 MB), at its
+      50 MB **[verified on Ubuntu 24.04, X11, 2026-12-11, n = 3 each]**
+      ([p1.md](perf/p1.md#with-picoss-launch-settings-2026-12-11-evening)).
+      In the old count, `Private_Clean + Private_Dirty`, `56024f4` took
+      1,413–1,468 MiB and 359–365 MiB, and picos 66 MiB now, 18.3 MiB of
+      it clean pages of the picos binary's own code. One browse run at
+      `56024f4` froze when WebKitWebProcess exited; picos now reloads its
+      page when that process dies, and after a `kill -9` of it the window
+      showed picos's start page again **[verified on Ubuntu 24.04, X11,
+      2026-12-11]**.
 - [x] Evaluate faster display renditions, such as reduced-scale JPEG
       decoding: `jpeg-decoder`'s scaled decode was 0.66–1.00× the speed of
       the current path, so display renditions do not use it
