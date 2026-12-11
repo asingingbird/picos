@@ -10,6 +10,7 @@ mod commands;
 mod edits;
 mod export;
 mod files;
+mod hotkey;
 #[cfg(target_os = "macos")]
 mod menu;
 #[cfg(target_os = "macos")]
@@ -106,6 +107,7 @@ fn main() {
             capture::show_overlay,
             capture::finish_capture,
             capture::cancel_capture,
+            hotkey::set_screenshot_shortcut,
             color::color_sample,
             color::color_palette,
             color::color_export_strip,
@@ -163,6 +165,7 @@ fn main() {
                 profile.cache.join("thumbnails"),
             ));
             app.manage(capture::Captures::new(&profile));
+            app.manage(hotkey::Registered::default());
             app.manage(pin::Pins::new(&profile));
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {

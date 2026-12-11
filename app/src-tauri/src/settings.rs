@@ -29,6 +29,9 @@ const UI_SCALE_MAX: f64 = 1.3;
 const SLIDESHOW_SECONDS_MIN: u32 = 2;
 const SLIDESHOW_SECONDS_MAX: u32 = 60;
 
+/// The screenshot delays offered, in seconds; 0 is none.
+const SCREENSHOT_DELAYS: [u32; 4] = [0, 3, 5, 10];
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Theme {
@@ -91,6 +94,10 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, Option<String>>,
     /// The title bar's buttons; `None` shows the default ones.
     pub title_bar: Option<TitleBar>,
+    /// Whether Take Screenshot's chord works system-wide while picos runs.
+    pub global_screenshot_shortcut: bool,
+    /// Seconds Take Screenshot waits inside picos: 0, 3, 5, or 10.
+    pub screenshot_delay: u32,
 }
 
 impl Default for Settings {
@@ -106,6 +113,8 @@ impl Default for Settings {
             inspector: false,
             shortcuts: BTreeMap::new(),
             title_bar: None,
+            global_screenshot_shortcut: true,
+            screenshot_delay: 0,
         }
     }
 }
@@ -135,6 +144,12 @@ impl Settings {
                 .and_then(Value::as_object)
                 .map_or(defaults.shortcuts, shortcut_overrides),
             title_bar: fields.get("titleBar").and_then(title_bar),
+            global_screenshot_shortcut: parse(fields.get("globalScreenshotShortcut"))
+                .unwrap_or(defaults.global_screenshot_shortcut),
+            screenshot_delay: fields
+                .get("screenshotDelay")
+                .and_then(Value::as_f64)
+                .map_or(defaults.screenshot_delay, nearest_screenshot_delay),
         }
     }
 }
@@ -165,6 +180,18 @@ fn clamp_slideshow_seconds(value: f64) -> u32 {
     let max = f64::from(SLIDESHOW_SECONDS_MAX);
     // The clamp keeps the value inside `u32`, so the cast is exact.
     value.round().clamp(min, max) as u32
+}
+
+/// The offered screenshot delay nearest `value`, the shorter on a tie.
+fn nearest_screenshot_delay(value: f64) -> u32 {
+    SCREENSHOT_DELAYS
+        .into_iter()
+        .min_by(|a, b| {
+            (f64::from(*a) - value)
+                .abs()
+                .total_cmp(&(f64::from(*b) - value).abs())
+        })
+        .unwrap_or_default()
 }
 
 /// Keeps the overrides whose value is a chord string or `null`.
@@ -303,6 +330,8 @@ mod tests {
                 "inspector": false,
                 "shortcuts": {},
                 "titleBar": null,
+                "globalScreenshotShortcut": true,
+                "screenshotDelay": 0,
             })
         );
     }
@@ -333,6 +362,8 @@ mod tests {
             "inspector": true,
             "shortcuts": { "next": "ArrowRight", "rotate": null, "zoom": 5 },
             "titleBar": { "leading": ["open", 3, "copyImage"], "trailing": ["copyImage", "info"] },
+            "globalScreenshotShortcut": "off",
+            "screenshotDelay": 4,
         }));
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.accent, Accent::Blue);
@@ -356,14 +387,26 @@ mod tests {
                 trailing: vec!["info".to_owned()],
             })
         );
+        assert!(settings.global_screenshot_shortcut);
+        // Halfway between two delays: the shorter.
+        assert_eq!(settings.screenshot_delay, 3);
 
         let low = from_json(
-            json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [], "titleBar": ["trash"] }),
+            json!({ "uiScale": 0.2, "slideshowSeconds": -5, "shortcuts": [], "titleBar": ["trash"], "screenshotDelay": -5 }),
         );
         assert_eq!(low.ui_scale, 0.9);
         assert_eq!(low.slideshow_seconds, 2);
         assert!(low.shortcuts.is_empty());
         assert_eq!(low.title_bar, None);
+        assert_eq!(low.screenshot_delay, 0);
+        assert_eq!(
+            from_json(json!({ "screenshotDelay": 600 })).screenshot_delay,
+            10
+        );
+        assert_eq!(
+            from_json(json!({ "screenshotDelay": 7.6 })).screenshot_delay,
+            10
+        );
         assert_eq!(from_json(json!({ "uiScale": 1.04 })).ui_scale, 1.0);
         assert_eq!(
             from_json(json!({ "slideshowSeconds": 7.6 })).slideshow_seconds,
@@ -414,6 +457,8 @@ mod tests {
                 leading: vec!["pin".to_owned()],
                 trailing: Vec::new(),
             }),
+            global_screenshot_shortcut: false,
+            screenshot_delay: 5,
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load(), settings);

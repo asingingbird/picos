@@ -118,6 +118,10 @@ export interface Settings {
   shortcuts: Record<string, string | null>;
   /** The title bar's buttons by action ID on each side of the title, in order; null shows the default ones (`lib/title-bar.ts`). */
   titleBar: { leading: string[]; trailing: string[] } | null;
+  /** Whether Take Screenshot's chord works system-wide while picos runs (`hotkey.rs`). */
+  globalScreenshotShortcut: boolean;
+  /** Seconds Take Screenshot waits when started inside picos: 0, 3, 5, or 10. */
+  screenshotDelay: number;
 }
 
 export interface RecentFile {
@@ -401,15 +405,22 @@ export const api = {
     invoke<void>('export_image', { id, path, options }),
   /** Writes the edited version `id` over its file, in the file's format; `unsupportedFormat` when picos does not write it. */
   saveImage: (id: number) => invoke<void>('save_image', { id }),
-  /** Captures every monitor and covers each with an overlay window (DESIGN.md §6.5), to save a screenshot, scan for codes, or pick a color. */
-  startCapture: (purpose: CapturePurpose) => invoke<void>('start_capture', { purpose }),
+  /**
+   * Captures every monitor, picos included, and covers each with an overlay window (DESIGN.md §6.5), to save a
+   * screenshot, scan for codes, or pick a color; after `delay` seconds, told by `CAPTURE_COUNTDOWN`.
+   */
+  startCapture: (purpose: CapturePurpose, delay = 0) => invoke<void>('start_capture', { purpose, delay }),
   /** What the overlay window calling it shows. */
   captureOverlay: () => invoke<CaptureOverlay>('capture_overlay'),
   /** Shows the overlay window calling it, once its frame is on screen. */
   showOverlay: () => invoke<void>('show_overlay'),
   /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED`, `CAPTURE_SCANNED`, or `CAPTURE_PICKED` follows. */
   finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
+  /** Ends the capture, or the delay before it, without a screenshot. */
   cancelCapture: () => invoke<void>('cancel_capture'),
+  /** Registers `chord` as the system-wide screenshot shortcut in place of the one before; null for none. */
+  setScreenshotShortcut: (chord: string | null) =>
+    invoke<ScreenshotShortcutStatus>('set_screenshot_shortcut', { chord }),
   /** The color of pixel `x`, `y` of the image `id` as it shows, in sRGB as the viewer shows it (DESIGN.md §6.10); null outside it. */
   colorSample: (id: number, x: number, y: number) => invoke<PickedColor | null>('color_sample', { id, x, y }),
   /** The image `id` as it shows reduced to `count` colors (5 to 12) by median cut, most-covering first; fewer when it has fewer. */
@@ -839,6 +850,24 @@ export const CAPTURE_SCANNED = 'capture-scanned';
 
 /** Event from `capture.rs`, with the color of the screen pixel picked (`PickedColor`). */
 export const CAPTURE_PICKED = 'capture-picked';
+
+/** Event from `capture.rs`, with the seconds left of the screenshot delay; 0 when it is over. */
+export const CAPTURE_COUNTDOWN = 'capture-countdown';
+
+/** Event from `capture.rs`, with why a screenshot the system-wide shortcut asked for failed (`CommandError`). */
+export const CAPTURE_FAILED = 'capture-failed';
+
+/**
+ * Event from `hotkey.rs`: the system-wide screenshot shortcut was pressed while the main window had the keyboard,
+ * which the OS gave to the shortcut instead of the page.
+ */
+export const SCREENSHOT_SHORTCUT = 'screenshot-shortcut';
+
+/**
+ * What became of the system-wide screenshot shortcut (`hotkey::Status`): registered, none asked for, held by another
+ * app, a chord picos keeps to itself, or a system without global shortcuts (Wayland).
+ */
+export type ScreenshotShortcutStatus = 'on' | 'off' | 'taken' | 'unsuitable' | 'unavailable';
 
 /** A picked color (`color::PickedColor`) in the forms the color card copies. */
 export interface PickedColor {

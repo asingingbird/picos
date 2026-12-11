@@ -11,6 +11,8 @@
   import AboutSheet from './features/about/AboutSheet.svelte';
   import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
+  import { screenshotShortcut } from './features/capture/screenshot-shortcut.svelte';
+  import ScreenshotCountdown from './features/capture/ScreenshotCountdown.svelte';
   import ColorCard from './features/color/ColorCard.svelte';
   import PaletteSheet from './features/color/PaletteSheet.svelte';
   import { otherIndex } from './features/compare/compare';
@@ -63,12 +65,15 @@
   import {
     ABOUT_REQUESTED,
     api,
+    CAPTURE_COUNTDOWN,
+    CAPTURE_FAILED,
     CAPTURE_PICKED,
     CAPTURE_SAVED,
     CAPTURE_SCANNED,
     errorKind,
     OPEN_REQUESTED,
     PINS_CHANGED,
+    SCREENSHOT_SHORTCUT,
     type AvailableUpdate,
     type CapturePurpose,
     type EditOp,
@@ -87,7 +92,9 @@
     ACTIONS,
     actionSpec,
     actionFor,
+    bindings,
     chordFromEvent,
+    chordKeyInit,
     chordLabel,
     shortcutLabel,
     type ActionId,
@@ -112,6 +119,8 @@
   let confirmingTrash = $state(false);
   /** The alert saying that macOS has not given picos the screen (DESIGN.md §6.5). */
   let captureDenied = $state(false);
+  /** Seconds left of the screenshot delay (DESIGN.md §6.5); null when none is counting down. */
+  let countdown = $state<number | null>(null);
   let exporting = $state(false);
   let stitching = $state(false);
   /** The Customize Title Bar sheet (DESIGN.md §7.2). */
@@ -190,6 +199,12 @@
   });
 
   const overrides = $derived(settings.value.shortcuts);
+
+  /** The chord the system-wide screenshot shortcut registers (DESIGN.md §6.5): Take Screenshot's, while it is on. */
+  const globalScreenshotChord = $derived(
+    settings.loaded && settings.value.globalScreenshotShortcut ? (bindings('screenshot', overrides)[0] ?? null) : null,
+  );
+  $effect(() => screenshotShortcut.set(globalScreenshotChord));
 
   /** The title bar's buttons, as the user arranged them (DESIGN.md §7.2). */
   const bar = $derived(barLayout(settings.value.titleBar, (id) => ACTIONS.some((action) => action.id === id)));
@@ -421,7 +436,7 @@
         scrubbing = true;
         return;
       case 'screenshot':
-        return void startCapture('screenshot');
+        return void startCapture('screenshot', settings.value.screenshotDelay);
       case 'scanScreenQr':
         return void startCapture('scanQr');
       case 'scanQr':
@@ -784,14 +799,30 @@
     if (path) await openFrom(path, true);
   }
 
-  /** Hides picos, captures every monitor, and lets the user choose an area: to keep, or to read codes from. */
-  async function startCapture(purpose: CapturePurpose): Promise<void> {
+  /**
+   * Captures every monitor, picos included, after `delay` seconds, and lets the user choose an area: to keep, or to
+   * read codes or a color from.
+   */
+  async function startCapture(purpose: CapturePurpose, delay = 0): Promise<void> {
+    // The palette or the ⋯ menu that started it leaves the screen first.
+    await nextFrame();
+    await nextFrame();
     try {
-      await api.startCapture(purpose);
+      await api.startCapture(purpose, delay);
     } catch (error) {
-      if (isMac && errorKind(error) === 'capture') captureDenied = true;
-      else showToast(t('toast.captureFailed'));
+      captureFailed(error);
     }
+  }
+
+  /** Says why the screen could not be captured: on macOS, the Screen Recording alert when that is why. */
+  function captureFailed(error: unknown): void {
+    if (isMac && errorKind(error) === 'capture') captureDenied = true;
+    else showToast(t('toast.captureFailed'));
+  }
+
+  function cancelCountdown(): void {
+    countdown = null;
+    void api.cancelCapture();
   }
 
   /** Lists the codes a scan found (DESIGN.md §6.6), or says with `none` that there were none. */
@@ -1019,6 +1050,12 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
+    // Esc stops the screenshot delay before anything else.
+    if (countdown !== null && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      cancelCountdown();
+      return;
+    }
     if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || confirmingSave || exporting) {
       return;
     }
@@ -1145,6 +1182,15 @@
     const unlistenCapture = listen<string>(CAPTURE_SAVED, ({ payload }) => void annotateCapture(payload));
     const unlistenScan = listen<QrFound[]>(CAPTURE_SCANNED, ({ payload }) => showScan(payload, 'qr.noneOnScreen'));
     const unlistenPicked = listen<PickedColor>(CAPTURE_PICKED, ({ payload }) => (colorCard = { color: payload }));
+    const unlistenCountdown = listen<number>(CAPTURE_COUNTDOWN, ({ payload }) => (countdown = payload > 0 ? payload : null));
+    const unlistenFailed = listen<unknown>(CAPTURE_FAILED, ({ payload }) => captureFailed(payload));
+    // With picos in front, the OS gives a press of the system-wide screenshot shortcut to it, not to the page; the
+    // page gets the key press back, so it acts as picos's own shortcut, delay included.
+    const unlistenShortcut = listen(SCREENSHOT_SHORTCUT, () => {
+      const chord = bindings('screenshot', overrides)[0];
+      if (!chord) return;
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', chordKeyInit(chord)));
+    });
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
     // Pins outlive a reload of this window (Rust keeps them), so ask once.
     void api.pinsState().then((state) => (pins = state));
@@ -1201,6 +1247,9 @@
       void unlistenCapture.then((stop) => stop());
       void unlistenScan.then((stop) => stop());
       void unlistenPicked.then((stop) => stop());
+      void unlistenCountdown.then((stop) => stop());
+      void unlistenFailed.then((stop) => stop());
+      void unlistenShortcut.then((stop) => stop());
       void unlistenPins.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
     };
@@ -1342,6 +1391,10 @@
         <ImageDown size={32} strokeWidth={1.25} />
         <span>{t('viewer.dropToOpen')}</span>
       </div>
+    {/if}
+
+    {#if countdown !== null}
+      <ScreenshotCountdown seconds={countdown} oncancel={cancelCountdown} />
     {/if}
 
     <Toast />

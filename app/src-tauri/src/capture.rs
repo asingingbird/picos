@@ -1,16 +1,19 @@
-//! Screenshots (DESIGN.md §6.5). Every monitor is captured at once, before
-//! any overlay is on screen; each frozen frame is written to the cache and
-//! registered like any opened file, so its overlay window shows it through
-//! `picos://` as the viewer shows images. The overlay returns a rectangle in
-//! the frame's pixels, which is cut from the frame kept in memory. A
-//! screenshot is saved as a PNG in the Screenshots folder and the main
-//! window opens it in the annotate tool; a QR scan (§6.6) reads the codes in
-//! the rectangle and sends them to the main window, saving nothing; a color
-//! pick (§6.10) reads the one pixel clicked, converts it from the display's
-//! color profile to sRGB, and sends its color the same way.
+//! Screenshots (DESIGN.md §6.5). Every monitor is captured at once, picos's
+//! own windows included, before any overlay is on screen; each frozen frame
+//! is written to the cache and registered like any opened file, so its
+//! overlay window shows it through `picos://` as the viewer shows images.
+//! The overlay returns a rectangle in the frame's pixels, which is cut from
+//! the frame kept in memory. A screenshot is saved as a PNG in the
+//! Screenshots folder and the main window opens it in the annotate tool; a
+//! QR scan (§6.6) reads the codes in the rectangle and sends them to the
+//! main window, saving nothing; a color pick (§6.10) reads the one pixel
+//! clicked, converts it from the display's color profile to sRGB, and sends
+//! its color the same way. A screenshot taken inside picos may wait out the
+//! delay set in Settings first, counting down in the main window.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -28,12 +31,17 @@ use tauri::{
 
 use crate::color::PickedColor;
 use crate::commands::CommandError;
+use crate::pin;
 use crate::profile::Profile;
 use crate::registry::Registry;
 use crate::window::{self, MAIN};
 
 /// Overlay windows are named this, then the index of their monitor.
 pub const OVERLAY: &str = "capture-";
+
+/// The overlays' title, which no other picos window has, so a window list
+/// never offers an overlay as one of picos's windows (`offered_titles`).
+const OVERLAY_TITLE: &str = "picos capture";
 
 /// Event telling the main window a screenshot was saved, with its path.
 pub const CAPTURED: &str = "capture-saved";
@@ -44,9 +52,18 @@ pub const SCANNED: &str = "capture-scanned";
 /// Event giving the main window the color of the screen pixel picked.
 pub const PICKED: &str = "capture-picked";
 
-/// How long the main window gets to disappear before the screen is
-/// captured, so a screenshot taken from picos does not show picos.
-const HIDE_DELAY: Duration = Duration::from_millis(250);
+/// Event telling the main window the seconds left of the screenshot delay;
+/// 0 when it is over, which takes the countdown off screen.
+pub const COUNTDOWN: &str = "capture-countdown";
+
+/// Event telling the main window why a screenshot the system-wide shortcut
+/// asked for failed, with the error (`CommandError`).
+pub const FAILED: &str = "capture-failed";
+
+/// How long the main window gets to take the countdown off screen before
+/// the screen is captured, so a screenshot taken inside picos does not show
+/// it.
+const COUNTDOWN_GONE: Duration = Duration::from_millis(150);
 
 /// Where capture keeps its frames, the webview data the overlays share with
 /// the main window (WebView2 wants one environment per process), and the
@@ -55,15 +72,37 @@ pub struct Captures {
     frames: PathBuf,
     webview_data: Option<PathBuf>,
     screenshots: Option<PathBuf>,
-    session: Mutex<Option<Session>>,
+    stage: Mutex<Stage>,
 }
 
-/// One capture, from the shortcut, button, or menu to Save or Cancel.
+/// Where capture is, from a request to Save or Cancel. One request at a
+/// time: while one waits or captures, another is not started twice.
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Idle,
+    /// Counting down the screenshot delay. A message on the sender cuts it
+    /// short (the system-wide shortcut); dropping it cancels the screenshot.
+    Delay(mpsc::Sender<()>),
+    /// Capturing the screens, until the overlays open.
+    Capturing,
+    /// The overlays are open.
+    Open(Session),
+}
+
+impl Stage {
+    fn session(&self) -> Result<&Session, CommandError> {
+        match self {
+            Self::Open(session) => Ok(session),
+            _ => Err(CommandError::NoCapture),
+        }
+    }
+}
+
+/// One capture, from the overlays opening to Save or Cancel.
 struct Session {
     screens: Vec<Screen>,
     purpose: Purpose,
-    /// Whether the main window was showing, so Cancel brings it back.
-    main_was_visible: bool,
 }
 
 /// What a capture is for.
@@ -104,12 +143,12 @@ impl Captures {
             frames: profile.cache.join("captures"),
             webview_data: profile.webview.clone(),
             screenshots: profile.screenshots.clone(),
-            session: Mutex::new(None),
+            stage: Mutex::new(Stage::Idle),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Session>> {
-        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Stage> {
+        self.stage.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -147,52 +186,114 @@ pub struct Selection {
     pub height: u32,
 }
 
-/// Captures every monitor and covers each with an overlay to choose from.
-/// While a capture is open, another request brings its overlays forward.
+/// Captures every monitor and covers each with an overlay to choose from. A
+/// screenshot taken inside picos waits `delay` seconds first, counting down
+/// in the main window. While a capture is open, another request brings its
+/// overlays forward; one during the delay or the capture starts nothing.
 #[tauri::command]
 pub async fn start_capture<R: Runtime>(
     purpose: Purpose,
+    delay: u32,
     app: AppHandle<R>,
-    captures: State<'_, Captures>,
-    registry: State<'_, Registry>,
 ) -> Result<(), CommandError> {
-    if captures.lock().is_some() {
-        focus_overlays(&app);
-        return Ok(());
+    start(&app, purpose, delay).await
+}
+
+/// A screenshot of the screen as it is now, for the system-wide shortcut
+/// (`hotkey.rs`). picos may be behind other apps or on another desktop, so
+/// a failure brings the main window forward to say why.
+pub async fn take_screenshot<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = start(app, Purpose::Screenshot, 0).await
+        && let Some(main) = app.get_webview_window(MAIN)
+    {
+        bring_forward(&main);
+        let _ = app.emit_to(MAIN, FAILED, &error);
     }
-    let main = app.get_webview_window(MAIN);
-    let main_was_visible = main.as_ref().is_some_and(|main| {
-        main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false)
-    });
-    if main_was_visible && let Some(main) = &main {
-        main.hide()?;
-    }
-    let started = begin(&app, &captures, &registry, purpose, main_was_visible).await;
-    if started.is_err() {
-        // Nothing to choose from: picos comes back as it was.
-        end(&app, None);
-        if main_was_visible && let Some(main) = &main {
-            let _ = main.show();
+}
+
+async fn start<R: Runtime>(
+    app: &AppHandle<R>,
+    purpose: Purpose,
+    delay: u32,
+) -> Result<(), CommandError> {
+    let captures = app.state::<Captures>();
+    let delayed = {
+        let mut stage = captures.lock();
+        match &*stage {
+            Stage::Idle => {}
+            Stage::Open(_) => {
+                drop(stage);
+                focus_overlays(app);
+                return Ok(());
+            }
+            // The system-wide shortcut during the delay: the screen now.
+            Stage::Delay(now) if delay == 0 => {
+                let _ = now.send(());
+                return Ok(());
+            }
+            // The same key press twice (the system-wide shortcut and the
+            // page's), or a second request while one is under way.
+            Stage::Delay(_) | Stage::Capturing => return Ok(()),
         }
+        if delay == 0 {
+            *stage = Stage::Capturing;
+            None
+        } else {
+            let (now, wait) = mpsc::channel();
+            *stage = Stage::Delay(now);
+            Some(wait)
+        }
+    };
+    if let Some(wait) = delayed {
+        let counter = app.clone();
+        let waited =
+            tauri::async_runtime::spawn_blocking(move || count_down(&counter, delay, &wait))
+                .await?;
+        let mut stage = captures.lock();
+        if !waited || !matches!(*stage, Stage::Delay(_)) {
+            return Ok(());
+        }
+        *stage = Stage::Capturing;
+    }
+    let started = begin(app, &captures, purpose).await;
+    if started.is_err() {
+        // Nothing to choose from: close what opened.
+        end(app, None);
     }
     started
+}
+
+/// Counts `seconds` down in the main window, one a second, then gives it
+/// time to take the countdown off screen; false when the screenshot was
+/// cancelled. The time is kept here, not in the page: a webview that is
+/// not on screen, as when the user switches to another desktop or Space,
+/// slows its timers down.
+fn count_down<R: Runtime>(app: &AppHandle<R>, seconds: u32, signal: &mpsc::Receiver<()>) -> bool {
+    for left in (1..=seconds).rev() {
+        let _ = app.emit_to(MAIN, COUNTDOWN, left);
+        match signal.recv_timeout(Duration::from_secs(1)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(()) => break,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+    let _ = app.emit_to(MAIN, COUNTDOWN, 0);
+    !matches!(
+        signal.recv_timeout(COUNTDOWN_GONE),
+        Err(RecvTimeoutError::Disconnected)
+    )
 }
 
 async fn begin<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
-    registry: &Registry,
     purpose: Purpose,
-    main_was_visible: bool,
 ) -> Result<(), CommandError> {
+    let titles = offered_titles(app);
     let frames = captures.frames.clone();
-    let mut screens = tauri::async_runtime::spawn_blocking(move || {
-        if main_was_visible {
-            std::thread::sleep(HIDE_DELAY);
-        }
-        capture_screens(&frames)
-    })
-    .await??;
+    let mut screens =
+        tauri::async_runtime::spawn_blocking(move || capture_screens(&frames, &titles)).await??;
+    let registry = app.state::<Registry>();
     for screen in &mut screens {
         let info = picos_core::probe::probe_file(&screen.file)?;
         let modified = fs::metadata(&screen.file)
@@ -205,22 +306,33 @@ async fn begin<R: Runtime>(
         .iter()
         .map(|screen| (screen.units, screen.place))
         .collect();
-    *captures.lock() = Some(Session {
-        screens,
-        purpose,
-        main_was_visible,
-    });
+    *captures.lock() = Stage::Open(Session { screens, purpose });
     for (index, (units, place)) in places.into_iter().enumerate() {
         open_overlay(app, captures, index, units, place)?;
     }
     Ok(())
 }
 
+/// The titles of picos's own windows the overlay offers for a click like
+/// any other window: the main window and the pins. Never an overlay's,
+/// which is titled [`OVERLAY_TITLE`] so no listing can take it for one.
+fn offered_titles<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label == MAIN || label.starts_with(pin::PIN))
+        .filter_map(|(_, window)| window.title().ok())
+        .collect()
+}
+
 /// Every monitor's pixels, each also written to `frames` as a fast PNG for
-/// its overlay to show. The PNG carries the display's profile, so the
-/// overlay shows the frozen screen in the colors the screen had.
-fn capture_screens(frames: &Path) -> Result<Vec<Screen>, CommandError> {
-    let screens = picos_capture::capture(std::process::id())?;
+/// its overlay to show, with the windows on it, picos's own among them only
+/// those titled one of `titles`. The PNG carries the display's profile, so
+/// the overlay shows the frozen screen in the colors the screen had.
+fn capture_screens(frames: &Path, titles: &[String]) -> Result<Vec<Screen>, CommandError> {
+    let screens = picos_capture::capture(picos_capture::Own {
+        pid: std::process::id(),
+        titles,
+    })?;
     fs::create_dir_all(frames)?;
     screens
         .into_iter()
@@ -260,9 +372,14 @@ fn open_overlay<R: Runtime>(
 ) -> Result<(), CommandError> {
     let label = format!("{OVERLAY}{index}");
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title("picos")
+        .title(OVERLAY_TITLE)
         .decorations(false)
         .always_on_top(true)
+        // On the desktop, workspace, or Space the user is on, wherever the
+        // main window is: on macOS it joins every Space, so the one in
+        // front too; X11 window managers keep it on every workspace;
+        // Windows opens new windows on the current desktop anyway.
+        .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
@@ -279,6 +396,8 @@ fn open_overlay<R: Runtime>(
         builder = builder.data_directory(dir.clone());
     }
     let overlay = builder.build()?;
+    #[cfg(target_os = "macos")]
+    join_full_screen_spaces(&overlay)?;
     match units {
         Units::Physical => {
             overlay.set_position(PhysicalPosition::new(x, y))?;
@@ -299,6 +418,34 @@ fn open_overlay<R: Runtime>(
     Ok(())
 }
 
+/// macOS: lets the overlay into a full-screen app's Space, which a window
+/// that joins every Space does not enter on that alone
+/// (`NSWindowCollectionBehaviorFullScreenAuxiliary`). AppKit wants this on
+/// the main thread, where only the window's address goes: finding its
+/// `NSWindow` among the app's windows needs no `unsafe`.
+#[cfg(target_os = "macos")]
+fn join_full_screen_spaces<R: Runtime>(overlay: &WebviewWindow<R>) -> tauri::Result<()> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSWindow, NSWindowCollectionBehavior};
+
+    let address = overlay.ns_window()?.addr();
+    overlay.run_on_main_thread(move || {
+        let Some(main_thread) = MainThreadMarker::new() else {
+            return;
+        };
+        let windows = NSApplication::sharedApplication(main_thread).windows();
+        if let Some(window) = windows
+            .to_vec()
+            .into_iter()
+            .find(|window| std::ptr::from_ref::<NSWindow>(window).addr() == address)
+        {
+            window.setCollectionBehavior(
+                window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            );
+        }
+    })
+}
+
 /// The monitor an overlay window covers, from its label.
 fn screen_index(window: &WebviewWindow<impl Runtime>) -> Option<usize> {
     window.label().strip_prefix(OVERLAY)?.parse().ok()
@@ -310,8 +457,8 @@ pub fn capture_overlay<R: Runtime>(
     window: WebviewWindow<R>,
     captures: State<'_, Captures>,
 ) -> Result<Overlay, CommandError> {
-    let session = captures.lock();
-    let session = session.as_ref().ok_or(CommandError::NoCapture)?;
+    let stage = captures.lock();
+    let session = stage.session()?;
     let screen = screen_index(&window)
         .and_then(|index| session.screens.get(index))
         .ok_or(CommandError::NoCapture)?;
@@ -343,8 +490,8 @@ pub fn show_overlay<R: Runtime>(
     captures: State<'_, Captures>,
 ) -> Result<(), CommandError> {
     let primary = {
-        let session = captures.lock();
-        let screens = &session.as_ref().ok_or(CommandError::NoCapture)?.screens;
+        let stage = captures.lock();
+        let screens = &stage.session()?.screens;
         let index = screen_index(&window).ok_or(CommandError::NoCapture)?;
         screens.get(index).is_some_and(|screen| screen.primary)
             || (index == 0 && !screens.iter().any(|screen| screen.primary))
@@ -382,8 +529,8 @@ pub async fn finish_capture<R: Runtime>(
 ) -> Result<(), CommandError> {
     let index = screen_index(&window).ok_or(CommandError::NoCapture)?;
     let (image, icc_profile, purpose) = {
-        let session = captures.lock();
-        let session = session.as_ref().ok_or(CommandError::NoCapture)?;
+        let stage = captures.lock();
+        let session = stage.session()?;
         let screen = session.screens.get(index).ok_or(CommandError::NoCapture)?;
         (
             cut(&screen.image, selection).ok_or(CommandError::NoCapture)?,
@@ -413,7 +560,8 @@ pub async fn finish_capture<R: Runtime>(
     Ok(())
 }
 
-/// Ends the capture without a screenshot.
+/// Ends the capture, or the screenshot delay before it, without a
+/// screenshot.
 #[tauri::command]
 pub fn cancel_capture<R: Runtime>(app: AppHandle<R>) {
     end(&app, None);
@@ -488,10 +636,13 @@ fn free_name(folder: &Path, stem: &str) -> PathBuf {
         .expect("some count is free")
 }
 
-/// Closes the overlays, removes the frames, and brings the main window back
-/// with the capture's outcome, or as it was when there is none.
+/// Closes the overlays, removes the frames, and brings the main window
+/// forward with the capture's outcome; picos stays where it was when there
+/// is none. During the delay it cancels the screenshot; while the screens
+/// are captured, it only makes way for another request.
 fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
-    let Some(session) = app.state::<Captures>().lock().take() else {
+    // Leaving `Delay` drops its sender, which ends the wait.
+    let Stage::Open(session) = std::mem::take(&mut *app.state::<Captures>().lock()) else {
         return;
     };
     for (label, overlay) in app.webview_windows() {
@@ -502,20 +653,26 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
     for screen in &session.screens {
         let _ = fs::remove_file(&screen.file);
     }
+    let Some(outcome) = outcome else {
+        return;
+    };
     let Some(main) = app.get_webview_window(MAIN) else {
         return;
     };
-    if outcome.is_some() || session.main_was_visible {
-        let _ = main.unminimize();
-        let _ = main.show();
-        let _ = main.set_focus();
-    }
+    bring_forward(&main);
     let _ = match outcome {
-        Some(Outcome::Saved(path)) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
-        Some(Outcome::Scanned(found)) => app.emit_to(MAIN, SCANNED, found),
-        Some(Outcome::Picked(color)) => app.emit_to(MAIN, PICKED, color),
-        None => Ok(()),
+        Outcome::Saved(path) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
+        Outcome::Scanned(found) => app.emit_to(MAIN, SCANNED, found),
+        Outcome::Picked(color) => app.emit_to(MAIN, PICKED, color),
     };
+}
+
+/// Shows the main window in front, out of the Dock or taskbar if it was
+/// minimized.
+fn bring_forward<R: Runtime>(main: &WebviewWindow<R>) {
+    let _ = main.unminimize();
+    let _ = main.show();
+    let _ = main.set_focus();
 }
 
 #[cfg(test)]

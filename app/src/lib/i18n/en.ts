@@ -62,6 +62,8 @@ export const en = {
   'action.screenshot': 'Take Screenshot',
   'capture.hint': 'Drag to capture an area, or click a window or the screen. Esc cancels.',
   'capture.scanHint': 'Drag around a QR code or barcode, or click a window or the screen. Esc cancels.',
+  'capture.countdown': 'Screenshot in {seconds} s',
+  'capture.cancel': 'Cancel',
   'action.scanQr': 'Scan QR Code in Image',
   'action.scanScreenQr': 'Scan QR Code on Screen',
   'action.scanClipboardQr': 'Scan QR Code on Clipboard',
@@ -174,6 +176,19 @@ export const en = {
   'settings.slideshow': 'Slideshow interval',
   'settings.slideshow.detail': 'How long each image stays on screen.',
   'settings.seconds': '{seconds} s',
+  'settings.globalScreenshot': 'System-wide screenshot shortcut',
+  'settings.globalScreenshot.detail':
+    'While picos is open, {shortcut} takes a screenshot from any app or desktop, even over a full-screen app.',
+  'settings.globalScreenshot.none': 'Take Screenshot has no shortcut. Choose one in Shortcuts.',
+  'settings.globalScreenshot.taken': 'Another app uses {shortcut}, so it works only in picos. Choose another in Shortcuts.',
+  'settings.globalScreenshot.unsuitable':
+    '{shortcut} works only in picos. To use one everywhere, choose a shortcut with a modifier key other than Shift in Shortcuts.',
+  'settings.globalScreenshot.unavailable':
+    'Wayland doesn’t let apps have shortcuts that work in other apps. To capture another workspace, set a screenshot delay.',
+  'settings.screenshotDelay': 'Screenshot delay',
+  'settings.screenshotDelay.detail':
+    'Take Screenshot in picos waits this long, so you can switch to another app or desktop. Esc cancels. The system-wide shortcut captures at once.',
+  'settings.screenshotDelay.off': 'Off',
   'settings.ocr': 'Text recognition',
   'settings.ocr.installed': 'Downloaded ({size}). Runs on this computer.',
   'settings.ocr.missing': 'Not downloaded: {size} from ModelScope. Your images never leave this computer.',

@@ -53,6 +53,18 @@ describe('chordFromEvent', () => {
   });
 });
 
+describe('chordKeyInit', () => {
+  it('makes the key press chordFromEvent reads back as the chord', async () => {
+    const chords = ['Mod+Shift+X', 'Mod+Alt+C', 'Alt+5', 'Shift+R', 'Mod+Space', 'F8', '?', 'Mod++', '+'];
+    for (const platform of ['windows', 'macos'] as const) {
+      const { chordFromEvent, chordKeyInit } = await on(platform);
+      for (const chord of chords) expect(chordFromEvent(key(chordKeyInit(chord)))).toBe(chord);
+    }
+    const mac = await on('macos');
+    expect(mac.chordFromEvent(key(mac.chordKeyInit('Mod+Ctrl+F')))).toBe('Mod+Ctrl+F');
+  });
+});
+
 describe('chordLabel', () => {
   it('follows each platform’s convention', async () => {
     const windows = await on('windows');

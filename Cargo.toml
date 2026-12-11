@@ -92,6 +92,9 @@ tauri-build = "2.8"
 tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
+# The system-wide screenshot shortcut (DESIGN.md §6.5), registered from Rust
+# only: no window may call it.
+tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = "2.14.1"
 # Test builds only (the app's `e2e` feature). 2.x is the first line that
@@ -120,13 +123,20 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSProcessInfo",
 ] }
 # The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
-# only when a webview starts (DESIGN.md §7.6). Already in the tree through
-# Tauri.
+# only when a webview starts (DESIGN.md §7.6), and the collection behavior
+# that lets the capture overlays into a full-screen app's Space (§6.5).
+# Already in the tree through Tauri.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSAccessibility",
+  "NSApplication",
+  "NSResponder",
+  "NSWindow",
   "NSWorkspace",
 ] }
+# `MainThreadMarker`, which AppKit's windows need (above). Already in the
+# tree through Tauri.
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 # HEIC and HEIF through the operating system's own decoders (DESIGN.md
 # §6.1), in picos-oscodec alone: Windows Imaging Component on Windows,
 # ImageIO on macOS (with the CoreGraphics bindings above), and libheif

@@ -32,6 +32,13 @@ recorder, picos neither builds against nor loads libpipewire.
   other system windows with the apps' windows, and the Dock's covers the
   whole screen; picos offers only apps' windows (layer 0) in the capture
   overlay, as Chromium's window picker does.
+- `src/windows/impl_window.rs`: `Window::all` lists the current process's
+  windows too, as it does on macOS and X11. picos is on screen when it
+  captures and offers its own main window and pins in the capture overlay
+  (picos-capture leaves its other windows out). xcap skipped them because
+  reading their titles sends a message to the thread that owns them;
+  picos lists windows on a worker thread while its main thread runs the
+  message loop.
 
 Everything else is as published. To update xcap, copy the new release's
 `src`, `Cargo.toml`, `LICENSE`, `README.md`, and `build.rs` here and make

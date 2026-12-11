@@ -219,6 +219,29 @@ export function chordFromEvent(event: KeyboardEvent): string | null {
   return parts.join('+');
 }
 
+/**
+ * The key press `chord` stands for, which `chordFromEvent` reads back as `chord`. The OS gives a press of the
+ * system-wide screenshot shortcut to that shortcut, not to the page, even with picos in front; picos hands the page
+ * this press in its place (DESIGN.md §6.5).
+ */
+export function chordKeyInit(chord: string): KeyboardEventInit {
+  // The key itself may be `+`, as in `Mod++`.
+  const plus = chord === '+' || chord.endsWith('++');
+  const modifiers = (plus ? chord.slice(0, -1) : chord).split('+').filter(Boolean);
+  const key = plus ? '+' : (modifiers.pop() ?? '');
+  const has = (modifier: string) => modifiers.includes(modifier);
+  return {
+    key: key === 'Space' ? ' ' : key,
+    code: /^[A-Z]$/.test(key) ? `Key${key}` : /^\d$/.test(key) ? `Digit${key}` : '',
+    metaKey: isMac && has('Mod'),
+    ctrlKey: isMac ? has('Ctrl') : has('Mod'),
+    altKey: has('Alt'),
+    shiftKey: has('Shift'),
+    bubbles: true,
+    cancelable: true,
+  };
+}
+
 const MAC_KEYS: Record<string, string> = {
   Mod: '⌘',
   Ctrl: '⌃',

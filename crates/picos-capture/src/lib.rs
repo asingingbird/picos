@@ -1,6 +1,6 @@
 //! Screen capture for picos (DESIGN.md §6.5): every monitor at the same
-//! moment, before anything of picos's own is on screen, and the windows
-//! on each, so the capture overlay can offer them for a click.
+//! moment, before any capture overlay is on screen, and the windows on
+//! each, so the capture overlay can offer them for a click.
 //!
 //! xcap reports places in the units the OS places windows in: physical
 //! pixels on Windows and X11, points on macOS. picos never assumes which:
@@ -86,10 +86,28 @@ struct Listed {
     height: u32,
 }
 
-/// Captures every monitor, with the visible windows on each but those of
-/// the process `own` (picos itself). Without the permission `permitted`
-/// checks, it asks for it (`request_permission`) and captures nothing.
-pub fn capture(own: u32) -> Result<Vec<Screen>> {
+/// picos's own windows: of the windows of process `pid`, the list offers
+/// only those titled one of `titles` (its main window and pins), never a
+/// capture overlay or a helper window the user never sees, such as the one
+/// the single-instance plugin keeps on Windows.
+#[derive(Debug, Clone, Copy)]
+pub struct Own<'a> {
+    pub pid: u32,
+    pub titles: &'a [String],
+}
+
+impl Own<'_> {
+    /// Whether a window of process `pid` titled `title` may be offered:
+    /// any other app's, and those of picos's own that it names.
+    fn offers(&self, pid: u32, title: &str) -> bool {
+        pid != self.pid || self.titles.iter().any(|named| named == title)
+    }
+}
+
+/// Captures every monitor, with the visible windows on each, of picos's
+/// own only those `own` names. Without the permission `permitted` checks,
+/// it asks for it (`request_permission`) and captures nothing.
+pub fn capture(own: Own<'_>) -> Result<Vec<Screen>> {
     if !permitted() {
         request_permission();
         return Err(Error::NotPermitted);
@@ -162,10 +180,10 @@ pub fn capture(own: u32) -> Result<Vec<Screen>> {
         .collect()
 }
 
-/// The windows worth offering, frontmost first: apps' windows that are
-/// shown, not minimized, not empty, and not `own`'s. A window xcap cannot
-/// fully describe is left out.
-fn listed_windows(own: u32) -> Vec<Listed> {
+/// The windows worth offering, frontmost first: windows that are shown,
+/// not minimized, and not empty, of picos's own only those `own` names. A
+/// window xcap cannot fully describe is left out.
+fn listed_windows(own: Own<'_>) -> Vec<Listed> {
     let Ok(all) = xcap::Window::all() else {
         // The overlay still captures regions and whole monitors without them.
         return Vec::new();
@@ -173,15 +191,18 @@ fn listed_windows(own: u32) -> Vec<Listed> {
     let mut listed: Vec<Listed> = all
         .iter()
         .filter_map(|window| {
-            if window.pid().ok()? == own {
+            let pid = window.pid().ok()?;
+            let title = window.title().unwrap_or_default();
+            if !own.offers(pid, &title) {
                 return None;
             }
             // macOS lists the menu bar, the Dock, and the system's other
             // windows above the apps' (layer 0). The Dock's covers the whole
             // screen, so offering it made every click take the whole screen.
-            // Like Chromium's window picker, only layer 0 is offered.
+            // Like Chromium's window picker, only layer 0 is offered, but
+            // for picos's pins, which float above it.
             #[cfg(target_os = "macos")]
-            if window.layer().ok()? != 0 {
+            if pid != own.pid && window.layer().ok()? != 0 {
                 return None;
             }
             if window.is_minimized().ok()? {
@@ -190,7 +211,7 @@ fn listed_windows(own: u32) -> Vec<Listed> {
             let (width, height) = (window.width().ok()?, window.height().ok()?);
             (width > 0 && height > 0).then_some(())?;
             Some(Listed {
-                title: window.title().unwrap_or_default(),
+                title,
                 app: window.app_name().unwrap_or_default(),
                 z: window.z().ok()?,
                 x: window.x().ok()?,
@@ -302,5 +323,23 @@ mod tests {
         );
         // Touching the edge is not showing.
         assert_eq!(place((1920, 0, 100, 100), (0, 0), 1.0, (1920, 1080)), None);
+    }
+
+    #[test]
+    fn of_picos_only_the_windows_it_names_are_offered() {
+        let titles = ["picos".to_owned(), "beach.jpg".to_owned()];
+        let own = Own {
+            pid: 42,
+            titles: &titles,
+        };
+        // The main window and a pin.
+        assert!(own.offers(42, "picos"));
+        assert!(own.offers(42, "beach.jpg"));
+        // A capture overlay and the single-instance plugin's helper window.
+        assert!(!own.offers(42, "picos capture"));
+        assert!(!own.offers(42, "io.github.asingingbird.picos-siw"));
+        // Every other app's window, whatever its title.
+        assert!(own.offers(7, "picos capture"));
+        assert!(own.offers(7, ""));
     }
 }

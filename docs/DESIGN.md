@@ -34,7 +34,7 @@ must serve looking at, tidying up, or sharing images.
 | ID | Goal |
 |---|---|
 | G1 | **Viewer first.** Opening an image and flipping through a folder feels instant. |
-| G2 | **Light.** Small installer, modest memory, no background work: no tray icon or global hotkey, and picos quits when its last window closes. |
+| G2 | **Light.** Small installer, modest memory, no background work: no tray icon, no global hotkey but the screenshot shortcut, held only while picos runs (§6.5), and picos quits when its last window closes. |
 | G3 | **One design everywhere.** The same flat, clean, Apple-inspired look on all three operating systems. |
 | G4 | **Safe with user files.** Originals are never overwritten without an explicit confirmation, and every write is atomic. |
 | G5 | **Private.** All processing is local. The network is used only for user-initiated model downloads and update checks. |
@@ -79,7 +79,7 @@ must serve looking at, tidying up, or sharing images.
 | **Viewer** | Open from file dialog, drag and drop, file association, command line, and "Open with"; next/previous in folder with prefetch; zoom (fit, fill, 1:1, wheel, trackpad pinch) and pan with inertia; rotate and flip; fullscreen and slideshow; thumbnail strip; info panel (dimensions, file size, EXIF, color profile); animated GIF and WebP; copy image or path; reveal in folder; move to trash; recent files | P1 |
 | **Basic edit** | Crop (free, presets 1:1, 4:3, 3:2, 16:9, custom, straighten); rotate and flip; resize up or down (pixels, percent, long edge; Lanczos3 and other filters); convert and export (format, quality, metadata options); undo and redo; "Save as copy" by default | P2 |
 | **Annotate** | Arrow, line, rectangle, ellipse, pen, highlighter, text, numbered badges, redaction (solid, pixelate, blur), magnifier callout; style popover (color, stroke, font size) | P3 |
-| **Screenshot** | From inside picos: a shortcut, a title bar button, or the palette (no tray or global hotkey, G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
+| **Screenshot** | From inside picos (a shortcut, a title bar button, or the palette, after an optional delay) or with a system-wide shortcut while picos runs (no tray, G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
 | **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, vCard, email, and phone codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
 | **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
 | **Extras** | AI upscale (2×, 4×, 8×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
@@ -155,12 +155,13 @@ picos/
 | Window | Purpose | Key properties |
 |---|---|---|
 | Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 500 × 360; size and position are not remembered |
-| Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow; it shows the frozen frame of its monitor, so it is opaque |
+| Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow, visible on all workspaces (on macOS also a full-screen app's Space); it shows the frozen frame of its monitor, so it is opaque |
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
 
 Launching picos while it is already running forwards the file arguments to
 the running instance (`tauri-plugin-single-instance`). picos quits when its
-last window closes; it has no tray icon and registers no global hotkey.
+last window closes; it has no tray icon, and its one global hotkey, the
+screenshot shortcut (§6.5), is registered only while it runs.
 
 ### 5.4 The Rust↔UI boundary
 
@@ -230,7 +231,7 @@ and renders it from the decoded source.
 
 | Data | Location | Format |
 |---|---|---|
-| Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
+| Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, the screenshot delay to the nearest delay offered, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
 | Recent files | OS data directory, `recent.json` | `{ "version": 1, "paths": [...] }`, newest first, deduplicated, capped at 20. Paths that no longer exist stay (a removable drive may come back) but are not offered. Written atomically. |
 | Thumbnail cache | OS cache directory, `thumbnails/` | One file per thumbnail (longest side 256 px; JPEG at quality 80, or PNG for images with alpha — the `image` crate encodes WebP only losslessly), named by a BLAKE3 hash of the path, size, modification time, side, and a cache-format version. 128 MB budget; over it, the least recently used files go until 90 % is left, with each file's modification time recording its last use so the order survives restarts. |
 | Models | OS data directory, `models/<id>/<version>/` | ONNX Runtime, dictionaries, and ONNX models, each checked against the size and SHA-256 compiled into the app (`picos_ai::models::Catalog`); a `.verified` marker records a checked artifact |
@@ -559,7 +560,7 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
 
 ```mermaid
 sequenceDiagram
-  participant K as Shortcut / title bar button
+  participant K as Shortcut (in picos or system-wide) / title bar button
   participant R as Rust
   participant O as Overlay windows (one per monitor)
   participant E as Annotate editor
@@ -576,7 +577,9 @@ sequenceDiagram
 - **Capture** uses `xcap` 0.9.11 (Apache-2.0), which supports macOS, Windows,
   and Linux X11 and Wayland **[verified]**. Capturing before the overlay
   appears means picos never captures its own overlay and the screen cannot
-  change under the selection. picos builds a copy of xcap without its
+  change under the selection. picos's other windows are captured as they
+  are: picos does not hide itself first, so a screenshot can show picos
+  (decided 2026-12-11). picos builds a copy of xcap without its
   Wayland video recorder (`vendor/xcap`, its changes in `PICOS.md`): the
   recorder alone links PipeWire, whose Rust bindings need PipeWire 1.0
   headers that Ubuntu 22.04 (0.3.48), the Linux build base (§9), lacks
@@ -599,7 +602,13 @@ sequenceDiagram
   first drag act (n = 1 each); Esc before any click cancels. Read from
   tao's code, not checked: the overlay's always-on-top level is below the
   live menu bar and Dock, and with several monitors only the key overlay
-  would show the hover **[to verify]**.
+  would show the hover **[to verify]**. picos's main window and pins are
+  offered like any other window, and on macOS pins although they float
+  above layer 0; its other windows never are, neither the overlays, which
+  carry a title of their own, nor helper windows such as the
+  single-instance plugin's on Windows (`picos_capture::Own` offers only
+  picos's windows it names). xcap on Windows left out every window of
+  picos's process; `vendor/xcap` lists them (`PICOS.md`).
 - **The screen eyedropper** reuses the frozen frame, so picking a color from
   anywhere on screen works the same way on every OS.
 - **Permissions.** macOS requires the Screen Recording permission; picos
@@ -611,10 +620,56 @@ sequenceDiagram
   so capture on Wayland goes through the desktop portal and may show the
   portal's own picker **[to verify]** in P4.
 - **Starting a capture.** Take Screenshot (`Mod+Shift+X`, the title bar's
-  button, or the palette) works while a picos window is open and focused.
-  picos has no tray icon and registers no global hotkey (decided in P4), so
-  it does no background work (G2); the system's own screenshot shortcuts
-  stay as they are.
+  button, the ⋯ menu, or the palette), Scan QR Code on Screen, and Pick
+  Color from Screen capture the screen as it is, picos included. After a
+  capture with an outcome the main window comes forward (a screenshot
+  opens in the annotate tool); Cancel leaves every window where it was.
+  The system's own screenshot shortcuts stay as they are.
+- **Screenshot delay** (Settings → General: Off, 3 s, 5 s, or 10 s; Off by
+  default) applies to Take Screenshot started inside picos, so the user can
+  switch to another app, desktop, or Space first. The main window shows a
+  countdown with Cancel; Esc cancels too. Rust keeps the time
+  (`count_down` in `capture.rs`) and sends each second left: a webview that
+  is off screen, as on another desktop or Space, slows its own timers. At
+  0 the countdown leaves the page without a transition and the screen is
+  captured 150 ms later, so the screenshot does not show it.
+- **System-wide shortcut** (Settings → General, on by default). While
+  picos runs, Take Screenshot's chord, as Settings → Shortcuts binds it, is
+  registered with the OS through `tauri-plugin-global-shortcut` 2.4.1
+  (`hotkey.rs`; no window has its permissions). Pressed with another app in
+  front, on another Windows virtual desktop or X11 workspace, or over a
+  macOS full-screen app, it captures the screen as it is then, without the
+  delay; pressed during the delay, it captures at once. The UI sets the
+  chord again whenever the switch or the binding changes. With picos in
+  front the OS still gives the press to the shortcut rather than the page,
+  so Rust sends it to the main window, which dispatches it to the page as
+  the key press it was (`chordKeyInit`): picos's own shortcut then runs,
+  delay included, and Settings → Shortcuts can still record that chord. A
+  capture never starts twice: `start_capture` starts nothing while one
+  waits out the delay or captures. When the OS refuses the chord (another
+  app has it) the row says so, and the shortcut still works inside picos.
+  picos keeps to itself a chord without ⌘, Ctrl, or Alt, which would take a
+  key from every app (F1–F24 and Print Screen are fine), and one ending in
+  a symbol, which each keyboard layout places on another key; the row says
+  so too. Wayland (`XDG_SESSION_TYPE` or `WAYLAND_DISPLAY`) gives an app no
+  shortcut of its own: there the switch is off and disabled, and the row
+  points to the delay. The plugin starts the first time a chord is set,
+  not at launch, since on X11 its thread wakes every 50 ms. This one
+  global shortcut, which lasts only while picos runs, is the exception G2
+  allows (decided 2026-12-11). Registration, the press from another app,
+  desktop, or Space, and a chord another app holds are unchecked on every
+  OS **[to verify]**.
+- **Desktops and Spaces.** The overlays open where the user is, whichever
+  desktop the main window is on: they are built visible on all workspaces,
+  which on macOS joins every Space and on X11 makes them sticky, while
+  Windows opens new windows on the current virtual desktop anyway. On macOS
+  they also get `NSWindowCollectionBehaviorFullScreenAuxiliary`, which
+  admits them to a full-screen app's Space. Written from Apple's and
+  Tauri's documentation and not tried **[to verify]**: Electron's source
+  notes that since macOS 10.14 a regular app's window is not drawn over
+  another app's full-screen Space (Electron hides the Dock icon for it),
+  and another Tauri app found these flags not enough on macOS 27 and moved
+  to a non-activating `NSPanel`; if the check fails, that is the next step.
 - **Pin** (Pin to Screen, in the ⋯ menu's Tools and the palette) puts the
   image as shown, edits included, in a borderless, transparent window above
   all others (`pin.rs`): one screen pixel per image pixel unless that is
@@ -1686,7 +1741,7 @@ dialog.
 | Add watermark | `W` | P5 |
 | Save / Export | `Mod+S` / `Mod+Shift+S` | P2 |
 | Undo / redo | `Mod+Z` / `Mod+Shift+Z` | P2 |
-| Take screenshot (inside picos; no global hotkey) | `Mod+Shift+X` | P4 |
+| Take screenshot (also system-wide while picos runs, §6.5) | `Mod+Shift+X` | P4 |
 | Edit mode; resize | `E`; `Mod+Alt+I` | P2 |
 | Recognize text (where OCR is offered, §6.8) | `Mod+Shift+T` | P5 |
 | Remove metadata, AI upscale, batch convert, make PDF | None by default (the ⋯ menu and the palette) | P5 |
@@ -2310,7 +2365,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Purpose | Package | Version | License |
 |---|---|---|---|
 | App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
-| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-opener`, `-single-instance`, `-updater` | 2.5–2.14.1 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-global-shortcut`, `-opener`, `-single-instance`, `-updater` | 2.4.1–2.14.1 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |

@@ -2,12 +2,15 @@
   import { onMount } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import type { UpscaleModel } from '../../lib/ipc/api';
   import { offersOcr, offersUpscale } from '../../lib/platform';
   import { settings } from '../../lib/settings.svelte';
+  import { bindings, chordLabel } from '../../lib/shortcuts';
+  import { screenshotShortcut } from '../capture/screenshot-shortcut.svelte';
   import { formatFileSize } from '../inspector/format';
   import { failureMessage, ocrModels } from '../ocr/ocr-models.svelte';
   import { UPSCALE_MODELS } from '../upscale/upscale';
@@ -60,6 +63,32 @@
       0,
     ),
   );
+
+  /** Take Screenshot's chord, which the system-wide shortcut uses. */
+  const screenshotChord = $derived(bindings('screenshot', settings.value.shortcuts)[0]);
+  /** Wayland gives apps no shortcuts that work in other apps. */
+  const globalUnavailable = $derived(screenshotShortcut.status === 'unavailable');
+  /** What the system-wide shortcut's row says: what it does, or why it does not. */
+  const globalDetail = $derived.by(() => {
+    if (globalUnavailable) return t('settings.globalScreenshot.unavailable');
+    if (!screenshotChord) return t('settings.globalScreenshot.none');
+    const shortcut = chordLabel(screenshotChord);
+    if (settings.value.globalScreenshotShortcut && screenshotShortcut.status === 'taken') {
+      return t('settings.globalScreenshot.taken', { shortcut });
+    }
+    if (settings.value.globalScreenshotShortcut && screenshotShortcut.status === 'unsuitable') {
+      return t('settings.globalScreenshot.unsuitable', { shortcut });
+    }
+    return t('settings.globalScreenshot.detail', { shortcut });
+  });
+
+  /** The screenshot delays offered, in seconds; 0 is none. */
+  const delays = $derived(
+    [0, 3, 5, 10].map((delay) => ({
+      value: String(delay),
+      label: delay === 0 ? t('settings.screenshotDelay.off') : t('settings.seconds', { seconds: delay }),
+    })),
+  );
 </script>
 
 <Group>
@@ -81,6 +110,26 @@
       valuetext={t('settings.seconds', { seconds })}
     />
     <span class="value tabular">{t('settings.seconds', { seconds })}</span>
+  </Row>
+</Group>
+
+<Group>
+  <Row id="settings-global-screenshot" label={t('settings.globalScreenshot')} detail={globalDetail}>
+    <Switch
+      checked={settings.value.globalScreenshotShortcut && !globalUnavailable}
+      disabled={globalUnavailable}
+      onCheckedChange={(globalScreenshotShortcut) => settings.update({ globalScreenshotShortcut })}
+      labelledby="settings-global-screenshot"
+      describedby="settings-global-screenshot-detail"
+    />
+  </Row>
+  <Row id="settings-screenshot-delay" label={t('settings.screenshotDelay')} detail={t('settings.screenshotDelay.detail')}>
+    <SegmentedControl
+      value={String(settings.value.screenshotDelay)}
+      options={delays}
+      onValueChange={(value) => settings.update({ screenshotDelay: Number(value) })}
+      labelledby="settings-screenshot-delay"
+    />
   </Row>
 </Group>
 
