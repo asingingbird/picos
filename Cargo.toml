@@ -148,7 +148,7 @@ objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 # loaded at run time on Linux. `windows`, `objc2-core-foundation`, and
 # `libloading` are the versions already in the tree through Tauri and
 # xcap; `objc2-image-io` is the release that matches them.
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_Graphics_Imaging",
   "Win32_System_Com",
