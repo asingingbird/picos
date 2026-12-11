@@ -2415,8 +2415,13 @@ notice) ships inside the app's About window.
 - **Dependabot** (`.github/dependabot.yml`) looks weekly at Cargo, Bun
   (`bun.lock`), and GitHub Actions. Minor and patch updates come as one
   pull request per ecosystem, majors one by one. It leaves `global-hotkey`
-  and `xcap` alone (the patched copies in `vendor/`) and TypeScript majors
-  (§10.1).
+  and `xcap` alone (the patched copies in `vendor/`), and TypeScript majors
+  (§10.1). It offers only patch releases of `windows`, `moxcms`, and
+  `lopdf`, which picos keeps at the versions Tauri and xcap, `image`, and
+  `printpdf` use: a newer one alone adds a second copy, and `printpdf`'s
+  documents stop matching `lopdf`'s types (2026-12-11, pull requests 1 to
+  3). `@types/node` stays on Node 24's major, the version the tooling runs
+  on.
 - **`bun.lock` names no registry.** Bun writes an empty URL for a package
   from registry.npmjs.org and the full download URL for one from any other
   registry, mirrors included, so a lockfile written through a mirror sends
