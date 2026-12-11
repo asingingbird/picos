@@ -65,7 +65,7 @@ must serve looking at, tidying up, or sharing images.
 | Package manager | Bun (1.4.3 installed) | Already on the development machine; pnpm is not installed. |
 | License | MIT OR Apache-2.0 | Decided 2026-12-07; the same terms as Tauri and most of the Rust ecosystem. |
 | Minimum macOS | macOS 11 | Decided 2026-12-07. Above Tauri's default floor of 10.13 (config schema **[verified]**). |
-| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language; any `zh` locale gets Simplified Chinese. |
+| Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. |
 | Typed IPC | Hand-written TypeScript types in `app/src/lib/ipc/api.ts` | `tauri-specta`'s stable release (1.0.2) depends on Tauri 1 and its Tauri 2 line is still a release candidate (2.0.0-rc.29) **[verified, crates.io]**. Revisit when 2.0 is stable. |
 | TypeScript | 6.0.x | `svelte-check` 4.7.9 accepts TypeScript `^5 \|\| ^6` only **[verified, npm]**. |
 | Web support | None | Dropped by the user. |

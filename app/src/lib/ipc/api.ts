@@ -94,6 +94,8 @@ export interface ImageMetadata {
   exif: ExifSummary | null;
 }
 
+/** The interface language: `system` follows the system's preferred languages. */
+export type Language = 'system' | 'en' | 'zh-CN';
 export type Theme = 'system' | 'light' | 'dark';
 export type Accent = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'graphite';
 /** Behind the image: `auto` follows the theme. */
@@ -101,6 +103,7 @@ export type CanvasColor = 'auto' | 'black' | 'dark' | 'light' | 'checkerboard';
 
 /** Stored by Rust as JSON with a schema version (DESIGN.md §5.7). */
 export interface Settings {
+  language: Language;
   theme: Theme;
   accent: Accent;
   canvas: CanvasColor;

@@ -67,6 +67,19 @@ pub enum CanvasColor {
     Checkerboard,
 }
 
+/// The interface language; `System` follows the system's preferred
+/// languages (`app/src/lib/i18n/format.ts`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
 /// The title bar's buttons by action ID, in order, on each side of the
 /// title (`app/src/lib/title-bar.ts` knows the IDs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,6 +92,7 @@ pub struct TitleBar {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    pub language: Language,
     pub theme: Theme,
     pub accent: Accent,
     pub canvas: CanvasColor,
@@ -103,6 +117,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             theme: Theme::default(),
             accent: Accent::default(),
             canvas: CanvasColor::default(),
@@ -125,6 +140,7 @@ impl Settings {
     pub fn from_fields(fields: &Map<String, Value>) -> Self {
         let defaults = Self::default();
         Self {
+            language: parse(fields.get("language")).unwrap_or(defaults.language),
             theme: parse(fields.get("theme")).unwrap_or(defaults.theme),
             accent: parse(fields.get("accent")).unwrap_or(defaults.accent),
             canvas: parse(fields.get("canvas")).unwrap_or(defaults.canvas),
@@ -320,6 +336,7 @@ mod tests {
         assert_eq!(
             defaults,
             json!({
+                "language": "system",
                 "theme": "system",
                 "accent": "blue",
                 "canvas": "auto",
@@ -352,6 +369,7 @@ mod tests {
     #[test]
     fn invalid_fields_fall_back_or_clamp_without_losing_the_others() {
         let settings = from_json(json!({
+            "language": "fr",
             "theme": "sepia",
             "accent": 3,
             "canvas": "checkerboard",
@@ -365,6 +383,7 @@ mod tests {
             "globalScreenshotShortcut": "off",
             "screenshotDelay": 4,
         }));
+        assert_eq!(settings.language, Language::System);
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.accent, Accent::Blue);
         assert_eq!(settings.canvas, CanvasColor::Checkerboard);
@@ -444,6 +463,7 @@ mod tests {
     fn saved_settings_round_trip_with_a_version() {
         let (_dir, file) = file();
         let settings = Settings {
+            language: Language::ZhCn,
             theme: Theme::Light,
             accent: Accent::Pink,
             canvas: CanvasColor::Black,
@@ -466,6 +486,7 @@ mod tests {
         let stored: Value = serde_json::from_slice(&std::fs::read(&file.path).unwrap()).unwrap();
         assert_eq!(stored["version"], 1);
         assert_eq!(stored["uiScale"], 1.2);
+        assert_eq!(stored["language"], "zh-CN");
     }
 
     #[test]

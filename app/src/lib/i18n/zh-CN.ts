@@ -173,6 +173,8 @@ export const zhCN: Messages = {
   'settings.tab.general': '通用',
   'settings.tab.appearance': '外观',
   'settings.tab.shortcuts': '快捷键',
+  'settings.language': '语言',
+  'settings.language.system': '跟随系统',
   'settings.updates': '自动检查更新',
   'settings.updates.detail': 'picos 每次启动时会向 GitHub 查询是否有新版本，不会发送其他任何信息。',
   'settings.slideshow': '幻灯片间隔',

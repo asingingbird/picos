@@ -3,10 +3,11 @@
 
   import Button from '../../lib/design/Button.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Select from '../../lib/design/Select.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
-  import type { UpscaleModel } from '../../lib/ipc/api';
+  import type { Language, UpscaleModel } from '../../lib/ipc/api';
   import { offersOcr, offersUpscale } from '../../lib/platform';
   import { settings } from '../../lib/settings.svelte';
   import { bindings, chordLabel } from '../../lib/shortcuts';
@@ -20,6 +21,14 @@
   import { setUpdateChecks } from './updates';
 
   const size = (bytes: number) => formatFileSize(bytes, i18n.locale);
+
+  const LANGUAGES: readonly Language[] = ['system', 'en', 'zh-CN'];
+  /** Each language by its own name, as systems list them, after the system's. */
+  const languages = $derived([
+    { value: 'system', label: t('settings.language.system') },
+    { value: 'en', label: 'English' },
+    { value: 'zh-CN', label: '简体中文' },
+  ]);
 
   /** What the Text recognition row says: the download's progress, its failure, or what is on disk. */
   const ocrDetail = $derived.by(() => {
@@ -92,6 +101,19 @@
 </script>
 
 <Group>
+  <Row id="settings-language" label={t('settings.language')}>
+    <div class="language">
+      <Select
+        value={settings.value.language}
+        options={languages}
+        onValueChange={(value) => {
+          const language = LANGUAGES.find((candidate) => candidate === value);
+          if (language) settings.update({ language });
+        }}
+        labelledby="settings-language"
+      />
+    </div>
+  </Row>
   <Row id="settings-updates" label={t('settings.updates')} detail={t('settings.updates.detail')}>
     <Switch
       checked={settings.value.updateChecks === true}
@@ -175,6 +197,10 @@
 {/if}
 
 <style>
+  .language {
+    width: calc(160px * var(--ui-scale));
+  }
+
   .value {
     min-width: calc(40px * var(--ui-scale));
     color: var(--text-secondary);

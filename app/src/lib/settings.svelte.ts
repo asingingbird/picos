@@ -8,6 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, type Accent, type CanvasColor, type Settings } from './ipc/api';
 
 export const DEFAULT_SETTINGS: Settings = {
+  language: 'system',
   theme: 'system',
   accent: 'blue',
   canvas: 'auto',

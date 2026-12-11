@@ -61,7 +61,7 @@
   import ConfirmDialog from './lib/design/ConfirmDialog.svelte';
   import IconButton from './lib/design/IconButton.svelte';
   import Toast from './lib/design/Toast.svelte';
-  import { t, type MessageKey } from './lib/i18n/index.svelte';
+  import { setLanguage, t, type MessageKey } from './lib/i18n/index.svelte';
   import {
     ABOUT_REQUESTED,
     api,
@@ -180,6 +180,8 @@
   let extractingPalette = $state(false);
   /** The About sheet (DESIGN.md §10.5), which macOS's menu bar opens too (`menu.rs`). */
   let showingAbout = $state(false);
+  // The language chosen in Settings, as it changes; until they load, the system's.
+  $effect.pre(() => setLanguage(settings.value.language));
   $effect(() => {
     const stop = listen(ABOUT_REQUESTED, () => (showingAbout = true));
     return () => void stop.then((unlisten) => unlisten());

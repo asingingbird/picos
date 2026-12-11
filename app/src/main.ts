@@ -8,6 +8,8 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import CaptureOverlay from './features/capture/CaptureOverlay.svelte';
 import PinWindow from './features/pin/PinWindow.svelte';
+import { setLanguage } from './lib/i18n/index.svelte';
+import { api } from './lib/ipc/api';
 import { followReducedMotion } from './lib/motion';
 
 // Right-click does nothing in picos for now (DESIGN.md §7.2): the webview's
@@ -27,15 +29,25 @@ window.addEventListener('contextmenu', (event) => {
 // changes while picos runs (DESIGN.md §7.6).
 followReducedMotion();
 
+/**
+ * The language chosen in Settings, which a pin or a capture overlay reads
+ * once as it opens; the main window follows every change (`App.svelte`).
+ */
+async function useChosenLanguage(): Promise<void> {
+  setLanguage((await api.getSettings()).language);
+}
+
 // One bundle for every window: the capture overlays (`capture.rs`) are
 // named `capture-N`, the pins (`pin.rs`) `pin-N`.
 const target = document.getElementById('app')!;
 const label = getCurrentWindow().label;
 if (label.startsWith('capture-')) {
+  await useChosenLanguage();
   mount(CaptureOverlay, { target });
 } else if (label.startsWith('pin-')) {
   // A pin's page is see-through around and behind its image.
   document.documentElement.classList.add('pin-window');
+  await useChosenLanguage();
   mount(PinWindow, { target });
 } else {
   mount(App, { target });

@@ -171,6 +171,8 @@ export const en = {
   'settings.tab.general': 'General',
   'settings.tab.appearance': 'Appearance',
   'settings.tab.shortcuts': 'Shortcuts',
+  'settings.language': 'Language',
+  'settings.language.system': 'System',
   'settings.updates': 'Check for updates automatically',
   'settings.updates.detail': 'Once per launch, picos asks GitHub whether a newer version is out. Nothing else is sent.',
   'settings.slideshow': 'Slideshow interval',
