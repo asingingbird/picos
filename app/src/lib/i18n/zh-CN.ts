@@ -321,6 +321,7 @@ export const zhCN: Messages = {
   'watermark.position.center': '居中',
   'watermark.position.bottomLeft': '左下角',
   'watermark.position.bottomRight': '右下角',
+  'watermark.position.free': '自定义',
   'watermark.position.tiled': '平铺',
   'watermark.size': '大小',
   'watermark.margin': '边距',

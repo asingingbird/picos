@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { en, type MessageKey } from '../../lib/i18n/en';
 import { format, type Params } from '../../lib/i18n/format';
-import type { EditOp, OpenedImage } from '../../lib/ipc/api';
+import type { Area, EditOp, OpenedImage, Watermark } from '../../lib/ipc/api';
 import { opLabel } from './ops';
 import {
   defaultSettings,
+  dragPlacement,
   formatSetting,
   markText,
   MAX_TEXT,
@@ -34,11 +35,23 @@ interface Request {
   answer: (image: OpenedImage) => void;
 }
 
-/** A previewer whose answers the test gives by hand, in the order requests were made. */
+interface Location {
+  mark: Watermark;
+  answer: (area: Area | null) => void;
+}
+
+/** A previewer and a locator whose answers the test gives by hand, in the order requests were made. */
 function previews() {
   const requests: Request[] = [];
   const previewer = (op: EditOp) => new Promise<OpenedImage>((answer) => void requests.push({ op, answer }));
-  return { requests, previewer };
+  const located: Location[] = [];
+  const locator = (mark: Watermark) => new Promise<Area | null>((answer) => void located.push({ mark, answer }));
+  return { requests, previewer, located, locator };
+}
+
+/** Lets every answer given so far reach the tool, through the loader's and the tool's awaits. */
+async function settle(): Promise<void> {
+  for (let hop = 0; hop < 5; hop++) await Promise.resolve();
 }
 
 const LOGO = { key: '0123456789abcdef0123456789abcdef', name: 'logo.png' };
@@ -61,7 +74,13 @@ describe('watermark settings', () => {
       expect.objectContaining({ placement: { kind: 'center' } }),
     );
     expect(watermarkOp({ ...settings, position: 'tiled', angle: -20, spacing: 80 })).toEqual(
-      expect.objectContaining({ placement: { kind: 'tiled', angle: -20, spacing: 80 } }),
+      expect.objectContaining({ placement: { kind: 'tiled', angle: -20, spacing: 80, offsetX: 0, offsetY: 0 } }),
+    );
+    expect(watermarkOp({ ...settings, position: 'tiled', offsetX: -150, offsetY: 320 })).toEqual(
+      expect.objectContaining({ placement: { kind: 'tiled', angle: 30, spacing: 120, offsetX: -150, offsetY: 320 } }),
+    );
+    expect(watermarkOp({ ...settings, position: 'free', x: 620, y: 180, margin: 90 })).toEqual(
+      expect.objectContaining({ placement: { kind: 'free', x: 620, y: 180 } }),
     );
     expect(watermarkOp({ ...settings, position: 'topLeft', margin: 0 })).toEqual(
       expect.objectContaining({ placement: { kind: 'corner', corner: 'topLeft', margin: 0 } }),
@@ -130,16 +149,37 @@ describe('watermark settings', () => {
       position: 'tiled',
       angle: 30,
       spacing: 150,
+      offsetX: -150,
+      offsetY: 320,
     };
     expect(trailingWatermark([watermarkOp(logo)!])).toEqual(logo);
+    // Dragged, a mark keeps where it went, and the margin it had is forgotten.
+    const moved: WatermarkSettings = { ...text, position: 'free', x: 620, y: 1000 };
+    expect(trailingWatermark([watermarkOp(moved)!])).toEqual({ ...moved, margin: defaultSettings().margin });
     expect(trailingWatermark([op, { kind: 'flip', horizontal: true }])).toBeNull();
     expect(trailingWatermark([])).toBeNull();
+  });
+
+  it('move a dragged mark from where Rust laid it out, its center on the image, and dragged tiles together', () => {
+    const settings = defaultSettings(2026);
+    // Bottom right, centered at 82.5 % and 90 % of the image.
+    const area = { x: 0.7, y: 0.85, width: 0.25, height: 0.1 };
+    expect(dragPlacement(settings, area, -0.1, 0.02)).toEqual({ position: 'free', x: 725, y: 920 });
+    expect(dragPlacement(settings, area, 0.5, -1.5)).toEqual({ position: 'free', x: 1000, y: 0 });
+    // Nothing moves before Rust says where the mark is.
+    expect(dragPlacement(settings, null, 0.1, 0.1)).toEqual({});
+    // A dragged mark moves on from its own center.
+    const free: WatermarkSettings = { ...settings, position: 'free', x: 300, y: 400 };
+    expect(dragPlacement(free, area, 0.0504, -0.2)).toEqual({ position: 'free', x: 350, y: 200 });
+    const tiles: WatermarkSettings = { ...settings, position: 'tiled', offsetX: 100, offsetY: -950 };
+    expect(dragPlacement(tiles, null, 0.25, -0.2)).toEqual({ offsetX: 350, offsetY: -1000 });
   });
 
   it('name the step in the history by its text or its image', () => {
     const settings = { ...defaultSettings(2026), text: '© 2026 Ada' };
     expect(opLabel(watermarkOp(settings)!, t)).toBe('Watermark “© 2026 Ada”');
     expect(opLabel(watermarkOp({ ...settings, content: 'image', image: LOGO })!, t)).toBe('Watermark “logo.png”');
+    expect(opLabel(watermarkOp({ ...settings, position: 'free', x: 120, y: 40 })!, t)).toBe('Watermark “© 2026 Ada”');
     const long = watermarkOp({ ...settings, text: 'All rights reserved by Ada Lovelace, 1843' })!;
     // 31 characters and an ellipsis.
     expect(opLabel(long, t)).toBe('Watermark “All rights reserved by Ada Love…”');
@@ -148,8 +188,8 @@ describe('watermark settings', () => {
 
 describe('WatermarkTool', () => {
   it('previews its first mark at once, then each change, and the image itself without text', async () => {
-    const { requests, previewer } = previews();
-    const tool = new WatermarkTool(image(1), previewer);
+    const { requests, previewer, locator } = previews();
+    const tool = new WatermarkTool(image(1), previewer, locator);
     expect(tool.reopened).toBe(0);
     expect(requests).toHaveLength(1);
     expect(requests[0]!.op).toEqual(watermarkOp(tool.settings));
@@ -174,8 +214,8 @@ describe('WatermarkTool', () => {
   });
 
   it('keeps settings in Rust’s ranges and asks for nothing when nothing changes', async () => {
-    const { requests, previewer } = previews();
-    const tool = new WatermarkTool(image(1), previewer);
+    const { requests, previewer, locator } = previews();
+    const tool = new WatermarkTool(image(1), previewer, locator);
     void tool.set({ size: 2000, angle: -90 });
     expect(tool.settings.size).toBe(1000);
     expect(tool.settings.angle).toBe(-45);
@@ -185,9 +225,9 @@ describe('WatermarkTool', () => {
   });
 
   it('edits a reopened step: its settings, shown as it was until it changes', () => {
-    const { requests, previewer } = previews();
+    const { requests, previewer, locator } = previews();
     const settings: WatermarkSettings = { ...defaultSettings(2026), content: 'image', image: LOGO, position: 'center' };
-    const tool = new WatermarkTool(image(1), previewer, { settings, shown: image(9) });
+    const tool = new WatermarkTool(image(1), previewer, locator, { settings, shown: image(9) });
     expect(tool.reopened).toBe(1);
     expect(tool.settings).toEqual(settings);
     expect(tool.preview?.id).toBe(9);
@@ -196,5 +236,37 @@ describe('WatermarkTool', () => {
     void tool.set({ content: 'text', text: 'Ada' });
     expect(requests).toHaveLength(1);
     expect(requests[0]!.op).toEqual(expect.objectContaining({ mark: expect.objectContaining({ text: 'Ada' }) }));
+  });
+
+  it('learns where Rust lays out the mark, a reopened one at once, and never from a stale answer', async () => {
+    const { previewer, located, locator } = previews();
+    const settings: WatermarkSettings = { ...defaultSettings(2026), position: 'free', x: 300, y: 400 };
+    const tool = new WatermarkTool(image(1), previewer, locator, { settings, shown: image(9) });
+    expect(located).toHaveLength(1);
+    expect(located[0]!.mark).toEqual(watermarkOp(settings));
+    const area = { x: 0.175, y: 0.38, width: 0.25, height: 0.04 };
+    located[0]!.answer(area);
+    await settle();
+    expect(tool.area).toEqual(area);
+
+    // Emptied before Rust answers for the larger mark, the text leaves nothing to drag.
+    void tool.set({ size: 400 });
+    expect(located).toHaveLength(2);
+    void tool.set({ text: '' });
+    expect(tool.area).toBeNull();
+    located[1]!.answer({ ...area, width: 0.4 });
+    await settle();
+    expect(tool.area).toBeNull();
+  });
+
+  it('puts a dragged mark back at a spot, and centers dragged tiles again', () => {
+    const { previewer, locator } = previews();
+    const tool = new WatermarkTool(image(1), previewer, locator);
+    void tool.set({ position: 'free', x: 120, y: 900 });
+    void tool.place('topLeft');
+    expect(tool.op?.placement).toEqual({ kind: 'corner', corner: 'topLeft', margin: 30 });
+    void tool.set({ position: 'tiled', offsetX: 200, offsetY: -50 });
+    void tool.place('tiled');
+    expect(tool.op?.placement).toEqual({ kind: 'tiled', angle: 30, spacing: 120, offsetX: 0, offsetY: 0 });
   });
 });

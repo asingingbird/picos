@@ -107,6 +107,17 @@ export function clampView(view: View, image: Size, viewport: Size): View {
   };
 }
 
+/**
+ * `view` carried over from a picture `from` pixels big to one `to` pixels big of the same image (a
+ * tool's preview, made on a copy fitted to the screen), so the image covers the same part of the
+ * screen; null when their proportions differ by more than rounding each side to whole pixels does.
+ */
+export function carryView(view: View, from: Size, to: Size): View | null {
+  const rounding = (from.width + from.height + to.width + to.height) / 2;
+  if (Math.abs(from.width * to.height - to.width * from.height) > rounding) return null;
+  return { scale: (view.scale * from.width) / to.width, x: view.x, y: view.y };
+}
+
 /** Clamps a CSS scale to the supported zoom range. */
 export function clampScale(scale: number, dpr: number): number {
   return Math.min(MAX_ZOOM / dpr, Math.max(MIN_ZOOM / dpr, scale));

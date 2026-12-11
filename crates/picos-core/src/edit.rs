@@ -150,8 +150,9 @@ fn straightened_size((width, height): (u32, u32), tenths: i16) -> (u32, u32) {
 }
 
 /// A rectangle as fractions of an image's width and height, so the UI can
-/// name a crop without knowing the exact pixel size it will apply to.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+/// name a crop without knowing the exact pixel size it will apply to, and
+/// learn where a watermark lands (`watermark::area`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     pub x: f64,
     pub y: f64,

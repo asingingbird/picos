@@ -320,6 +320,7 @@ export const en = {
   'watermark.position.center': 'Center',
   'watermark.position.bottomLeft': 'Bottom Left',
   'watermark.position.bottomRight': 'Bottom Right',
+  'watermark.position.free': 'Custom',
   'watermark.position.tiled': 'Tiled',
   'watermark.size': 'Size',
   'watermark.margin': 'Margin',

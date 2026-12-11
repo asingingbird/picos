@@ -542,7 +542,16 @@
     if (kind === 'watermark') {
       const { image } = state;
       const earlier = watermark && { settings: watermark, shown: before };
-      tool = { kind, watermark: new WatermarkTool(image, (op) => previewOn(image, op), earlier) };
+      const { width, height } = image.info;
+      tool = {
+        kind,
+        watermark: new WatermarkTool(
+          image,
+          (op) => previewOn(image, op),
+          (mark) => api.watermarkArea(mark, width, height),
+          earlier,
+        ),
+      };
       return;
     }
     tool = crop
@@ -1261,6 +1270,8 @@
             oncopytext={(blocks) => void copyText(blocks)}
             picking={picking && !tool && !comparing}
             onpick={(target, pixel) => void pickAt(target, pixel)}
+            keepView={tool?.kind === 'watermark' || tool?.kind === 'adjust'}
+            watermark={tool?.kind === 'watermark' ? tool.watermark : null}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
           {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}

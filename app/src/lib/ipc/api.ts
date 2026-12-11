@@ -175,7 +175,10 @@ export type WatermarkCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRig
  * A watermark (`picos_core::watermark::Watermark`, DESIGN.md §6.10): its size in thousandths of
  * the image's width (20 to 1,000), its opacity in percent (1 to 100). A margin and the spacing of
  * tiles are thousandths of the image's shorter side (0 to 200, 0 to 500); the angle of tiles is in
- * degrees counterclockwise, −45 to 45.
+ * degrees counterclockwise, −45 to 45. A mark dragged on the image (`free`) is centered `x`
+ * thousandths of the image's width from its left and `y` of its height from its top (0 to 1,000);
+ * dragged tiles move `offsetX` thousandths of its width right and `offsetY` of its height down
+ * from its center (−1,000 to 1,000).
  */
 export interface Watermark {
   mark:
@@ -185,7 +188,8 @@ export interface Watermark {
   placement:
     | { kind: 'corner'; corner: WatermarkCorner; margin: number }
     | { kind: 'center' }
-    | { kind: 'tiled'; angle: number; spacing: number };
+    | { kind: 'free'; x: number; y: number }
+    | { kind: 'tiled'; angle: number; spacing: number; offsetX: number; offsetY: number };
   size: number;
   opacity: number;
 }
@@ -376,6 +380,12 @@ export const api = {
    * and the export draw the same pixels whatever happens to the file.
    */
   watermarkImage: (path: string) => invoke<WatermarkImage>('watermark_image', { path }),
+  /**
+   * Where `watermark` draws its mark on a `width` × `height` image, as fractions of it, as Rust
+   * lays out its text; null when tiled.
+   */
+  watermarkArea: (watermark: Watermark, width: number, height: number) =>
+    invoke<Area | null>('watermark_area', { watermark, width, height }),
   /**
    * The crop tool's result: straightens by `tenths`, then keeps `area` of the straightened
    * image, held to `aspect` (width, height) when one is chosen. Steps that change nothing are left out.

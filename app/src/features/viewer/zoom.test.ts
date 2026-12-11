@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_ZOOM,
   anchorAt,
+  carryView,
   clampView,
   fillScale,
   fitScale,
@@ -86,6 +87,22 @@ describe('clampView', () => {
       x: 1000 - 6000,
       y: 800 - 4000,
     });
+  });
+});
+
+describe('carryView', () => {
+  it('keeps a zoomed view on screen across a screen-sized copy of the image and back', () => {
+    // 6000 × 4000 fitted inside 2560 × 2560 rounds to 2560 × 1707.
+    const view = { scale: 0.5, x: -1200, y: -700 };
+    const copy = carryView(view, { width: 6000, height: 4000 }, { width: 2560, height: 1707 })!;
+    expect(copy.scale * 2560).toBeCloseTo(0.5 * 6000);
+    expect(copy).toMatchObject({ x: -1200, y: -700 });
+    expect(carryView(copy, { width: 2560, height: 1707 }, { width: 6000, height: 4000 })!.scale).toBeCloseTo(0.5);
+  });
+
+  it('leaves an image of other proportions to fit', () => {
+    const other = carryView({ scale: 0.5, x: 0, y: 0 }, { width: 6000, height: 4000 }, { width: 2560, height: 1600 });
+    expect(other).toBeNull();
   });
 });
 

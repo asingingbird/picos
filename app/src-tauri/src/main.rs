@@ -147,6 +147,7 @@ fn main() {
             upscale::upscale_run,
             upscale::upscale_cancel,
             watermark::watermark_image,
+            watermark::watermark_area,
             update::update_check,
             update::update_install,
             update::update_cancel,

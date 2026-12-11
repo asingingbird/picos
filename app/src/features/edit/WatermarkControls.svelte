@@ -21,7 +21,7 @@
     RANGES,
     RED,
     WHITE,
-    type Position,
+    type PickerPosition,
     type Setting,
     type WatermarkSettings,
   } from './watermark';
@@ -40,7 +40,7 @@
   const uid = $props.id();
   const icon = { size: 16, strokeWidth: 1.5 };
   /** The spots of the position picker, laid out as the image's corners and center. */
-  const SPOTS: readonly Position[] = ['topLeft', 'topRight', 'center', 'bottomLeft', 'bottomRight'];
+  const SPOTS: readonly PickerPosition[] = ['topLeft', 'topRight', 'center', 'bottomLeft', 'bottomRight'];
   const swatches = $derived([
     { value: WHITE, label: t('watermark.white') },
     { value: BLACK, label: t('watermark.black') },
@@ -58,9 +58,13 @@
     { value: 'regular', label: t('watermark.regular') },
     { value: 'bold', label: t('watermark.bold') },
   ]);
-  /** The settings the chosen position has sliders for, after size. */
+  /** The settings the chosen position has sliders for, after size: a centered or dragged mark has none. */
   const placementSettings = $derived<readonly Setting[]>(
-    settings.position === 'tiled' ? ['angle', 'spacing'] : settings.position === 'center' ? [] : ['margin'],
+    settings.position === 'tiled'
+      ? ['angle', 'spacing']
+      : settings.position === 'center' || settings.position === 'free'
+        ? []
+        : ['margin'],
   );
 
   function onsubmit(event: SubmitEvent): void {
@@ -171,9 +175,10 @@
       <h3 id="{uid}-position">{t('watermark.position')}</h3>
       <span class="value">{t(`watermark.position.${settings.position}`)}</span>
     </div>
+    <!-- After a drag no spot is current for a single mark; choosing a spot, or Tiled again, undoes it. -->
     <RadioGroup.Root
       value={settings.position}
-      onValueChange={(value) => tool.set({ position: value as Position })}
+      onValueChange={(value) => tool.place(value as PickerPosition)}
       aria-labelledby="{uid}-position"
       class="positions"
     >
@@ -185,7 +190,8 @@
           </RadioGroup.Item>
         {/each}
       </div>
-      <RadioGroup.Item value="tiled" class="tiled">
+      <!-- Tiled is still current after its pattern is dragged, so a click on it centers the pattern again. -->
+      <RadioGroup.Item value="tiled" class="tiled" onclick={() => tool.place('tiled')}>
         <LayoutGrid {...icon} />
         {t('watermark.position.tiled')}
       </RadioGroup.Item>

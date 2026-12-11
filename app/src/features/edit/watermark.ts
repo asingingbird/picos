@@ -1,17 +1,31 @@
 /**
  * The watermark tool's settings (DESIGN.md §6.10, "Watermark"): what the panel offers, the
- * operation they make, and how the history names it. Rust draws it (`picos_core::watermark`).
+ * operation they make, how a drag on the image moves the mark, and how the history names it.
+ * Rust draws it (`picos_core::watermark`).
  */
 
 import type { MessageKey } from '../../lib/i18n/index.svelte';
 import type { Params } from '../../lib/i18n/format';
-import type { EditOp, Watermark, WatermarkCorner, WatermarkImage } from '../../lib/ipc/api';
+import type { Area, EditOp, Watermark, WatermarkCorner, WatermarkImage } from '../../lib/ipc/api';
 
-/** Where a mark goes: a corner, the center, or rows across the image. */
-export type Position = WatermarkCorner | 'center' | 'tiled';
+/** Where a mark goes: a corner, the center, where a drag left it, or rows across the image. */
+export type Position = WatermarkCorner | 'center' | 'free' | 'tiled';
+
+/** A position the picker offers: any but where a drag left the mark. */
+export type PickerPosition = Exclude<Position, 'free'>;
 
 /** The positions in the order the picker lists them. */
-export const POSITIONS: readonly Position[] = ['topLeft', 'topRight', 'center', 'bottomLeft', 'bottomRight', 'tiled'];
+export const POSITIONS: readonly PickerPosition[] = [
+  'topLeft',
+  'topRight',
+  'center',
+  'bottomLeft',
+  'bottomRight',
+  'tiled',
+];
+
+/** The operation the tool adds. */
+export type WatermarkOp = Extract<EditOp, { kind: 'watermark' }>;
 
 /** The sliders' settings. */
 export type Setting = 'size' | 'opacity' | 'margin' | 'angle' | 'spacing';
@@ -50,8 +64,14 @@ export interface WatermarkSettings {
   image: WatermarkImage | null;
   position: Position;
   margin: number;
+  /** Where a dragged (`free`) mark is centered, in thousandths of the image's width and height. */
+  x: number;
+  y: number;
   angle: number;
   spacing: number;
+  /** How far dragged tiles moved from the image's center, in thousandths of its width and height. */
+  offsetX: number;
+  offsetY: number;
   size: number;
   opacity: number;
 }
@@ -67,8 +87,12 @@ export function defaultSettings(year = new Date().getFullYear()): WatermarkSetti
     image: null,
     position: 'bottomRight',
     margin: 30,
+    x: 500,
+    y: 500,
     angle: 30,
     spacing: 120,
+    offsetX: 0,
+    offsetY: 0,
     size: 250,
     opacity: 70,
   };
@@ -95,7 +119,7 @@ export function problem(settings: WatermarkSettings): 'emptyText' | 'noImage' | 
 }
 
 /** The operation the settings make, or null while there is nothing to draw. */
-export function watermarkOp(settings: WatermarkSettings): EditOp | null {
+export function watermarkOp(settings: WatermarkSettings): WatermarkOp | null {
   if (problem(settings)) return null;
   const { image } = settings;
   const mark: Watermark['mark'] =
@@ -108,14 +132,24 @@ export function watermarkOp(settings: WatermarkSettings): EditOp | null {
           color: settings.color,
           shadow: settings.shadow,
         };
+  return { kind: 'watermark', mark, placement: placement(settings), size: settings.size, opacity: settings.opacity };
+}
+
+/** The placement the settings name, with only that position's own settings. */
+function placement(settings: WatermarkSettings): Watermark['placement'] {
   const { position } = settings;
-  const placement: Watermark['placement'] =
-    position === 'center'
-      ? { kind: 'center' }
-      : position === 'tiled'
-        ? { kind: 'tiled', angle: settings.angle, spacing: settings.spacing }
-        : { kind: 'corner', corner: position, margin: settings.margin };
-  return { kind: 'watermark', mark, placement, size: settings.size, opacity: settings.opacity };
+  switch (position) {
+    case 'center':
+      return { kind: 'center' };
+    case 'free':
+      return { kind: 'free', x: settings.x, y: settings.y };
+    case 'tiled': {
+      const { angle, spacing, offsetX, offsetY } = settings;
+      return { kind: 'tiled', angle, spacing, offsetX, offsetY };
+    }
+    default:
+      return { kind: 'corner', corner: position, margin: settings.margin };
+  }
 }
 
 /** The settings of the document's last step when it is a watermark, which opening the tool again edits. */
@@ -129,11 +163,50 @@ export function trailingWatermark(ops: readonly EditOp[]): WatermarkSettings | n
   } else {
     Object.assign(settings, { content: 'image', image: { key: mark.key, name: mark.name } });
   }
-  if (placement.kind === 'corner') Object.assign(settings, { position: placement.corner, margin: placement.margin });
-  else if (placement.kind === 'tiled')
-    Object.assign(settings, { position: 'tiled', angle: placement.angle, spacing: placement.spacing });
-  else settings.position = 'center';
-  return settings;
+  switch (placement.kind) {
+    case 'corner':
+      return { ...settings, position: placement.corner, margin: placement.margin };
+    case 'center':
+      return { ...settings, position: 'center' };
+    case 'free':
+      return { ...settings, position: 'free', x: placement.x, y: placement.y };
+    case 'tiled': {
+      const { angle, spacing, offsetX, offsetY } = placement;
+      return { ...settings, position: 'tiled', angle, spacing, offsetX, offsetY };
+    }
+  }
+}
+
+/** Farthest tiles move from the image's center either way, in thousandths of its width or height. */
+export const MAX_OFFSET = 1000;
+
+/**
+ * The placement after dragging the mark by `dx`, `dy` (fractions of the image's width and height)
+ * from `start`, the settings when the drag began. A single mark becomes free, centered where it
+ * was, as Rust laid it out (`area`; nothing moves while that is unknown), plus the drag, its center
+ * kept on the image; tiles move together, at most `MAX_OFFSET` from the image's center.
+ */
+export function dragPlacement(
+  start: WatermarkSettings,
+  area: Area | null,
+  dx: number,
+  dy: number,
+): Partial<WatermarkSettings> {
+  const thousandths = (share: number, min: number, max: number) =>
+    Math.min(Math.max(Math.round(share * 1000), min), max);
+  if (start.position === 'tiled') {
+    return {
+      offsetX: thousandths(start.offsetX / 1000 + dx, -MAX_OFFSET, MAX_OFFSET),
+      offsetY: thousandths(start.offsetY / 1000 + dy, -MAX_OFFSET, MAX_OFFSET),
+    };
+  }
+  // A free mark is centered exactly where its settings say.
+  const center =
+    start.position === 'free'
+      ? { x: start.x / 1000, y: start.y / 1000 }
+      : area && { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+  if (!center) return {};
+  return { position: 'free', x: thousandths(center.x + dx, 0, 1000), y: thousandths(center.y + dy, 0, 1000) };
 }
 
 /** Longest text the history shows of a text mark, in characters. */

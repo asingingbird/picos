@@ -868,7 +868,7 @@ sequenceDiagram
 | Eyedropper and palette | *Pick Color* reads pixels of the image as it shows, in sRGB as the viewer shows them; *Pick Color from Screen* reads a pixel of the frozen frame (§6.5). Either copies as HEX, RGB, or HSL. *Extract Palette* reduces the image to 5–12 colors by median cut, copied as text or exported as an image strip (below). |
 | Compare | Two images side by side, as a swipe slider, or as onion skin, with zoom and pan synchronized (below). |
 | Batch | *Batch Convert* converts, resizes, and renames files of the open folder into new files. It shows each result's name and size before anything is decoded, has a dry run, runs as a cancellable job, and never overwrites without asking (below). |
-| Watermark | *Add Watermark* draws a line of text or an image in a corner, in the center, or tiled across the image, at an opacity and a size relative to the image. Stored as an `Op` whose every length is a share of the image, so it stays adjustable until export and previews on a screen-sized copy (below). |
+| Watermark | *Add Watermark* draws a line of text or an image in a corner, in the center, wherever it is dragged, or tiled across the image, at an opacity and a size relative to the image. Stored as an `Op` whose every length is a share of the image, so it stays adjustable until export and previews on a screen-sized copy (below). |
 | Image→PDF | *Make PDF* puts images of the open folder into one PDF, one per page: A4, US Letter, US Legal, A3, A5, or the image's own size; portrait, landscape, or each page following its image; margins of 0, 5, 10, or 20 mm. Built with `printpdf` (MIT AND BSD-3-Clause) (below). |
 | Metadata scrub | *Remove Metadata* lists what a JPEG, PNG, or WebP file holds besides its pixels and writes the file without it, as a copy or over itself, without encoding the pixels again; the color profile and orientation stay unless turned off. Other formats are refused (below). |
 | Light adjustments | Exposure, contrast, saturation, temperature, and tint, previewed in Rust on a screen-sized proxy with the code export uses (below). |
@@ -1128,16 +1128,21 @@ edited so far, entering edit mode first if needed.
   | `margin` (a corner) | Thousandths of the image's shorter side, from both edges | 0–200 | 30 |
   | `angle` (tiled) | Degrees counterclockwise, so text rises to the right | −45–45 | 30 |
   | `spacing` (tiled) | The gap between marks and between rows, in thousandths of the image's shorter side | 0–500 | 120 |
+  | `x`, `y` (dragged) | The mark's center, in thousandths of the image's width from its left edge and of its height from its top, so the center stays on the image | 0–1,000 | Where the drag left it |
+  | `offsetX`, `offsetY` (tiled) | How far the pattern was dragged from the image's center, in thousandths of the image's width (to the right) and of its height (down) | −1,000–1,000 | 0 |
 
   The mark is text (`text`, one line of 1 to 500 characters that is not
   blank and holds no control characters; `weight`, `regular` or `bold`;
   `color`, `#rrggbb` as sRGB; `shadow`) or an image (`key`, `name`). The
   placement is a corner (`topLeft`, `topRight`, `bottomLeft`,
-  `bottomRight`, with its margin), the center, or tiled. For example
-  `{"kind":"watermark","mark":{"kind":"text","text":"© 2026 Ada",
+  `bottomRight`, with its margin), the center, `free` (dragged, with `x`
+  and `y`), or tiled (with `angle`, `spacing`, `offsetX`, `offsetY`). For
+  example `{"kind":"watermark","mark":{"kind":"text","text":"© 2026 Ada",
   "weight":"regular","color":"#ffffff","shadow":true},"placement":
   {"kind":"corner","corner":"bottomRight","margin":30},"size":250,
-  "opacity":70}`.
+  "opacity":70}`; dragged, its placement is
+  `{"kind":"free","x":620,"y":180}`, and dragged tiles are
+  `{"kind":"tiled","angle":30,"spacing":120,"offsetX":-150,"offsetY":40}`.
 - **Text** is laid out by `usvg` and drawn by `resvg` with the fonts of
   annotations (§6.4): the bundled Inter, then, for characters Inter lacks,
   the families the annotate tool's text names, in order (PingFang SC,
@@ -1173,13 +1178,14 @@ edited so far, entering edit mode first if needed.
 - **Drawing.** The mark is drawn once into an 8-bit premultiplied
   `tiny-skia` pixmap: text through `resvg`; an image scaled to the mark's
   size in pixels with Lanczos3 (`Op::Resize`'s code), then copied pixel
-  for pixel, or resampled bicubically when tiles turn it. In a corner or
-  the center the mark goes at its exact place, text to a fraction of a
-  pixel, and only its part on the image is drawn. Tiles are rows turned
-  by the angle about the image's center, where one mark is centered, with
-  marks a width and a gap apart along a row and rows a height and a gap
-  apart, every other row shifted half a step along; each tile is placed
-  at the nearest whole pixel. More than 100,000 tiles are refused. The
+  for pixel, or resampled bicubically when tiles turn it. In a corner, in
+  the center, or where it was dragged, the mark goes at its exact place,
+  text to a fraction of a pixel, and only its part on the image is drawn.
+  Tiles are rows turned by the angle about the image's center moved by
+  the offset, where one mark is centered, with marks a width and a gap
+  apart along a row and rows a height and a gap apart, every other row
+  shifted half a step along; each tile is placed at the nearest whole
+  pixel. More than 100,000 tiles are refused. The
   pixmap then goes over the image `opacity` times as opaque, in the
   image's own sample type, with the annotate tool's compositing, in bands
   of 64 rows on `rayon`: the size stays, 16-bit and floating-point images
@@ -1202,14 +1208,39 @@ edited so far, entering edit mode first if needed.
   settings, so it is changed rather than stacked; Cancel puts it back.
   The history names it by its text, cut at 32 characters ("Watermark
   “© 2026 Ada”"), or by the image's file name.
+- **Dragging on the image.** A layer over the viewer's image
+  (`WatermarkLayer`) moves the mark where it is drawn. A single mark is
+  found under the pointer by its box as Rust lays it out
+  (`watermark_area`: its text's ink or its image, as fractions of the
+  image, asked for after each change as previews are, so the UI never
+  measures text itself), widened by 6 CSS pixels, and outlined while the
+  pointer is on it. A drag on it of 3 CSS pixels or more makes the
+  placement `free`, centered where the mark was plus the drag, rounded to
+  thousandths and kept on the image; the outline follows the pointer at
+  once and the previews catch up. A press anywhere else reaches the
+  viewer, which pans a zoomed image as usual. With Tiled, a drag anywhere
+  on the image moves the whole pattern, up to the image's width or height
+  either way; the wheel and two-finger scroll still pan, and Ctrl or ⌘
+  with the wheel zooms (§6.1). A click moves nothing, and a drag the
+  system cancels puts the mark back. A drag only changes the settings, so
+  however long it is, Apply adds one step. After a single mark is dragged
+  no spot of the picker is current, the position reads Custom, and Margin
+  hides; choosing a spot puts the mark there, and choosing Tiled, even
+  when it is current, centers the pattern again. Reopening the tool keeps
+  where the mark or the pattern was dragged.
 - **Preview.** As the adjust tool's (below, "Light adjustments"):
   `edit_preview` applies the operation to the screen-sized proxy, one
   request at a time, the newest waiting (`LatestLoader`), so typing and
-  dragging never queue stale previews. Every length being a share of the
+  dragging never queue stale previews. As the adjust tool's do, a
+  preview replacing an image of the same proportions keeps a zoom and
+  position the user chose (`carryView`) instead of fitting the window, so
+  the mark can be dragged on a zoomed image; once the tool closes, the
+  edit fits again. Every length being a share of the
   image, the same operation on a copy twice the size draws a mark twice
   the size (`the_same_watermark_on_a_copy_twice_the_size_is_twice_the_size`
-  in `watermark.rs`); the preview differs from the export only where the
-  proxy was resampled and where tiles round to whole pixels.
+  in `watermark.rs`, dragged marks and tiles included); the preview
+  differs from the export only where the proxy was resampled and where
+  tiles round to whole pixels.
 - **Export** writes the mark into the pixels, as every operation is: the
   file holds no separate layer and no record of the watermark, and its
   metadata is kept or stripped as the export sheet says.
@@ -1392,7 +1423,10 @@ edit mode first if needed.
   The UI sends one request at a time, and changes made meanwhile replace
   each other, so only the newest is sent next (`LatestLoader`): a dragged
   slider shows each preview that finishes and never queues stale ones. As
-  with every edit, a new preview fits the window. The UI hands the viewer
+  with the watermark tool's (owner, 2026-12-11), a new preview keeps a zoom
+  and position the user chose (`carryView`), so a detail stays in view
+  while a slider moves; zoomed past the proxy's size, it shows the proxy's
+  pixels, and once the tool closes the edit fits. The UI hands the viewer
   each preview only once its display rendition is decoded
   (`Viewer.preload`), because the viewer drops a rendition still loading
   when another image comes, which left a dragged slider showing nothing

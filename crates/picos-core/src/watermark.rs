@@ -1,11 +1,13 @@
 //! Watermarks (DESIGN.md §6.10, "Watermark"): a line of text or an image
-//! drawn over the image, in a corner, in the center, or tiled across it.
+//! drawn over the image, in a corner, in the center, where the user
+//! dragged it, or tiled across it.
 //!
 //! Every length is a share of the image the operation applies to: the
 //! mark's width of the image's width, the margin and the gap between tiles
-//! of its shorter side. So one operation draws the same picture on a copy
-//! of any size, which `edit_preview` needs to preview on a screen-sized
-//! copy.
+//! of its shorter side, a dragged mark's center and how far tiles were
+//! dragged of its width and height. So one operation draws the same
+//! picture on a copy of any size, which `edit_preview` needs to preview on
+//! a screen-sized copy.
 //!
 //! Text is laid out and drawn by `resvg` with the fonts annotations use:
 //! the bundled Inter, then the system's fonts for characters Inter lacks.
@@ -27,7 +29,7 @@ use resvg::usvg;
 use serde::{Deserialize, Serialize};
 
 use crate::annotate::{self, over};
-use crate::edit::{self, Channel, Filter, MAX_PIXELS};
+use crate::edit::{self, Area, Channel, Filter, MAX_PIXELS};
 use crate::{Error, Result, render};
 
 /// Widths a mark may have, in thousandths of the image's width.
@@ -45,6 +47,10 @@ pub const MAX_ANGLE: i8 = 45;
 /// Widest gap between tiled marks, in thousandths of the image's shorter
 /// side.
 pub const MAX_SPACING: u16 = 500;
+
+/// Farthest tiles may be dragged from the image's center either way, in
+/// thousandths of the image's width (sideways) or height (up and down).
+pub const MAX_OFFSET: i16 = 1000;
 
 /// Longest text, in characters.
 pub const MAX_TEXT: usize = 500;
@@ -123,19 +129,36 @@ pub enum Weight {
 
 /// Where a watermark goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Placement {
     /// In `corner`, `margin` thousandths of the image's shorter side from
     /// both its edges ([`MAX_MARGIN`]).
     Corner { corner: Corner, margin: u16 },
     /// Centered on the image.
     Center,
-    /// Rows of marks across the whole image, one centered on it, turned
-    /// `angle` degrees counterclockwise (so text rises to the right; up to
-    /// [`MAX_ANGLE`] either way), with gaps of `spacing` thousandths of the
-    /// image's shorter side between marks and between rows
-    /// ([`MAX_SPACING`]). Every other row is shifted half a mark along.
-    Tiled { angle: i8, spacing: u16 },
+    /// Where the user dragged it: centered `x` thousandths of the image's
+    /// width from its left edge and `y` thousandths of its height from its
+    /// top, each 0 to 1,000, so the center stays on the image.
+    Free { x: u16, y: u16 },
+    /// Rows of marks across the whole image, turned `angle` degrees
+    /// counterclockwise (so text rises to the right; up to [`MAX_ANGLE`]
+    /// either way), with gaps of `spacing` thousandths of the image's
+    /// shorter side between marks and between rows ([`MAX_SPACING`]). Every
+    /// other row is shifted half a mark along. One mark is centered on the
+    /// image's center moved `offset_x` thousandths of the image's width to
+    /// the right and `offset_y` thousandths of its height down (negative to
+    /// the left and up, at most [`MAX_OFFSET`]), where the user dragged the
+    /// pattern, and the rows turn about it.
+    Tiled {
+        angle: i8,
+        spacing: u16,
+        offset_x: i16,
+        offset_y: i16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +198,18 @@ impl Watermark {
                 return Err(Error::InvalidEdit(
                     "tiled watermarks are at most 50 % of the image's shorter side apart",
                 ));
+            }
+            Placement::Tiled {
+                offset_x, offset_y, ..
+            } if offset_x.unsigned_abs().max(offset_y.unsigned_abs())
+                > MAX_OFFSET.unsigned_abs() =>
+            {
+                return Err(Error::InvalidEdit(
+                    "tiled watermarks move at most the image's width or height either way",
+                ));
+            }
+            Placement::Free { x, y } if x.max(y) > 1000 => {
+                return Err(Error::InvalidEdit("a watermark's center is on the image"));
             }
             _ => {}
         }
@@ -275,26 +310,26 @@ fn rgb(color: &str) -> Result<[u8; 3]> {
 pub fn apply(image: DynamicImage, watermark: &Watermark) -> Result<DynamicImage> {
     watermark.validate()?;
     let (width, height) = (f64::from(image.width()), f64::from(image.height()));
-    let shorter = width.min(height);
     let mark = prepare(&watermark.mark, width * f64::from(watermark.size) / 1000.0)?;
     let (mark_width, mark_height) = mark.size;
+    let at = center(watermark.placement, (width, height), mark.size);
 
     let (stamp, places) = match watermark.placement {
-        Placement::Tiled { angle, spacing } => {
+        Placement::Tiled { angle, spacing, .. } => {
             // Drawn once, turned, around the mark's center at the origin.
             let place = Transform::from_rotate(-f32::from(angle));
             let Some(bounds) = mark.drawing.bounds(place).map(whole) else {
                 return Ok(image);
             };
             let stamp = stamp(&mark.drawing, place, bounds, angle != 0)?;
-            let gap = shorter * f64::from(spacing) / 1000.0;
+            let gap = width.min(height) * f64::from(spacing) / 1000.0;
             let step = ((mark_width + gap).max(1.0), (mark_height + gap).max(1.0));
             let reach = f64::hypot(
                 bounds.0.abs().max(bounds.2.abs()) as f64,
                 bounds.1.abs().max(bounds.3.abs()) as f64,
             );
             let (columns, rows) = (stamp.width() as i64, stamp.height() as i64);
-            let places = tiles((width, height), angle, step, reach)?
+            let places = tiles((width, height), at, angle, step, reach)?
                 .into_iter()
                 .map(|(x, y)| (x.round() as i64 + bounds.0, y.round() as i64 + bounds.1))
                 .filter(|&(x, y)| {
@@ -303,22 +338,8 @@ pub fn apply(image: DynamicImage, watermark: &Watermark) -> Result<DynamicImage>
                 .collect();
             (stamp, places)
         }
-        placement => {
-            let center = match placement {
-                Placement::Corner { corner, margin } => {
-                    let margin = shorter * f64::from(margin) / 1000.0;
-                    let (left, top) = (margin + mark_width / 2.0, margin + mark_height / 2.0);
-                    let (right, bottom) = (width - left, height - top);
-                    match corner {
-                        Corner::TopLeft => (left, top),
-                        Corner::TopRight => (right, top),
-                        Corner::BottomLeft => (left, bottom),
-                        Corner::BottomRight => (right, bottom),
-                    }
-                }
-                _ => (width / 2.0, height / 2.0),
-            };
-            let place = Transform::from_translate(center.0 as f32, center.1 as f32);
+        _ => {
+            let place = Transform::from_translate(at.0 as f32, at.1 as f32);
             let Some((left, top, right, bottom)) = mark.drawing.bounds(place).map(whole) else {
                 return Ok(image);
             };
@@ -338,6 +359,58 @@ pub fn apply(image: DynamicImage, watermark: &Watermark) -> Result<DynamicImage>
     };
     let opacity = f32::from(watermark.opacity) / 100.0;
     Ok(paste_on(image, &stamp, &places, opacity, mark.colored))
+}
+
+/// Where `watermark` draws its mark on a `width` × `height` image, as
+/// fractions of the image: the box of its text's ink or of its image, as
+/// [`apply`] lays it out, for the UI to find the mark under the pointer.
+/// `None` when tiled, since the marks then cover the image. Fails as
+/// [`Watermark::validate`] does.
+pub fn area(watermark: &Watermark, (width, height): (u32, u32)) -> Result<Option<Area>> {
+    watermark.validate()?;
+    if matches!(watermark.placement, Placement::Tiled { .. }) {
+        return Ok(None);
+    }
+    let (width, height) = (f64::from(width), f64::from(height));
+    let size = measure(&watermark.mark, width * f64::from(watermark.size) / 1000.0)?;
+    let (x, y) = center(watermark.placement, (width, height), size);
+    Ok(Some(Area {
+        x: (x - size.0 / 2.0) / width,
+        y: (y - size.1 / 2.0) / height,
+        width: size.0 / width,
+        height: size.1 / height,
+    }))
+}
+
+/// Where `placement` centers a mark of `mark` pixels on a `width` ×
+/// `height` image; for tiles, the mark the rows are laid out from.
+fn center(
+    placement: Placement,
+    (width, height): (f64, f64),
+    (mark_width, mark_height): (f64, f64),
+) -> (f64, f64) {
+    let share = |thousandths: f64, length: f64| length * thousandths / 1000.0;
+    match placement {
+        Placement::Corner { corner, margin } => {
+            let margin = share(f64::from(margin), width.min(height));
+            let (left, top) = (margin + mark_width / 2.0, margin + mark_height / 2.0);
+            let (right, bottom) = (width - left, height - top);
+            match corner {
+                Corner::TopLeft => (left, top),
+                Corner::TopRight => (right, top),
+                Corner::BottomLeft => (left, bottom),
+                Corner::BottomRight => (right, bottom),
+            }
+        }
+        Placement::Center => (width / 2.0, height / 2.0),
+        Placement::Free { x, y } => (share(f64::from(x), width), share(f64::from(y), height)),
+        Placement::Tiled {
+            offset_x, offset_y, ..
+        } => (
+            width / 2.0 + share(f64::from(offset_x), width),
+            height / 2.0 + share(f64::from(offset_y), height),
+        ),
+    }
 }
 
 /// A mark ready to draw at its size on one image.
@@ -412,10 +485,7 @@ fn prepare(mark: &Mark, width: f64) -> Result<Prepared> {
             shadow,
         } => {
             let values = rgb(color)?;
-            let plain = annotate::parse_with_fonts(&text_svg(text, *weight, color, None))?;
-            let ink = ink(plain.root()).ok_or(Error::InvalidEdit(
-                "no font has the characters of the watermark's text",
-            ))?;
+            let (plain, ink) = lay_out(text, *weight, color)?;
             let scale = width as f32 / ink.width();
             let to_mark = Transform::from_scale(scale, scale).pre_translate(
                 -(ink.left() + ink.width() / 2.0),
@@ -446,15 +516,14 @@ fn prepare(mark: &Mark, width: f64) -> Result<Prepared> {
                     to_mark,
                     region,
                 },
-                size: (width, f64::from(ink.height() * scale)),
+                size: text_size(ink, width),
                 colored: values[0] != values[1] || values[1] != values[2],
             })
         }
         Mark::Image { key, .. } => {
             let source = kept(key)?;
             let (source_width, source_height) = (source.image.width(), source.image.height());
-            let height = width * f64::from(source_height) / f64::from(source_width);
-            let (pixels_wide, pixels_high) = (width.round().max(1.0), height.round().max(1.0));
+            let (pixels_wide, pixels_high) = image_size((source_width, source_height), width);
             if pixels_wide * pixels_high > MAX_PIXELS as f64 {
                 return Err(Error::InvalidEdit("the watermark is too large to draw"));
             }
@@ -485,6 +554,50 @@ fn prepare(mark: &Mark, width: f64) -> Result<Prepared> {
             })
         }
     }
+}
+
+/// The width and height in pixels of `mark` drawn `width` pixels wide, as
+/// [`prepare`] makes it, without drawing it.
+fn measure(mark: &Mark, width: f64) -> Result<(f64, f64)> {
+    match mark {
+        Mark::Text {
+            text,
+            weight,
+            color,
+            ..
+        } => Ok(text_size(lay_out(text, *weight, color)?.1, width)),
+        Mark::Image { key, .. } => {
+            let source = kept(key)?;
+            Ok(image_size(
+                (source.image.width(), source.image.height()),
+                width,
+            ))
+        }
+    }
+}
+
+/// `text` laid out at [`TEXT_SIZE`] without a shadow, and its ink.
+fn lay_out(text: &str, weight: Weight, color: &str) -> Result<(usvg::Tree, Rect)> {
+    let tree = annotate::parse_with_fonts(&text_svg(text, weight, color, None))?;
+    let ink = ink(tree.root()).ok_or(Error::InvalidEdit(
+        "no font has the characters of the watermark's text",
+    ))?;
+    Ok((tree, ink))
+}
+
+/// The size of a text mark whose `ink` is scaled to `width` pixels wide.
+fn text_size(ink: Rect, width: f64) -> (f64, f64) {
+    (
+        width,
+        f64::from(ink.height() * (width as f32 / ink.width())),
+    )
+}
+
+/// The whole pixels an image of `source` pixels takes up scaled to `width`
+/// pixels wide, at least one each way.
+fn image_size((source_width, source_height): (u32, u32), width: f64) -> (f64, f64) {
+    let height = width * f64::from(source_height) / f64::from(source_width);
+    (width.round().max(1.0), height.round().max(1.0))
 }
 
 /// An SVG document of `text` on one line, its baseline starting at the
@@ -574,12 +687,13 @@ fn stamp(
 }
 
 /// The centers of tiled marks on a `width` × `height` image: rows turned
-/// `angle` degrees counterclockwise about the image's center, where one
-/// mark is centered, with marks `step.0` apart along a row and rows
-/// `step.1` apart, every other row shifted half a step along; every mark
-/// whose center is within `reach` of the image.
+/// `angle` degrees counterclockwise about `origin`, where one mark is
+/// centered, with marks `step.0` apart along a row and rows `step.1`
+/// apart, every other row shifted half a step along; every mark whose
+/// center is within `reach` of the image.
 fn tiles(
     (width, height): (f64, f64),
+    origin: (f64, f64),
     angle: i8,
     step: (f64, f64),
     reach: f64,
@@ -588,12 +702,8 @@ fn tiles(
     // Along a row (rightward and up when turned counterclockwise, as y
     // grows downward), and from one row to the next.
     let (along, across) = ((cos, -sin), (sin, cos));
-    let corners = [
-        (-width / 2.0, -height / 2.0),
-        (width / 2.0, -height / 2.0),
-        (-width / 2.0, height / 2.0),
-        (width / 2.0, height / 2.0),
-    ];
+    let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)]
+        .map(|(x, y)| (x - origin.0, y - origin.1));
     // The steps along `axis` that cover the image, widened by `reach`.
     let range = |axis: (f64, f64), step: f64, shift: f64| {
         let distances = corners.map(|(x, y)| x * axis.0 + y * axis.1);
@@ -619,8 +729,8 @@ fn tiles(
         for column in first..=last {
             let on = column as f64 * step.0 + shift;
             centers.push((
-                width / 2.0 + on * along.0 + down * across.0,
-                height / 2.0 + on * along.1 + down * across.1,
+                origin.0 + on * along.0 + down * across.0,
+                origin.1 + on * along.1 + down * across.1,
             ));
         }
     }
@@ -759,6 +869,16 @@ mod tests {
         Placement::Corner { corner, margin }
     }
 
+    /// Tiles turned `angle` degrees with gaps of `spacing`, not dragged.
+    fn tiled(angle: i8, spacing: u16) -> Placement {
+        Placement::Tiled {
+            angle,
+            spacing,
+            offset_x: 0,
+            offset_y: 0,
+        }
+    }
+
     /// `mark` `size` thousandths of the image wide at `placement`, opaque.
     fn watermark(mark: Mark, placement: Placement, size: u16) -> Watermark {
         Watermark {
@@ -862,14 +982,7 @@ mod tests {
     #[test]
     fn tiles_cover_the_image_in_turned_rows_with_the_spacing() {
         // Marks of 50 × 50 with gaps of 25: one every 75 pixels.
-        let level = watermark(
-            solid(10, 10, [0, 0, 0, 255]),
-            Placement::Tiled {
-                angle: 0,
-                spacing: 50,
-            },
-            100,
-        );
+        let level = watermark(solid(10, 10, [0, 0, 0, 255]), tiled(0, 50), 100);
         let image = drawn(white(500, 500), &level);
         let black = |x: u32, y: u32| image.get_pixel(x, y).0[0] < 20;
         let clear = |x: u32, y: u32| image.get_pixel(x, y) == &WHITE;
@@ -884,14 +997,7 @@ mod tests {
             assert!(marked, "nothing near {x}, {y}");
         }
 
-        let turned = watermark(
-            solid(10, 10, [0, 0, 0, 255]),
-            Placement::Tiled {
-                angle: 45,
-                spacing: 50,
-            },
-            100,
-        );
+        let turned = watermark(solid(10, 10, [0, 0, 0, 255]), tiled(45, 50), 100);
         let image = drawn(white(500, 500), &turned);
         let black = |x: f64, y: f64| image.get_pixel(x as u32, y as u32).0[0] < 20;
         let clear = |x: f64, y: f64| image.get_pixel(x as u32, y as u32) == &WHITE;
@@ -925,6 +1031,11 @@ mod tests {
             },
             watermark(solid(30, 20, [200, 40, 40, 255]), Placement::Center, 450),
             watermark(text("Ada", "#000000"), corner(Corner::TopLeft, 120), 200),
+            watermark(
+                text("Ada", "#000000"),
+                Placement::Free { x: 700, y: 250 },
+                200,
+            ),
         ];
         for mark in &marks {
             let small = bounds(&drawn(white(300, 200), mark)).unwrap();
@@ -947,6 +1058,8 @@ mod tests {
             placement: Placement::Tiled {
                 angle: 30,
                 spacing: 80,
+                offset_x: 130,
+                offset_y: -270,
             },
             size: 150,
             opacity: 100,
@@ -957,6 +1070,137 @@ mod tests {
             small > 0.0 && (large / small / 4.0 - 1.0).abs() < 0.08,
             "{small} then {large}"
         );
+
+        // A dragged pattern moves twice as far: marks of 30 × 30 with gaps
+        // of 100, from a mark centered at 210, 80, are marks of 60 × 60
+        // with gaps of 200 from 420, 160, every pixel where it was doubled.
+        let dragged = watermark(
+            solid(10, 10, [0, 0, 0, 255]),
+            Placement::Tiled {
+                angle: 0,
+                spacing: 500,
+                offset_x: 200,
+                offset_y: -100,
+            },
+            100,
+        );
+        let small = drawn(white(300, 200), &dragged);
+        let large = drawn(white(600, 400), &dragged);
+        assert!(small.get_pixel(210, 80) != &WHITE && small.get_pixel(150, 100) == &WHITE);
+        for (x, y, pixel) in small.enumerate_pixels() {
+            for (dx, dy) in [(0, 0), (1, 1)] {
+                assert_eq!(
+                    large.get_pixel(2 * x + dx, 2 * y + dy),
+                    pixel,
+                    "at {x}, {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_free_mark_lands_where_asked_and_keeps_its_center_on_the_image() {
+        // 40 × 20 at 25 % of 400 is 100 × 50, here centered at 100, 180.
+        let at = |x, y| {
+            watermark(
+                solid(40, 20, [255, 0, 0, 255]),
+                Placement::Free { x, y },
+                250,
+            )
+        };
+        let image = drawn(white(400, 300), &at(250, 600));
+        assert_eq!(bounds(&image), Some((50, 155, 149, 204)));
+        assert_eq!(image.get_pixel(50, 155), &Rgb([255, 0, 0]));
+        // At the edges the center is on the image, and the rest is cut off.
+        assert_eq!(
+            bounds(&drawn(white(400, 300), &at(0, 1000))),
+            Some((0, 275, 49, 299))
+        );
+        assert_eq!(
+            bounds(&drawn(white(400, 300), &at(1000, 0))),
+            Some((350, 0, 399, 24))
+        );
+        assert!(at(1000, 1000).validate().is_ok());
+        assert!(matches!(
+            at(1001, 500).validate(),
+            Err(Error::InvalidEdit(_))
+        ));
+        assert!(matches!(
+            at(500, 1001).validate(),
+            Err(Error::InvalidEdit(_))
+        ));
+
+        // Text is centered there by its ink: at 280, 75.
+        let mark = watermark(
+            text("Ada", "#000000"),
+            Placement::Free { x: 700, y: 250 },
+            250,
+        );
+        let (left, top, right, bottom) = bounds(&drawn(white(400, 300), &mark)).unwrap();
+        assert!(
+            near(left + right, 559, 2) && near(top + bottom, 149, 2),
+            "ink at {left}, {top} to {right}, {bottom}"
+        );
+    }
+
+    #[test]
+    fn a_tiled_offset_moves_the_whole_pattern() {
+        // 100 thousandths of 500 is 50 pixels right, −40 is 20 pixels up;
+        // inside the image, every pixel is where it was, moved that far.
+        for angle in [0, 30] {
+            let level = watermark(solid(10, 10, [0, 0, 0, 255]), tiled(angle, 50), 100);
+            let mut moved = level.clone();
+            moved.placement = Placement::Tiled {
+                angle,
+                spacing: 50,
+                offset_x: 100,
+                offset_y: -40,
+            };
+            let (before, after) = (
+                drawn(white(500, 500), &level),
+                drawn(white(500, 500), &moved),
+            );
+            assert_ne!(before, after);
+            for y in 100..400 {
+                for x in 100..400 {
+                    assert_eq!(
+                        after.get_pixel(x + 50, y - 20),
+                        before.get_pixel(x, y),
+                        "{angle}°: at {x}, {y}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_area_is_where_the_mark_is_drawn() {
+        for placement in [
+            corner(Corner::TopRight, 50),
+            Placement::Center,
+            Placement::Free { x: 300, y: 800 },
+        ] {
+            for mark in [text("Ada", "#000000"), solid(40, 20, [0, 0, 0, 255])] {
+                let mark = watermark(mark, placement, 250);
+                let found = area(&mark, (400, 300)).unwrap().expect("no area");
+                let (left, top, right, bottom) = bounds(&drawn(white(400, 300), &mark)).unwrap();
+                let edges = [
+                    (left, found.x * 400.0),
+                    (top, found.y * 300.0),
+                    (right + 1, (found.x + found.width) * 400.0),
+                    (bottom + 1, (found.y + found.height) * 300.0),
+                ];
+                for (ink, laid_out) in edges {
+                    assert!(
+                        near(ink, laid_out.round() as u32, 1),
+                        "{mark:?}: drawn to {ink}, laid out to {laid_out}"
+                    );
+                }
+            }
+        }
+        // Tiles cover the image.
+        let pattern = watermark(text("Ada", "#000000"), tiled(30, 100), 250);
+        assert_eq!(area(&pattern, (400, 300)).unwrap(), None);
     }
 
     #[test]
@@ -1136,18 +1380,20 @@ mod tests {
         assert!(refused(
             &|mark| mark.placement = corner(Corner::TopLeft, 201)
         ));
-        assert!(refused(&|mark| {
-            mark.placement = Placement::Tiled {
-                angle: -46,
-                spacing: 0,
-            };
-        }));
-        assert!(refused(&|mark| {
-            mark.placement = Placement::Tiled {
-                angle: 0,
-                spacing: 501,
-            };
-        }));
+        assert!(refused(&|mark| mark.placement = tiled(-46, 0)));
+        assert!(refused(&|mark| mark.placement = tiled(0, 501)));
+        let dragged = |offset_x, offset_y| Placement::Tiled {
+            angle: 0,
+            spacing: 0,
+            offset_x,
+            offset_y,
+        };
+        assert!(!refused(&|mark| mark.placement = dragged(-1000, 1000)));
+        assert!(refused(&|mark| mark.placement = dragged(1001, 0)));
+        assert!(refused(&|mark| mark.placement = dragged(0, -1001)));
+        assert!(refused(
+            &|mark| mark.placement = Placement::Free { x: 1001, y: 0 }
+        ));
         // Escaped for the SVG, not read as markup.
         assert!(
             watermark(text("<b>&amp;", "#000000"), Placement::Center, 500)
@@ -1177,13 +1423,23 @@ mod tests {
             back,
             serde_json::from_str::<serde_json::Value>(json).unwrap()
         );
-        let tiled = r#"{"kind":"tiled","angle":-30,"spacing":100}"#;
-        assert_eq!(
-            serde_json::from_str::<Placement>(tiled).unwrap(),
-            Placement::Tiled {
-                angle: -30,
-                spacing: 100
-            }
-        );
+        for (json, placement) in [
+            (
+                r#"{"kind":"tiled","angle":-30,"spacing":100,"offsetX":-250,"offsetY":40}"#,
+                Placement::Tiled {
+                    angle: -30,
+                    spacing: 100,
+                    offset_x: -250,
+                    offset_y: 40,
+                },
+            ),
+            (
+                r#"{"kind":"free","x":620,"y":180}"#,
+                Placement::Free { x: 620, y: 180 },
+            ),
+        ] {
+            assert_eq!(serde_json::from_str::<Placement>(json).unwrap(), placement);
+            assert_eq!(serde_json::to_string(&placement).unwrap(), json);
+        }
     }
 }

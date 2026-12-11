@@ -9,6 +9,8 @@
   import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
   import { reducedMotion } from '../../lib/motion';
   import PickLayer from '../color/PickLayer.svelte';
+  import WatermarkLayer from '../edit/WatermarkLayer.svelte';
+  import type { WatermarkTool } from '../edit/watermark-tool.svelte';
   import ScanSweep from '../ocr/ScanSweep.svelte';
   import TextLayer from '../ocr/TextLayer.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -31,6 +33,7 @@
   import type { ViewerState } from './viewer-state.svelte';
   import {
     anchorAt,
+    carryView,
     clampScale,
     clampView,
     distance,
@@ -83,6 +86,14 @@
     picking?: boolean;
     /** A click or Return picked `pixel` of `image`, the image shown. */
     onpick?: (image: OpenedImage, pixel: Point) => void;
+    /**
+     * A new image of the same proportions keeps the zoom and position the user chose, rather than
+     * fitting: the adjust and watermark tools' previews, so a detail stays in view while a slider
+     * moves and a mark can be dragged on a zoomed image.
+     */
+    keepView?: boolean;
+    /** The watermark tool's mark, or its tiles, which a drag on the image moves (DESIGN.md §6.10). */
+    watermark?: WatermarkTool | null;
   }
 
   let {
@@ -100,6 +111,8 @@
     oncopytext = () => {},
     picking = false,
     onpick,
+    keepView = false,
+    watermark = null,
   }: Props = $props();
 
   /** The image to show. */
@@ -311,12 +324,21 @@
       const bitmap = await displays.request(url);
       if (bitmap === SKIPPED || token !== loadToken) return;
       failed = false;
-      // Fill stays on from one image to the next; anything else fits.
-      mode = mode === 'fill' ? 'fill' : 'fit';
       stopGlide();
-      orientation = UPRIGHT;
+      const next = { width: image.info.width, height: image.info.height };
+      const kept =
+        keepView && mode === null && shown
+          ? carryView(view, { width: shown.image.info.width, height: shown.image.info.height }, next)
+          : null;
+      if (kept) {
+        view = clampView(kept, orientedSize(next, orientation), viewport);
+      } else {
+        // Fill stays on from one image to the next; anything else fits.
+        mode = mode === 'fill' ? 'fill' : 'fit';
+        orientation = UPRIGHT;
+        view = modeView(mode, next, viewport, dpr);
+      }
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };
-      view = modeView(mode, { width: image.info.width, height: image.info.height }, viewport, dpr);
       ondisplay?.({ image, variant: 'display' });
     } catch {
       if (token !== loadToken) return;
@@ -685,6 +707,9 @@
             onpick={(pixel) => onpick?.(image, pixel)}
           />
         {/key}
+      {/if}
+      {#if watermark && matrix && imageSize}
+        <WatermarkLayer tool={watermark} {view} {matrix} size={imageSize} />
       {/if}
     {:else if !viewer.current}
       <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>
