@@ -1731,6 +1731,12 @@ A copy no button shows keeps its toast: ⌘C on OCR text and a click on a
 palette swatch. The title bar's Copy Image and Copy Path show the check
 and keep their toast, since a shortcut or the ⋯ menu runs them too.
 
+**Sliders or segments.** A choice among fewer than 5 options is a
+segmented control, not a slider (owner, 2026-12-11): the screenshot delay
+(Off, 3, 5, 10 s), the upscale scale (2×, 4×, 8×) and model, the redaction
+style, the export format. Sliders are for ranges; the shortest today is
+the palette count, 8 values (5 to 12).
+
 **Slider values.** Every slider that shows its value (annotate, watermark,
 adjust, straighten, export and batch quality, palette count, compare
 opacity, the QR code's image size, the slideshow interval) takes a typed
