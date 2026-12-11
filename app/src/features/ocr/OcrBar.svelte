@@ -9,6 +9,8 @@
   import { onMount } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import { Copied } from '../../lib/design/copied.svelte';
+  import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { OcrDocument } from '../../lib/ipc/api';
   import { allText, copiedText } from './text-layer';
@@ -16,11 +18,18 @@
   interface Props {
     /** What OCR read; null while it still reads, when the bar offers only Done. */
     result: OcrDocument | null;
-    oncopyall: () => void;
+    /** Copies `text`; resolves whether it did. */
+    oncopy: (text: string) => Promise<boolean>;
     ondone: () => void;
   }
 
-  let { result, oncopyall, ondone }: Props = $props();
+  let { result, oncopy, ondone }: Props = $props();
+
+  const copied = new Copied<'all'>();
+
+  async function copyAll(document: OcrDocument): Promise<void> {
+    if (await oncopy(copiedText(allText(document)))) copied.show('all');
+  }
 
   let bar: HTMLDivElement;
   /** The bar's top-left in the canvas area once dragged; null while it sits centered at the top. */
@@ -116,10 +125,14 @@
       {t(result ? 'ocr.title' : 'ocr.reading')}
     </span>
     {#if result}
+      {@const document = result}
       <Button aria-expanded={showText} aria-controls="ocr-text" onclick={toggleText}>
         {t(showText ? 'ocr.hideText' : 'ocr.showText')}
       </Button>
-      <Button onclick={oncopyall}>{t('ocr.copyAll')}</Button>
+      <Button onclick={() => void copyAll(document)}>
+        <CopyIcon copied={copied.is('all')} size={14} strokeWidth={1.75} />
+        {t(copied.is('all') ? 'copy.copied' : 'ocr.copyAll')}
+      </Button>
     {/if}
     <Button variant="primary" onclick={ondone}>{t('ocr.done')}</Button>
   </div>

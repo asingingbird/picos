@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Check } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import { COPIED_MS } from '../../lib/design/copied.svelte';
+  import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import Sheet from '../../lib/design/Sheet.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type QrFound } from '../../lib/ipc/api';
@@ -15,9 +16,6 @@
   }
 
   let { open = $bindable(), found }: Props = $props();
-
-  /** How long a Copy button reads "Copied". */
-  const COPIED_MS = 1500;
 
   /**
    * What the last action on a result did, told beside it: the sheet covers
@@ -72,12 +70,10 @@
             <Button onclick={() => openAddress(url, index)}>{t('qr.open')}</Button>
           {/if}
           <Button onclick={() => void copy(result, index)}>
-            {#if outcome?.index === index && outcome.copied}
-              <Check size={14} strokeWidth={2} />
-              {t(result.content.kind === 'wifi' && result.content.password ? 'qr.copiedPassword' : 'qr.copied')}
-            {:else}
-              {t(result.content.kind === 'wifi' && result.content.password ? 'qr.copyPassword' : 'qr.copy')}
-            {/if}
+            {@const done = outcome?.index === index && outcome.copied}
+            {@const password = result.content.kind === 'wifi' && result.content.password}
+            <CopyIcon copied={done} size={14} strokeWidth={1.75} />
+            {t(done ? (password ? 'qr.copiedPassword' : 'qr.copied') : password ? 'qr.copyPassword' : 'qr.copy')}
           </Button>
           <span class="status" role="status">
             {#if outcome?.index === index && outcome.message}{outcome.message}{/if}

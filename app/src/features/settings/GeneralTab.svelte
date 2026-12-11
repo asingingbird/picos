@@ -5,6 +5,7 @@
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Select from '../../lib/design/Select.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import type { Language, UpscaleModel } from '../../lib/ipc/api';
@@ -131,7 +132,17 @@
       labelledby="settings-slideshow"
       valuetext={t('settings.seconds', { seconds })}
     />
-    <span class="value tabular">{t('settings.seconds', { seconds })}</span>
+    <span class="value tabular">
+      <!-- A typed interval may fall between the slider's stops; the slider shows the nearest. -->
+      <SliderValue
+        text={t('settings.seconds', { seconds })}
+        value={seconds}
+        min={SLIDESHOW_STEPS[0]!}
+        max={SLIDESHOW_STEPS.at(-1)!}
+        label={t('settings.slideshow')}
+        onValueChange={(slideshowSeconds) => settings.update({ slideshowSeconds })}
+      />
+    </span>
   </Row>
 </Group>
 

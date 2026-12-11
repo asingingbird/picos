@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { ImageDown } from '@lucide/svelte';
+  import { CircleMinus, ImageDown } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { open } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
-  import { Tooltip } from 'bits-ui';
+  import { ContextMenu, Tooltip } from 'bits-ui';
   import { onMount, untrack } from 'svelte';
 
   import AboutSheet from './features/about/AboutSheet.svelte';
@@ -37,7 +37,7 @@
   import { ocrModels } from './features/ocr/ocr-models.svelte';
   import OcrBar from './features/ocr/OcrBar.svelte';
   import OcrDownloadSheet from './features/ocr/OcrDownloadSheet.svelte';
-  import { allText, copiedText } from './features/ocr/text-layer';
+  import { copiedText } from './features/ocr/text-layer';
   import CommandPalette from './features/palette/CommandPalette.svelte';
   import MoreMenu from './features/palette/MoreMenu.svelte';
   import type { PaletteItem } from './features/palette/types';
@@ -59,6 +59,8 @@
   import { TOOL_ICONS } from './lib/chrome/tool-icons';
   import Checkbox from './lib/design/Checkbox.svelte';
   import ConfirmDialog from './lib/design/ConfirmDialog.svelte';
+  import { Copied } from './lib/design/copied.svelte';
+  import CopyIcon from './lib/design/CopyIcon.svelte';
   import IconButton from './lib/design/IconButton.svelte';
   import Toast from './lib/design/Toast.svelte';
   import { setLanguage, t, type MessageKey } from './lib/i18n/index.svelte';
@@ -99,7 +101,7 @@
     shortcutLabel,
     type ActionId,
   } from './lib/shortcuts';
-  import { BAR_TOOLS, barLayout } from './lib/title-bar';
+  import { BAR_TOOLS, barLayout, removeTool } from './lib/title-bar';
   import { showToast } from './lib/toast.svelte';
 
   type SettingsTab = 'general' | 'appearance' | 'shortcuts';
@@ -125,6 +127,8 @@
   let stitching = $state(false);
   /** The Customize Title Bar sheet (DESIGN.md §7.2). */
   let customizing = $state(false);
+  /** The tool the title bar's right-click menu was opened on, if any. */
+  let barMenuTool = $state<ActionId | null>(null);
   /** The title bar's tools a narrow window has no room for; the ⋯ menu offers them. */
   let barHidden = $state<ActionId[]>([]);
   /** The Make PDF sheet (DESIGN.md §6.10). */
@@ -903,13 +907,19 @@
     ocr = null;
   }
 
-  /** Copies text OCR read, grouped by block: a line per line, blocks a blank line apart. */
-  async function copyText(blocks: string[][]): Promise<void> {
+  /**
+   * Puts `text` on the clipboard and resolves whether it did, telling a
+   * failure in a toast. `message` tells a success too, for a copy no button
+   * shows with its check (DESIGN.md §7.4).
+   */
+  async function copyToClipboard(text: string, message?: string): Promise<boolean> {
     try {
-      await api.copyText(copiedText(blocks));
-      showToast(t('toast.copiedText'));
+      await api.copyText(text);
+      if (message) showToast(message);
+      return true;
     } catch {
       showToast(t('toast.copyFailed'));
+      return false;
     }
   }
 
@@ -934,15 +944,8 @@
     }
   }
 
-  /** Copies a color or a palette, then says so with `message`. */
-  async function copyColor(text: string, message: string): Promise<void> {
-    try {
-      await api.copyText(text);
-      showToast(message);
-    } catch {
-      showToast(t('toast.copyFailed'));
-    }
-  }
+  /** The title bar's copy button that shows its check. */
+  const copiedAction = new Copied<FileAction>();
 
   /** Opens the screenshot saved at `path` in the annotate tool, leaving any edit in progress. */
   async function annotateCapture(path: string): Promise<void> {
@@ -978,6 +981,7 @@
     reveal: { call: api.revealInFolder, failed: 'toast.revealFailed' },
   };
 
+  /** Runs a file action; a copy also shows the check on its title bar button. */
   async function fileAction(kind: FileAction): Promise<void> {
     const target = edit?.image ?? image;
     if (!target) return;
@@ -985,6 +989,7 @@
     try {
       await call(target.id);
       if (done) showToast(t(done));
+      if (kind !== 'reveal') copiedAction.show(kind);
     } catch {
       showToast(t(failed));
     }
@@ -1264,15 +1269,23 @@
 {#snippet barButton(id: ActionId)}
   {@const Icon = TOOL_ICONS[id]}
   {#if Icon}
-    <IconButton
-      label={t(actionSpec(id).label)}
-      shortcut={shortcutLabel(id, overrides)}
-      pressed={barPressed(id)}
-      disabled={!barEnabled(id)}
-      onclick={() => run(id)}
-    >
-      <Icon size={16} strokeWidth={1.5} />
-    </IconButton>
+    {@const copied = (id === 'copyImage' || id === 'copyPath') && copiedAction.is(id)}
+    <!-- Names the tool for the title bar's right-click menu; it takes no room of its own. -->
+    <span class="bar-tool" data-tool={id}>
+      <IconButton
+        label={copied ? t('copy.copied') : t(actionSpec(id).label)}
+        shortcut={shortcutLabel(id, overrides)}
+        pressed={barPressed(id)}
+        disabled={!barEnabled(id)}
+        onclick={() => run(id)}
+      >
+        {#if id === 'copyImage' || id === 'copyPath'}
+          <CopyIcon {copied} icon={Icon} />
+        {:else}
+          <Icon size={16} strokeWidth={1.5} />
+        {/if}
+      </IconButton>
+    </span>
   {/if}
 {/snippet}
 
@@ -1280,20 +1293,55 @@
 <Tooltip.Provider delayDuration={500} ignoreNonKeyboardFocus>
   <div class="app">
     {#if !fullscreen || barRevealed}
-      <div class="bar" class:overlay={fullscreen}>
-        <TitleBar
-          {title}
-          {detail}
-          leading={bar.leading}
-          trailing={bar.trailing}
-          button={barButton}
-          bind:hidden={barHidden}
-        >
-          {#snippet end()}
-            <MoreMenu items={menuItems} bind:open={menuOpen} />
+      <!-- A right-click on the bar offers to customize it, and to remove the tool under the pointer. -->
+      <ContextMenu.Root>
+        <ContextMenu.Trigger>
+          {#snippet child({ props })}
+            <div
+              {...props}
+              class="bar"
+              class:overlay={fullscreen}
+              oncontextmenucapture={(event) => {
+                const tool = event.target instanceof Element ? event.target.closest('[data-tool]') : null;
+                barMenuTool = BAR_TOOLS.find((id) => id === tool?.getAttribute('data-tool')) ?? null;
+              }}
+            >
+              <TitleBar
+                {title}
+                {detail}
+                leading={bar.leading}
+                trailing={bar.trailing}
+                button={barButton}
+                bind:hidden={barHidden}
+              >
+                {#snippet end()}
+                  <MoreMenu items={menuItems} bind:open={menuOpen} />
+                {/snippet}
+              </TitleBar>
+            </div>
           {/snippet}
-        </TitleBar>
-      </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="menu">
+            {@const Customize = TOOL_ICONS.customizeTitleBar}
+            {#if barMenuTool}
+              {@const tool = barMenuTool}
+              <ContextMenu.Item
+                class="menu-item"
+                onSelect={() => settings.update({ titleBar: removeTool(bar, tool) })}
+              >
+                <CircleMinus size={16} strokeWidth={1.5} />
+                <span>{t('titleBar.removeTool', { tool: t(actionSpec(tool).label) })}</span>
+              </ContextMenu.Item>
+            {/if}
+
+            <ContextMenu.Item class="menu-item" onSelect={() => (customizing = true)}>
+              {#if Customize}<Customize size={16} strokeWidth={1.5} />{/if}
+              <span>{t('action.customizeTitleBar')}</span>
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
     {/if}
 
     <main class="body">
@@ -1318,7 +1366,8 @@
             turnable={!tool}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
-            oncopytext={(blocks) => void copyText(blocks)}
+            oncopytext={(blocks, announce) =>
+              copyToClipboard(copiedText(blocks), announce ? t('toast.copiedText') : undefined)}
             picking={picking && !tool && !comparing}
             onpick={(target, pixel) => void pickAt(target, pixel)}
             keepView={tool?.kind === 'watermark' || tool?.kind === 'adjust'}
@@ -1327,19 +1376,12 @@
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
           {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}
           {#if ocr && !tool}
-            {@const result = ocr.result}
-            <OcrBar
-              {result}
-              oncopyall={() => {
-                if (result) void copyText(allText(result));
-              }}
-              ondone={closeText}
-            />
+            <OcrBar result={ocr.result} oncopy={(text) => copyToClipboard(text)} ondone={closeText} />
           {/if}
           {#if colorCard}
             <ColorCard
               color={colorCard.color}
-              oncopy={(value) => void copyColor(value, t('color.copied', { value }))}
+              oncopy={(value) => copyToClipboard(value)}
               onclose={() => {
                 setPicking(false);
                 colorCard = null;
@@ -1523,7 +1565,7 @@
     <PaletteSheet
       bind:open={extractingPalette}
       image={edit?.image ?? image}
-      oncopy={(text, message) => void copyColor(text, message)}
+      oncopy={(text, message) => copyToClipboard(text, message)}
       onexported={(path) => {
         showToast(t('toast.exported', { name: fileName(path) }));
         void viewer.refreshFolder();
@@ -1592,6 +1634,10 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
+  }
+
+  .bar-tool {
+    display: contents;
   }
 
   .overlay {

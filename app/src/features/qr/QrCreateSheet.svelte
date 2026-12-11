@@ -8,6 +8,7 @@
   import Select from '../../lib/design/Select.svelte';
   import Sheet from '../../lib/design/Sheet.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, errorKind, type QrContent, type QrLogo, type QrOptions, type QrPreview } from '../../lib/ipc/api';
@@ -193,7 +194,7 @@
         </div>
         {#if withLogo}
           <div class="row">
-            <span id="{uid}-area">{t('qr.logoArea', { percent: Math.round(logoArea * 100) })}</span>
+            <span id="{uid}-area">{t('qr.logoArea')}</span>
             <Slider
               value={logoArea * 100}
               min={5}
@@ -203,6 +204,16 @@
               labelledby="{uid}-area"
               valuetext="{Math.round(logoArea * 100)}%"
             />
+            <span class="value tabular">
+              <SliderValue
+                text="{Math.round(logoArea * 100)}%"
+                value={Math.round(logoArea * 100)}
+                min={5}
+                max={20}
+                label={t('qr.logoArea')}
+                onValueChange={(percent) => (logoArea = percent / 100)}
+              />
+            </span>
           </div>
         {/if}
       {/if}
@@ -264,6 +275,12 @@
 
   .row > span {
     flex: none;
+  }
+
+  .value {
+    min-width: 3ch;
+    color: var(--text-secondary);
+    text-align: right;
   }
 
   .field {

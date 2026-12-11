@@ -6,6 +6,7 @@
   import IconButton from '../../lib/design/IconButton.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { FolderEntry, OpenedImage } from '../../lib/ipc/api';
@@ -109,7 +110,16 @@
         labelledby="{uid}-opacity"
         valuetext="{opacity}%"
       />
-      <span class="value tabular">{opacity}%</span>
+      <span class="value tabular">
+        <SliderValue
+          text="{opacity}%"
+          value={opacity}
+          min={0}
+          max={100}
+          label={t('compare.opacity')}
+          onValueChange={onopacity}
+        />
+      </span>
     </div>
   {/if}
 </div>

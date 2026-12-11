@@ -319,9 +319,9 @@ pixels.
 - [ ] `picos-capture` on `xcap`; macOS permission onboarding; Wayland portal path.
 - [ ] Per-monitor overlay windows with frozen frame, window snapping, HiDPI mapping.
 - [x] Take Screenshot from inside picos: `Mod+Shift+X`, the title bar's
-      camera button, or the palette. No tray icon and no global hotkey
-      (decided 2026-12-08): picos does no background work and quits with
-      its last window.
+      camera button, or the palette. No tray icon (decided 2026-12-08):
+      picos quits with its last window. While it runs, the same chord
+      works system-wide (2026-12-11, P6 below).
 - [x] Pin windows (zoom, opacity, click-through). Pin to Screen floats the
       image as shown in a transparent, always-on-top window; scroll zooms
       around the pointer, Ctrl or ⌘ + scroll and the right-click menu fade
@@ -506,6 +506,44 @@ in `docs/perf/`.
       its icon, under its group's heading, and scrolls when taller than
       the window. Checked on Windows; macOS and Linux are on the check
       lists.
+- [x] Language in Settings → General (built 2026-12-10, §3): System,
+      English, or 简体中文; the main window switches at once, and pins
+      and capture overlays use it as they open. Checked on Windows,
+      English over a Chinese system, a pin included.
+- [x] Annotate's style sliders (built 2026-12-10 and 2026-12-11, §6.4):
+      line width in the image's pixels from 1 pixel, text size for text
+      and badges, and a magnifier's zoom from 1.5× to 8×; each follows
+      the selected shape, and a drag is one undo step. Checked on Windows
+      on a 1280 × 2781 photo: width 19 px at first, typed down to 1 px;
+      text 93 px; a magnifier set to 4×.
+- [x] A right-click on a slider's number types a value (built 2026-12-11,
+      §7.4), on every slider that shows one. Checked on Windows in
+      annotate and Settings: Escape closes only the field, and a typed
+      7 s slideshow interval falls between the stops and is saved.
+- [x] The title bar's right-click menu (built 2026-12-11, §7.2): Remove
+      "tool" on a button, and Customize Title Bar; the sheet's Restore
+      Defaults is now Reset. Checked on Windows.
+- [x] AI upscale 8× (built 2026-12-11, §6.8): a 2× pass, then a 4× pass
+      on its result. Checked on Windows with Fast: a 512 × 512 PNG became
+      4096 × 4096 in about 17 s with the 22.5 MB download (n = 1); its time
+      against 4× is not measured.
+- [x] Watermark dragged anywhere (built 2026-12-11, §6.10): a single mark
+      moves freely (Custom in the picker), tiles shift as a whole. Checked
+      on Windows, also from the bottom corner where the HUD floats. The
+      watermark and adjust tools' previews keep the user's zoom and
+      position; checked on Windows for adjust at 75 %.
+- [x] Screenshots (built 2026-12-11, §6.5): picos stays visible and its
+      windows can be picked; Take Screenshot's chord works system-wide
+      while picos runs (Settings → General, on by default; off on
+      Wayland); a delay of 3, 5, or 10 s with a countdown. Checked on
+      Windows: picos in the frozen frame and outlined, the chord from
+      another app, the countdown and its Escape, one capture when picos is
+      in front. Another virtual desktop, macOS Spaces and full-screen apps,
+      and Linux are on the check lists.
+- [x] Copy buttons as in buddy (built 2026-12-10, §7.4): a green check
+      and "Copied" for 1.5 s in place of the success toast. Checked on
+      Windows on the color card, the palette's Copy All, and the title
+      bar's Copy Image; OCR's and the QR sheet's were not run.
 
 **Exit criteria:** a `v1.0.0` tag produces a release that installs on all
 three OSes, and a machine running the previous release updates to it through

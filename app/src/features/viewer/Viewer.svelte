@@ -80,8 +80,8 @@
     text?: OcrDocument | null;
     /** OCR is reading the image shown: a light sweeps down it. */
     reading?: boolean;
-    /** Copies text from the text layer, grouped by block. */
-    oncopytext?: (blocks: string[][]) => void;
+    /** Copies text from the text layer, grouped by block (`TextLayer`'s `oncopy`). */
+    oncopytext?: (blocks: string[][], announce: boolean) => Promise<boolean>;
     /** The eyedropper (DESIGN.md §6.10): a crosshair and loupe over the image, where clicks pick instead of panning. */
     picking?: boolean;
     /** A click or Return picked `pixel` of `image`, the image shown. */
@@ -108,7 +108,7 @@
     turnable = true,
     text = null,
     reading = false,
-    oncopytext = () => {},
+    oncopytext = async () => false,
     picking = false,
     onpick,
     keepView = false,

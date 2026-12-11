@@ -552,9 +552,19 @@ why and disables Apply. Enter applies; `Esc` cancels, from a field too.
   width, text size, fill, redaction mode) is set in the edit inspector,
   which the tool takes over as crop and resize do, instead of a popover.
   The colors are Apple's six system colors, black, white, and any other
-  from the color picker (§7.4). A selected shape follows the picker as it
-  moves, and one pick is one step of the tool's undo: the changes join the
-  step its first change made until anything else changes the drawing.
+  from the color picker (§7.4). Line width, text size, and a magnifier's
+  zoom are sliders, and each shows the selected shape's value. Line width
+  runs in the image's pixels from 1 pixel to 20 units and starts at 4
+  units, where a unit is a pixel per 600 pixels of the image's long side
+  (at least one), so a new line looks alike on a screenshot and on a
+  photo; the highlighter's value is its stroke, five times the pen's. Text
+  size runs from 6 pixels to 100 units and starts at 20, a badge's radius
+  being three quarters of it; zoom runs from 1.5× to 8× in tenths and
+  starts at 2× (Rust takes 1× to 16×). A selected shape follows the picker
+  or a slider as it moves, and one pick or drag is one step of the tool's
+  undo: the changes join the step its first change made until anything
+  else changes the drawing. A value typed after a right-click on the
+  number (§7.4) is a step of its own.
 
 ### 6.5 Screenshot
 
@@ -974,7 +984,7 @@ from the image as it shows, edits included; the UI is
   viewer shows colors outside sRGB, which a pick clips to sRGB.
 - **The color card** (at the top left of the canvas, raised like the HUD)
   shows the swatch and three rows, each with a copy button that copies the
-  text and says so in a toast:
+  text and shows the check (§7.4):
   - HEX: `#RRGGBB`, or `#RRGGBBAA` when not opaque, in capitals;
   - RGB: `rgb(r, g, b)`, or `rgba(r, g, b, a)`;
   - HSL: `hsl(h, s%, l%)`, or `hsla(h, s%, l%, a)`, in whole degrees and
@@ -1545,7 +1555,8 @@ carries previous, zoom, fit or fill, rotate, and next. In full screen the
 title bar, the filmstrip, and the info panel step aside (§6.1, item 10).
 
 **Customize Title Bar** (owner, 2026-12-10; Settings → Appearance, the ⋯
-menu, and the palette) arranges every button but the ⋯ menu, as macOS's
+menu, the palette, and a right-click on the title bar) arranges every
+button but the ⋯ menu, as macOS's
 Customize Toolbar does. The sheet shows the bar as it will look, the title
 in the middle, and below it a shelf of the tools the bar does not hold: 41
 actions that work as buttons (`BAR_TOOLS` in `lib/title-bar.ts`: file
@@ -1558,7 +1569,7 @@ frame). Clicking a shelf tool adds it at the end of the leading side. From
 the keyboard the arrow keys
 move between buttons, Alt (⌥) with an arrow moves one, crossing the title
 at a side's inner end, and Delete (⌫ on a Mac) removes one; a live region
-says what changed. Changes apply at once; Restore Defaults returns to the
+says what changed. Changes apply at once; Reset returns to the
 bar above. Dragging uses pointer events, since Tauri's file drop takes
 HTML drag and drop on Windows. The setting is `titleBar`: the action IDs
 of each side in order (`leading`, `trailing`), null for the defaults.
@@ -1576,14 +1587,18 @@ a heading per group (File, Browse, View, Edit, Tools, Window); when it is
 taller than the room below the bar it ends at the window's bottom and
 scrolls. The palette lists every action.
 
-Right-click does nothing in picos for now (owner, 2026-12-09), leaving it
-free for a use of its own later. The webview's page menu (Back, Reload,
-Save As, Print, Inspect) never shows, in any window, read-only text such as
-OCR's text panel included; editable text fields keep the system's Cut,
-Copy, and Paste, and a pin keeps its own menu (§6.5). In the macOS
+A right-click on the title bar (owner, 2026-12-11) opens a menu as macOS's
+toolbars do: Remove “tool” when it was on a button, and Customize Title
+Bar. A right-click on a slider's number turns it into a field to type a
+value (§7.4). Elsewhere a right-click does nothing, leaving it free for a
+use of its own later (owner, 2026-12-09). The webview's page menu (Back,
+Reload, Save As, Print, Inspect) never shows, in any window, read-only text
+such as OCR's text panel included; editable text fields keep the system's
+Cut, Copy, and Paste, and a pin keeps its own menu (§6.5). In the macOS
 release build a right-click on the image, OCR text, OCR's text panel, and
-the title bar opened nothing, and the palette's field showed WKWebView's
-text menu **[verified on macOS 27.2 with posted right-clicks]**.
+the title bar (before its menu) opened nothing, and the palette's field
+showed WKWebView's text menu **[verified on macOS 27.2 with posted
+right-clicks]**.
 
 - **macOS:** Tauri's overlay title bar (`titleBarStyle: "Overlay"`,
   `hiddenTitle: true`; both are Tauri 2 config keys **[verified]**) keeps the
@@ -1705,6 +1720,26 @@ one ⌘Z undoes the whole pick. In the Stitch and QR sheets the picker sits
 above the sheet, and clicks in the part of it outside the sheet leave the
 sheet open. Recent gains the color each picker closes with, not the ones
 passed on the way.
+
+**Copy buttons** work as buddy's do: a click copies, the button's icon
+turns into a green check (`--success-text`) and its label or tooltip says
+"Copied" for 1.5 s, then the copy icon comes back; the check grows in
+unless motion is reduced (`CopyIcon`, `Copied`). It replaces the success
+toast for the color card's rows, an OCR block's button, OCR's and the
+palette's Copy All, and the QR results' Copy. A failure says so in a toast.
+A copy no button shows keeps its toast: ⌘C on OCR text and a click on a
+palette swatch. The title bar's Copy Image and Copy Path show the check
+and keep their toast, since a shortcut or the ⋯ menu runs them too.
+
+**Slider values.** Every slider that shows its value (annotate, watermark,
+adjust, straighten, export and batch quality, palette count, compare
+opacity, the QR code's image size, the slideshow interval) takes a typed
+one: a right-click on the number turns it into a field holding the value,
+selected (`SliderValue`). Return or leaving the field takes it, kept inside
+the slider's range and moved to its nearest step; Escape closes only the
+field. It reads the number as people type it: a decimal point or comma, a
+true minus sign, and a unit after it. The tooltip on the number says so. A
+typed slideshow interval may fall between the slider's stops.
 
 **Icons:** Lucide at 16 px and 20 px with a 1.5 px stroke.
 

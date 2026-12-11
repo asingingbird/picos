@@ -4,6 +4,7 @@
   import Button from '../../lib/design/Button.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { formatSetting, LIMITS, SETTINGS } from './adjust';
   import type { AdjustTool } from './adjust-tool.svelte';
@@ -30,11 +31,23 @@
   {#each SETTINGS as setting (setting)}
     {@const value = tool.settings[setting]}
     {@const name = t(`adjust.${setting}`)}
+    <!-- Exposure shows in stops, hundredths of the stored value. -->
+    {@const shown = setting === 'exposure' ? 0.01 : 1}
     <div class="setting">
       <div class="row">
         <span id="{uid}-{setting}" class="name">{name}</span>
         <span class="end">
-          <span class="value tabular">{formatSetting(setting, value)}</span>
+          <span class="value tabular">
+            <SliderValue
+              text={formatSetting(setting, value)}
+              value={value * shown}
+              min={-LIMITS[setting] * shown}
+              max={LIMITS[setting] * shown}
+              step={shown}
+              label={name}
+              onValueChange={(typed) => tool.set(setting, Math.round(typed / shown))}
+            />
+          </span>
           <!-- Hidden, not removed, so the value keeps its place. -->
           <span class="reset" class:hidden={value === 0}>
             <IconButton label={t('adjust.reset', { setting: name })} tooltipSide="left" onclick={() => tool.reset(setting)}>

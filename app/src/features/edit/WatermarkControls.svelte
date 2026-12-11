@@ -7,6 +7,7 @@
   import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api } from '../../lib/ipc/api';
@@ -92,10 +93,24 @@
 
 {#snippet slider(setting: Setting)}
   {@const value = settings[setting]}
+  {@const { min, max, step } = RANGES[setting]}
+  {@const name = t(`watermark.${setting}`)}
+  <!-- Shown as a percent of the image for size, margin, and spacing, which are thousandths. -->
+  {@const shown = setting === 'opacity' || setting === 'angle' ? 1 : 0.1}
   <div class="setting">
     <div class="row">
-      <span id="{uid}-{setting}" class="name">{t(`watermark.${setting}`)}</span>
-      <span class="value tabular">{formatSetting(setting, value, t)}</span>
+      <span id="{uid}-{setting}" class="name">{name}</span>
+      <span class="value tabular">
+        <SliderValue
+          text={formatSetting(setting, value, t)}
+          value={value * shown}
+          min={min * shown}
+          max={max * shown}
+          step={step * shown}
+          label={name}
+          onValueChange={(typed) => tool.set({ [setting]: Math.round(typed / shown) } as Partial<WatermarkSettings>)}
+        />
+      </span>
     </div>
     <div class="slider">
       <Slider

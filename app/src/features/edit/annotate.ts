@@ -16,9 +16,6 @@ export const isEffect = (shape: Shape): shape is Extract<Shape, { kind: 'redact'
 /** The palette, Apple's system colors, then black and white. */
 export const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#007aff', '#af52de', '#000000', '#ffffff'] as const;
 
-export type Level = 's' | 'm' | 'l';
-export const LEVELS: readonly Level[] = ['s', 'm', 'l'];
-
 /**
  * A drawing unit that grows with the image, so the same line width looks
  * alike on a screenshot and on a 24 MP photo: one pixel up to 600 pixels
@@ -28,24 +25,65 @@ export function unit(size: Size): number {
   return Math.max(1, Math.max(size.width, size.height) / 600);
 }
 
-const STROKE_UNITS: Record<Level, number> = { s: 2, m: 4, l: 8 };
-const TEXT_UNITS: Record<Level, number> = { s: 14, m: 20, l: 32 };
+/** A slider's range and step, and where the tool starts. */
+export interface Range {
+  min: number;
+  max: number;
+  step: number;
+  initial: number;
+}
+
+/**
+ * Line widths in the image's pixels: from 1 pixel to 20 units (at least
+ * 20 pixels), starting at 4 units, so a new line looks alike on a
+ * screenshot and on a photo.
+ */
+export function lineWidths(size: Size): Range {
+  const scale = unit(size);
+  return { min: 1, max: Math.max(20, Math.round(20 * scale)), step: 1, initial: Math.round(4 * scale) };
+}
+
+/** Text sizes in the image's pixels: from 6 pixels to 100 units (at least 100 pixels), starting at 20 units. */
+export function textSizes(size: Size): Range {
+  const scale = unit(size);
+  return { min: 6, max: Math.max(100, Math.round(100 * scale)), step: 1, initial: Math.round(20 * scale) };
+}
+
+/** How many times a magnifier enlarges, within the 1 to 16 Rust takes (`picos_core::annotate::ZOOMS`). */
+export const MAGNIFIER_ZOOMS: Range = { min: 1.5, max: 8, step: 0.1, initial: 2 };
+
 /** The highlighter's width as a multiple of the pen's. */
 const HIGHLIGHTER_WIDTH = 5;
 /** The highlighter's opacity. */
 export const HIGHLIGHTER_OPACITY = 0.4;
-/** A new magnifier's disc radius in units, and how much it enlarges. */
+/** A badge's radius as a multiple of its text size. */
+const BADGE_RADIUS = 0.75;
+/** A new magnifier's disc radius in units. */
 const MAGNIFIER_UNITS = 60;
-export const MAGNIFIER_ZOOM = 2;
 /** Redaction cells in units, within what Rust accepts. */
 const CELL_UNITS = 10;
 export const MIN_CELL = 4;
 export const MAX_CELL = 1024;
 
-export const strokeWidth = (level: Level, size: Size, kind: ShapeKind = 'pen'): number =>
-  round(STROKE_UNITS[level] * unit(size) * (kind === 'highlighter' ? HIGHLIGHTER_WIDTH : 1));
-export const textSize = (level: Level, size: Size): number => round(TEXT_UNITS[level] * unit(size));
-export const badgeRadius = (level: Level, size: Size): number => round(textSize(level, size) * 0.75);
+/** A stroke in image pixels for a line `width` pixels wide: five times that for a highlighter. */
+export const strokeWidth = (width: number, kind: ShapeKind = 'pen'): number =>
+  width * (kind === 'highlighter' ? HIGHLIGHTER_WIDTH : 1);
+
+/** The line width a shape's stroke was drawn with, in whole pixels; none for a shape without one. */
+export function lineWidthOf(shape: Shape): number | null {
+  if (!('stroke' in shape)) return null;
+  return Math.max(1, Math.round(shape.stroke / (shape.kind === 'highlighter' ? HIGHLIGHTER_WIDTH : 1)));
+}
+
+export const badgeRadius = (textSize: number): number => round(textSize * BADGE_RADIUS);
+
+/** The text size a text or badge was drawn at, in whole pixels; none for other shapes. */
+export function textSizeOf(shape: Shape): number | null {
+  if (shape.kind === 'text') return Math.round(shape.size);
+  if (shape.kind === 'badge') return Math.round(shape.radius / BADGE_RADIUS);
+  return null;
+}
+
 export const magnifierRadius = (size: Size): number => round(MAGNIFIER_UNITS * unit(size));
 export const redactCell = (size: Size): number =>
   Math.min(MAX_CELL, Math.max(MIN_CELL, Math.round(CELL_UNITS * unit(size))));
@@ -434,11 +472,15 @@ export function dragHandle(shape: Shape, id: HandleId, to: Point, constrain: boo
   }
 }
 
-/** What the tool needs to make a shape: the style chosen in the inspector, scaled to the image. */
+/** What the tool needs to make a shape: the style chosen in the inspector. */
 export interface Style {
   color: string;
-  width: Level;
-  textSize: Level;
+  /** A line's width in the image's pixels (`lineWidths`); a highlighter is five times as wide. */
+  width: number;
+  /** Text's size in the image's pixels (`textSizes`); a badge's radius is three quarters of it. */
+  textSize: number;
+  /** How many times a magnifier enlarges (`MAGNIFIER_ZOOMS`). */
+  zoom: number;
   fill: boolean;
   redactMode: RedactMode;
 }
@@ -463,7 +505,7 @@ export function shapeFromDrag(
     case 'arrow': {
       const to = constrain ? snapAngle(start, end) : end;
       if (distance(start, to) < least) return null;
-      return { kind, from: start, to, color, stroke: strokeWidth(style.width, size) };
+      return { kind, from: start, to, color, stroke: strokeWidth(style.width) };
     }
     case 'rect':
     case 'ellipse':
@@ -472,13 +514,13 @@ export function shapeFromDrag(
       if (rect.width < least || rect.height < least) return null;
       return kind === 'redact'
         ? { kind, rect, mode: style.redactMode, cell: redactCell(size) }
-        : { kind, rect, color, stroke: strokeWidth(style.width, size), fill: style.fill };
+        : { kind, rect, color, stroke: strokeWidth(style.width), fill: style.fill };
     }
     case 'magnifier': {
       const radius = magnifierRadius(size);
       // A click puts the disc beside the spot; a drag puts it where the drag ends.
       const target = distance(start, end) < least ? besideSpot(start, radius, size) : end;
-      return { kind, source: start, target, radius, zoom: MAGNIFIER_ZOOM, color, stroke: strokeWidth(style.width, size) };
+      return { kind, source: start, target, radius, zoom: style.zoom, color, stroke: strokeWidth(style.width) };
     }
   }
 }
@@ -519,26 +561,30 @@ export function nextBadgeNumber(shapes: readonly Shape[]): number {
 }
 
 /** `shape` restyled: what the style sets for its kind; the rest stays. */
-export function restyle(shape: Shape, style: Partial<Style>, size: Size): Shape {
+export function restyle(shape: Shape, style: Partial<Style>): Shape {
   switch (shape.kind) {
     case 'redact':
       return style.redactMode ? { ...shape, mode: style.redactMode } : shape;
     case 'text': {
       const next = { ...shape, color: style.color ?? shape.color };
-      return style.textSize ? { ...next, size: textSize(style.textSize, size) } : next;
+      return style.textSize === undefined ? next : { ...next, size: style.textSize };
     }
     case 'badge': {
       const next = { ...shape, color: style.color ?? shape.color };
-      return style.textSize ? { ...next, radius: badgeRadius(style.textSize, size) } : next;
+      return style.textSize === undefined ? next : { ...next, radius: badgeRadius(style.textSize) };
     }
     case 'rect':
     case 'ellipse': {
       const next = { ...shape, color: style.color ?? shape.color, fill: style.fill ?? shape.fill };
-      return style.width ? { ...next, stroke: strokeWidth(style.width, size) } : next;
+      return style.width === undefined ? next : { ...next, stroke: strokeWidth(style.width) };
+    }
+    case 'magnifier': {
+      const next = { ...shape, color: style.color ?? shape.color, zoom: style.zoom ?? shape.zoom };
+      return style.width === undefined ? next : { ...next, stroke: strokeWidth(style.width) };
     }
     default: {
       const next = { ...shape, color: style.color ?? shape.color };
-      return style.width ? { ...next, stroke: strokeWidth(style.width, size, shape.kind) } : next;
+      return style.width === undefined ? next : { ...next, stroke: strokeWidth(style.width, shape.kind) };
     }
   }
 }

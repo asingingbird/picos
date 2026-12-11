@@ -5,7 +5,19 @@
  * step through the drawing, not the document.
  */
 import type { EditOp, OpenedImage, RedactMode, Shape } from '../../lib/ipc/api';
-import { COLORS, layerSvg, nextBadgeNumber, restyle, type Level, type Style } from './annotate';
+import {
+  COLORS,
+  layerSvg,
+  lineWidthOf,
+  lineWidths,
+  MAGNIFIER_ZOOMS,
+  nextBadgeNumber,
+  restyle,
+  textSizeOf,
+  textSizes,
+  type Range,
+  type Style,
+} from './annotate';
 import type { Size } from './crop';
 
 export type AnnotateKind =
@@ -63,14 +75,18 @@ export class AnnotateTool {
   /** 1 when the document's last step was taken back to edit it here; Cancel puts it back. */
   readonly reopened: 0 | 1;
   readonly size: Size;
+  /** The line width and text size sliders' ranges for this image. */
+  readonly widths: Range;
+  readonly textSizes: Range;
 
   shapes = $state<Shape[]>([]);
   /** The shape the selection handles are on. */
   selected = $state<number | null>(null);
   kind = $state<AnnotateKind>('arrow');
   color = $state<string>(COLORS[0]);
-  width = $state<Level>('m');
-  textSize = $state<Level>('m');
+  width = $state(0);
+  textSize = $state(0);
+  zoom = $state(MAGNIFIER_ZOOMS.initial);
   fill = $state(false);
   redactMode = $state<RedactMode>('solid');
   editing = $state<TextEdit | null>(null);
@@ -87,6 +103,10 @@ export class AnnotateTool {
     this.image = image;
     this.reopened = earlier ? 1 : 0;
     this.size = { width: image.info.width, height: image.info.height };
+    this.widths = lineWidths(this.size);
+    this.textSizes = textSizes(this.size);
+    this.width = this.widths.initial;
+    this.textSize = this.textSizes.initial;
     this.shapes = earlier ?? [];
     this.#initial = JSON.stringify(this.shapes);
   }
@@ -96,6 +116,7 @@ export class AnnotateTool {
       color: this.color,
       width: this.width,
       textSize: this.textSize,
+      zoom: this.zoom,
       fill: this.fill,
       redactMode: this.redactMode,
     };
@@ -179,19 +200,20 @@ export class AnnotateTool {
 
   /**
    * Sets part of the style for new shapes, and for the selected one. A
-   * `live` change, a color still being picked, joins the step the pick's
-   * first change made, so a whole pick undoes at once.
+   * `live` change, a color still being picked or a slider still moving,
+   * joins the step its first change made, so it undoes at once.
    */
   setStyle(change: Partial<Style>, live = false): void {
     if (change.color !== undefined) this.color = change.color;
     if (change.width !== undefined) this.width = change.width;
     if (change.textSize !== undefined) this.textSize = change.textSize;
+    if (change.zoom !== undefined) this.zoom = change.zoom;
     if (change.fill !== undefined) this.fill = change.fill;
     if (change.redactMode !== undefined) this.redactMode = change.redactMode;
     const index = this.selected;
     const shape = index === null ? undefined : this.shapes[index];
     if (index === null || !shape) return;
-    const next = restyle(shape, change, this.size);
+    const next = restyle(shape, change);
     if (JSON.stringify(next) === JSON.stringify(shape)) return;
     const picking = this.#picking;
     if (live && picking?.index === index && picking.shapes === this.shapes && picking.steps === this.#past.length) {
@@ -211,6 +233,28 @@ export class AnnotateTool {
   get styleKind(): AnnotateKind {
     const shape = this.selected === null ? undefined : this.shapes[this.selected];
     return shape?.kind ?? this.kind;
+  }
+
+  get #selectedShape(): Shape | undefined {
+    return this.selected === null ? undefined : this.shapes[this.selected];
+  }
+
+  /** The line width the style section shows: the selected shape's, else the one drawn next. */
+  get shownWidth(): number {
+    const shape = this.#selectedShape;
+    return (shape && lineWidthOf(shape)) ?? this.width;
+  }
+
+  /** The text size the style section shows, as `shownWidth` does. */
+  get shownTextSize(): number {
+    const shape = this.#selectedShape;
+    return (shape && textSizeOf(shape)) ?? this.textSize;
+  }
+
+  /** The magnifier zoom the style section shows, as `shownWidth` does. */
+  get shownZoom(): number {
+    const shape = this.#selectedShape;
+    return shape?.kind === 'magnifier' ? shape.zoom : this.zoom;
   }
 
   /**

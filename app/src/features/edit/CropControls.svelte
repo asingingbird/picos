@@ -4,6 +4,7 @@
   import Button from '../../lib/design/Button.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { MAX_DEGREES, PRESETS, type PresetId } from './crop';
   import type { CropTool } from './crop-tool.svelte';
@@ -71,7 +72,17 @@
 <section aria-labelledby="{uid}-straighten">
   <div class="row">
     <h3 id="{uid}-straighten">{t('edit.straighten')}</h3>
-    <span class="value tabular">{formatDegrees(tool.tenths)}</span>
+    <span class="value tabular">
+      <SliderValue
+        text={formatDegrees(tool.tenths)}
+        value={tool.tenths / 10}
+        min={-MAX_DEGREES}
+        max={MAX_DEGREES}
+        step={0.1}
+        label={t('edit.straighten')}
+        onValueChange={(degrees) => (tool.tenths = Math.round(degrees * 10))}
+      />
+    </span>
   </div>
   <div class="slider">
     <Slider

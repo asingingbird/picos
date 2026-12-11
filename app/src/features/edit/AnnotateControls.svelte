@@ -20,10 +20,12 @@
   import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { RedactMode } from '../../lib/ipc/api';
-  import { COLORS, LEVELS, type Level } from './annotate';
+  import { COLORS, MAGNIFIER_ZOOMS, strokeWidth, type Range } from './annotate';
   import { KINDS, type AnnotateKind, type AnnotateTool } from './annotate-tool.svelte';
 
   interface Props {
@@ -66,11 +68,56 @@
   const hasTextSize = $derived(kind === 'text' || kind === 'badge');
   const hasFill = $derived(kind === 'rect' || kind === 'ellipse');
 
-  const levels = $derived(LEVELS.map((level) => ({ value: level, label: t(`annotate.level.${level}`) })));
+  /** The line as wide as it is drawn in the image's pixels; a highlighter is five times the pen. */
+  const widthFactor = $derived(kind === 'highlighter' ? strokeWidth(1, 'highlighter') : 1);
+  const widthText = $derived(t('annotate.pixels', { pixels: tool.shownWidth * widthFactor }));
+  const textSizeText = $derived(t('annotate.pixels', { pixels: tool.shownTextSize }));
+  const zoomText = $derived(`${Number(tool.shownZoom.toFixed(1))}×`);
   const modes = $derived(
     (['solid', 'pixelate', 'blur'] as const).map((mode) => ({ value: mode, label: t(`annotate.redact.${mode}`) })),
   );
 </script>
+
+<!-- A style slider with its name and value above it. A drag is live, one step of the tool's undo
+     however long it lasts; a value typed after a right-click on the number is a step of its own.
+     `factor` turns the slider's value into the one shown, as for the highlighter's width. -->
+{#snippet slider(
+  name: string,
+  id: string,
+  value: number,
+  range: Range,
+  text: string,
+  change: (value: number, live: boolean) => void,
+  factor: number = 1,
+)}
+  <div class="option">
+    <div class="row">
+      <span id="{uid}-{id}">{name}</span>
+      <span class="value tabular">
+        <SliderValue
+          {text}
+          value={value * factor}
+          min={range.min * factor}
+          max={range.max * factor}
+          step={range.step * factor}
+          label={name}
+          onValueChange={(typed) => change(typed / factor, false)}
+        />
+      </span>
+    </div>
+    <div class="slider">
+      <Slider
+        {value}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        onValueChange={(next) => change(next, true)}
+        labelledby="{uid}-{id}"
+        valuetext={text}
+      />
+    </div>
+  </div>
+{/snippet}
 
 <!-- The edit panel while the annotate tool is open (DESIGN.md §6.4): what
      to draw, how it looks, and the way out. -->
@@ -130,27 +177,27 @@
   {/if}
 
   {#if hasWidth}
-    <div class="row option">
-      <span id="{uid}-width">{t('annotate.width')}</span>
-      <SegmentedControl
-        value={tool.width}
-        options={levels}
-        onValueChange={(value) => tool.setStyle({ width: value as Level })}
-        labelledby="{uid}-width"
-      />
-    </div>
+    {@render slider(
+      t('annotate.width'),
+      'width',
+      tool.shownWidth,
+      tool.widths,
+      widthText,
+      (width, live) => tool.setStyle({ width }, live),
+      widthFactor,
+    )}
+  {/if}
+
+  {#if kind === 'magnifier'}
+    {@render slider(t('annotate.zoom'), 'zoom', tool.shownZoom, MAGNIFIER_ZOOMS, zoomText, (zoom, live) =>
+      tool.setStyle({ zoom }, live),
+    )}
   {/if}
 
   {#if hasTextSize}
-    <div class="row option">
-      <span id="{uid}-size">{t('annotate.size')}</span>
-      <SegmentedControl
-        value={tool.textSize}
-        options={levels}
-        onValueChange={(value) => tool.setStyle({ textSize: value as Level })}
-        labelledby="{uid}-size"
-      />
-    </div>
+    {@render slider(t('annotate.size'), 'size', tool.shownTextSize, tool.textSizes, textSizeText, (textSize, live) =>
+      tool.setStyle({ textSize }, live),
+    )}
   {/if}
 
   {#if hasFill}
@@ -200,8 +247,18 @@
     margin-top: var(--space-3);
   }
 
-  .row.option span {
+  .row.option span,
+  .option .row span {
     color: var(--text);
     font: var(--text-footnote);
+  }
+
+  .option .row .value {
+    color: var(--text-secondary);
+  }
+
+  .slider {
+    --slider-width: 100%;
+    display: flex;
   }
 </style>

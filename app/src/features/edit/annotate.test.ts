@@ -7,16 +7,19 @@ import {
   estimateText,
   hitTest,
   layerSvg,
+  lineWidthOf,
+  lineWidths,
   redactCell,
   restyle,
   shapeFromDrag,
   strokeWidth,
+  textSizeOf,
   type Style,
 } from './annotate';
 import { AnnotateTool, trailingAnnotation } from './annotate-tool.svelte';
 
 const size = { width: 1200, height: 800 };
-const style: Style = { color: '#ff3b30', width: 'm', textSize: 'm', fill: false, redactMode: 'solid' };
+const style: Style = { color: '#ff3b30', width: 4, textSize: 20, zoom: 2, fill: false, redactMode: 'solid' };
 
 const image = (width: number, height: number): OpenedImage => ({
   id: 1,
@@ -177,10 +180,37 @@ describe('dragHandle', () => {
 });
 
 describe('restyle', () => {
-  it('keeps a highlighter five times as wide as a pen', () => {
+  it('keeps a highlighter five times as wide as a pen, and reads back the width it was given', () => {
     const highlight: Shape = { kind: 'highlighter', points: [{ x: 0, y: 0 }], color: '#ffcc00', stroke: 1 };
-    const wider = restyle(highlight, { width: 'l' }, size);
-    expect(wider.kind === 'highlighter' && wider.stroke).toBe(strokeWidth('l', size) * 5);
+    const wider = restyle(highlight, { width: 7 });
+    expect(wider.kind === 'highlighter' && wider.stroke).toBe(strokeWidth(7) * 5);
+    expect(lineWidthOf(wider)).toBe(7);
+    expect(lineWidthOf(restyle(line, { width: 7 }))).toBe(7);
+  });
+
+  it('sizes a badge from the text size and reads it back, and sets a magnifier zoom', () => {
+    const badge: Shape = { kind: 'badge', center: { x: 5, y: 5 }, number: 1, color: '#ff3b30', radius: 10 };
+    const larger = restyle(badge, { textSize: 30 });
+    expect(larger).toMatchObject({ radius: 22.5 });
+    expect(textSizeOf(larger)).toBe(30);
+    const lens: Shape = {
+      kind: 'magnifier',
+      source: { x: 1, y: 1 },
+      target: { x: 50, y: 50 },
+      radius: 20,
+      zoom: 2,
+      color: '#ffffff',
+      stroke: 2,
+    };
+    expect(restyle(lens, { zoom: 3.5 })).toMatchObject({ zoom: 3.5, stroke: 2 });
+  });
+});
+
+describe('lineWidths', () => {
+  it('starts at 1 pixel on any image, while the rest grows with it', () => {
+    expect(lineWidths({ width: 6000, height: 4000 })).toEqual({ min: 1, max: 200, step: 1, initial: 40 });
+    expect(lineWidths({ width: 512, height: 512 })).toEqual({ min: 1, max: 20, step: 1, initial: 4 });
+    expect(restyle(line, { width: 1 })).toMatchObject({ stroke: 1 });
   });
 });
 
@@ -225,7 +255,7 @@ describe('AnnotateTool', () => {
     tool.add(line);
     for (const color of ['#101010', '#202020', '#303030']) tool.setStyle({ color }, true);
     expect(tool.shapes[0]).toMatchObject({ color: '#303030' });
-    tool.setStyle({ width: 'l' });
+    tool.setStyle({ width: 8 });
     tool.setStyle({ color: '#404040' }, true);
     tool.undo();
     expect(tool.shapes[0]).toMatchObject({ color: '#303030' });

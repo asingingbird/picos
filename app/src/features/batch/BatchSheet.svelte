@@ -10,6 +10,7 @@
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Sheet from '../../lib/design/Sheet.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import {
@@ -288,7 +289,16 @@
             <span class="label" id="{uid}-quality">{t('batch.quality')}</span>
             <div class="inline quality">
               <Slider value={quality} min={1} max={100} onValueChange={(value) => (quality = value)} labelledby="{uid}-quality" />
-              <span class="value tabular">{quality}</span>
+              <span class="value tabular">
+                <SliderValue
+                  text={String(quality)}
+                  value={quality}
+                  min={1}
+                  max={100}
+                  label={t('batch.quality')}
+                  onValueChange={(value) => (quality = value)}
+                />
+              </span>
             </div>
           {/if}
 

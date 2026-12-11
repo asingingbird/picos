@@ -3,8 +3,11 @@
   import { Tooltip } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
+  import { Copied } from '../../lib/design/copied.svelte';
+  import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import Sheet from '../../lib/design/Sheet.svelte';
   import Slider from '../../lib/design/Slider.svelte';
+  import SliderValue from '../../lib/design/SliderValue.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type OpenedImage, type PaletteSwatch } from '../../lib/ipc/api';
@@ -15,8 +18,11 @@
     open: boolean;
     /** The image as it shows, edits included. */
     image: OpenedImage;
-    /** Puts `text` on the clipboard and says so with `message`. */
-    oncopy: (text: string, message: string) => void;
+    /**
+     * Puts `text` on the clipboard; `message` tells it in a toast, for a
+     * swatch, which shows no check. Resolves whether it copied.
+     */
+    oncopy: (text: string, message?: string) => Promise<boolean>;
     /** The strip was written to `path`. */
     onexported: (path: string) => void;
     onfailed: (error: unknown) => void;
@@ -31,6 +37,8 @@
   const uid = $props.id();
   let count = $state(6);
   let swatches = $state<PaletteSwatch[] | null>(null);
+  /** Copy All shows the check. */
+  const copied = new Copied<'all'>();
   let failed = $state(false);
   let busy = $state(false);
   let body = $state<HTMLElement | null>(null);
@@ -108,7 +116,7 @@
             <Tooltip.Root>
               <Tooltip.Trigger
                 aria-label={label}
-                onclick={() => oncopy(swatch.hex, t('color.copied', { value: swatch.hex }))}
+                onclick={() => void oncopy(swatch.hex, t('color.copied', { value: swatch.hex }))}
               >
                 {#snippet child({ props })}
                   <button {...props} type="button" class="swatch" style:background-color={swatchColor(swatch.rgb)}
@@ -128,18 +136,28 @@
     <div class="count">
       <span class="label" id="{uid}-count">{t('color.count')}</span>
       <Slider value={count} min={MIN} max={MAX} onValueChange={(value) => (count = value)} labelledby="{uid}-count" />
-      <span class="value tabular">{count}</span>
+      <span class="value tabular">
+        <SliderValue
+          text={String(count)}
+          value={count}
+          min={MIN}
+          max={MAX}
+          label={t('color.count')}
+          onValueChange={(value) => (count = value)}
+        />
+      </span>
     </div>
   </div>
 
   <footer>
     <Button
       disabled={!swatches || swatches.length === 0}
-      onclick={() => {
-        if (swatches) oncopy(paletteText(swatches), t('color.copiedAll'));
+      onclick={async () => {
+        if (swatches && (await oncopy(paletteText(swatches)))) copied.show('all');
       }}
     >
-      {t('color.copyAll')}
+      <CopyIcon copied={copied.is('all')} size={14} strokeWidth={1.75} />
+      {t(copied.is('all') ? 'copy.copied' : 'color.copyAll')}
     </Button>
     <Button disabled={busy || !swatches || swatches.length === 0} onclick={() => void exportStrip()}>
       {t('color.exportStrip')}

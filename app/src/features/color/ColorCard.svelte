@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Copy, Pipette, X } from '@lucide/svelte';
+  import { Pipette, X } from '@lucide/svelte';
 
+  import { Copied } from '../../lib/design/copied.svelte';
+  import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { PickedColor } from '../../lib/ipc/api';
@@ -10,7 +12,8 @@
   interface Props {
     /** The color picked last; null until the first pick, when the card says how to pick. */
     color: PickedColor | null;
-    oncopy: (value: string) => void;
+    /** Copies a row's value; resolves whether it did. */
+    oncopy: (value: string) => Promise<boolean>;
     onclose: () => void;
   }
 
@@ -25,6 +28,13 @@
         ]
       : [],
   );
+
+  /** The row whose button shows the check. */
+  const copied = new Copied<string>();
+
+  async function copy(row: { label: string; value: string }): Promise<void> {
+    if (await oncopy(row.value)) copied.show(row.label);
+  }
 </script>
 
 <!-- The color picked last, from the image or the screen (DESIGN.md §6.10); it stays until closed. -->
@@ -39,8 +49,11 @@
           <dt>{row.label}</dt>
           <dd class="value tabular" data-format={row.label.toLowerCase()}>{row.value}</dd>
           <dd class="copy">
-            <IconButton label={t('color.copy', { format: row.label })} onclick={() => oncopy(row.value)}>
-              <Copy size={16} strokeWidth={1.5} />
+            <IconButton
+              label={copied.is(row.label) ? t('copy.copied') : t('color.copy', { format: row.label })}
+              onclick={() => void copy(row)}
+            >
+              <CopyIcon copied={copied.is(row.label)} />
             </IconButton>
           </dd>
         </div>

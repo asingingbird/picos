@@ -18,7 +18,6 @@
     LINE_HEIGHT,
     shapeFromDrag,
     strokeWidth,
-    textSize,
     translate,
     type HandleId,
     type MeasureText,
@@ -214,7 +213,7 @@
         if (index !== null) editText(index);
         else {
           tool.selected = null;
-          tool.editing = { index: null, at: point, text: '', color: style.color, size: textSize(style.textSize, size) };
+          tool.editing = { index: null, at: point, text: '', color: style.color, size: style.textSize };
         }
         return;
       }
@@ -224,13 +223,13 @@
           center: point,
           number: tool.nextBadge,
           color: style.color,
-          radius: badgeRadius(style.textSize, size),
+          radius: badgeRadius(style.textSize),
         });
         return;
       case 'pen':
       case 'highlighter':
         tool.selected = null;
-        draft = { kind: tool.kind, points: [point], color: style.color, stroke: strokeWidth(style.width, size, tool.kind) };
+        draft = { kind: tool.kind, points: [point], color: style.color, stroke: strokeWidth(style.width, tool.kind) };
         begin({ type: 'path' });
         return;
       default:

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Copy } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
 
+  import { Copied } from '../../lib/design/copied.svelte';
+  import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { OcrDocument } from '../../lib/ipc/api';
   import { transformPoint, type Matrix } from '../viewer/orientation';
@@ -31,8 +32,12 @@
     /** The image's turn and flip (`orientationMatrix`) and the view, to draw outlines on screen. */
     matrix: Matrix;
     view: View;
-    /** Copies text grouped by block (`text-layer.ts`: `groupPieces`, then `copiedText`). */
-    oncopy: (blocks: string[][]) => void;
+    /**
+     * Copies text grouped by block (`text-layer.ts`: `groupPieces`, then
+     * `copiedText`); `announce` tells it in a toast, for a copy with the
+     * keyboard that no button shows. Resolves whether it copied.
+     */
+    oncopy: (blocks: string[][], announce: boolean) => Promise<boolean>;
   }
 
   let { result, transform, matrix, view, oncopy }: Props = $props();
@@ -49,6 +54,8 @@
   const spans: HTMLSpanElement[] = [];
   let hovered = $state<number | null>(null);
   let lingering: ReturnType<typeof setTimeout> | undefined;
+  /** The block whose copy button shows the check. */
+  const copied = new Copied<number>();
   onDestroy(() => clearTimeout(lingering));
 
   const order = $derived(drawOrder(result));
@@ -155,12 +162,12 @@
     const pieces = selectedPieces();
     if (!pieces) return;
     event.preventDefault();
-    oncopy(groupPieces(order, pieces));
+    void oncopy(groupPieces(order, pieces), true);
   }
 
-  function copyBlock(index: number): void {
+  async function copyBlock(index: number): Promise<void> {
     const lines = result.blocks[index]?.lines ?? [];
-    oncopy([lines.map((line) => result.lines[line]?.text ?? '')]);
+    if (await oncopy([lines.map((line) => result.lines[line]?.text ?? '')], false)) copied.show(index);
   }
 
   /** Lines and the copy button take the pointer; dragging elsewhere still pans. */
@@ -228,15 +235,15 @@
     class="copy"
     style:left="{block.button.x}px"
     style:top="{block.button.y}px"
-    aria-label={t('ocr.copyBlock')}
-    title={t('ocr.copyBlock')}
+    aria-label={copied.is(index) ? t('copy.copied') : t('ocr.copyBlock')}
+    title={copied.is(index) ? t('copy.copied') : t('ocr.copyBlock')}
     onpointerenter={() => enter(index)}
     onpointerleave={leave}
     onpointerdown={keep}
     ondblclick={keep}
-    onclick={() => copyBlock(index)}
+    onclick={() => void copyBlock(index)}
   >
-    <Copy size={14} strokeWidth={1.75} />
+    <CopyIcon copied={copied.is(index)} size={14} strokeWidth={1.75} />
   </button>
 {/if}
 
