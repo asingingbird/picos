@@ -40,7 +40,7 @@ trash.workspace = true
 xattr.workspace = true
 
 # The "Reduce motion" setting (`motion.rs`), and the capture overlays'
-# collection behavior (`capture.rs`).
+# collection behavior and the app in front of them (`capture.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-app-kit.workspace = true

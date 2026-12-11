@@ -81,7 +81,7 @@ deny = [
 ]
 
 [sources]
-# crates.io only; vendor/xcap is a path dependency.
+# crates.io only; vendor/global-hotkey and vendor/xcap are path dependencies.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

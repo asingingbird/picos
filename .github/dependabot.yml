@@ -14,9 +14,10 @@ updates:
       # "[deps] Bump …": a trailing space keeps Dependabot from adding a colon.
       prefix: "[deps] "
     ignore:
-      # Replaced by the patched copy in vendor/xcap ([patch.crates-io] in
-      # Cargo.toml); a new version would leave the patch unused. Update the
-      # copy by hand instead (vendor/xcap/PICOS.md).
+      # Replaced by the patched copies in vendor/ ([patch.crates-io] in
+      # Cargo.toml); a new version would leave a patch unused. Update the
+      # copies by hand instead (vendor/*/PICOS.md).
+      - dependency-name: global-hotkey
       - dependency-name: xcap
     groups:
       cargo:

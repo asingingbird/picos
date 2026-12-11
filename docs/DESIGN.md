@@ -146,7 +146,7 @@ picos/
 ├─ e2e/                       # WebdriverIO end-to-end tests
 ├─ tool/                      # notices generator, latest.json writer,
 │                             # Real-ESRGAN conversion
-├─ vendor/xcap/               # xcap with picos's patches
+├─ vendor/                    # global-hotkey and xcap with picos's patches
 └─ docs/                      # DESIGN.md, ROADMAP.md, check lists, measurements
 ```
 
@@ -673,7 +673,14 @@ sequenceDiagram
   delay included, and Settings → Shortcuts can still record that chord. A
   capture never starts twice: `start_capture` starts nothing while one
   waits out the delay or captures. When the OS refuses the chord (another
-  app has it) the row says so, and the shortcut still works inside picos.
+  app has it) the row says so; picos may then not get the chord at all,
+  even in front. On macOS `RegisterEventHotKey` refuses a key only to a
+  request for it exclusively, and only while another process holds it
+  exclusively, so the copy of `global-hotkey` in `vendor/` asks for it
+  exclusively first, then lets go and registers it shared (its
+  `PICOS.md`): an app holding the chord exclusively shows in the row, and
+  it gets every press, inside picos too; one that shares it cannot be
+  seen, and both act on each press.
   picos keeps to itself a chord without ⌘, Ctrl, or Alt, which would take a
   key from every app (F1–F24 and Print Screen are fine), and one ending in
   a symbol, which each keyboard layout places on another key; the row says
@@ -685,34 +692,56 @@ sequenceDiagram
   allows (decided 2026-12-11). On macOS 27.2 (2026-12-11) registration
   and the press from another app and from another desktop work, and
   Settings → Shortcuts recorded ⇧⌘X again without starting a capture
-  **[verified]**; over a full-screen app see "Desktops and Spaces". A
-  chord another app holds fails there **[verified, n = 1 each, with a
-  Carbon test app holding ⌃⌥⌘K]**: `RegisterEventHotKey` refused it in
-  neither order, exclusive or not, so the row never says another app has
-  it; a holder registered with `kEventHotKeyExclusive` gets every press,
-  inside picos too, so the chord does nothing in picos; a plain one
-  shares each press with picos; and while any holder runs, Settings →
-  Shortcuts cannot record the chord, since the press never reaches the
-  page. Windows and Linux are unchecked **[to verify]**.
+  **[verified]**; over a full-screen app see "Desktops and Spaces". With
+  a Carbon test app holding ⌃⌥⌘K (n = 1 each), plain `global-hotkey`
+  registered the chord in either order, exclusive or not, so the row
+  never said another app had it; a holder registered exclusively got
+  every press, inside picos too, and a plain one shared each press with
+  picos **[verified]**, which led to the copy above. With the copy
+  **[verified on macOS 27.2, 2026-12-11, n = 1 each]**: a test app holding
+  ⇧⌘X exclusively made the row read "Another app uses ⇧⌘X…", and each
+  press, in Safari and in picos, went to that app alone; one sharing it
+  left the usual text, and each press went to both, picos capturing at
+  once from Safari and after the delay's countdown in front; with none the
+  row read as usual. While any app holds a chord, Settings → Shortcuts
+  cannot record it, since the press never reaches the page. Windows and
+  Linux are unchecked **[to verify]**.
 - **Desktops and Spaces.** The overlays open where the user is, whichever
   desktop the main window is on: they are built visible on all workspaces,
   which on macOS joins every Space and on X11 makes them sticky, while
   Windows opens new windows on the current virtual desktop anyway. On macOS
   they also get `NSWindowCollectionBehaviorFullScreenAuxiliary`, which
-  admits them to a full-screen app's Space. On macOS 27.2 (2026-12-11)
-  the overlay opened on another desktop without switching Spaces, and
-  after the capture macOS switched to the main window's Space with the
-  screenshot in the annotate tool **[verified]**. Over a full-screen app
-  (TextEdit, ⌃⌘F) it did not **[verified failure, n = 2, and once at the
-  end of the delay]**: the overlay opened on the main window's Space
-  instead, holding the full-screen app's frozen frame, and picos became
-  the active app unseen, taking the keyboard from the full-screen app.
-  Electron's source notes that since macOS 10.14 a regular app's window
-  is not drawn over another app's full-screen Space (Electron hides the
-  Dock icon for it), and another Tauri app found these flags not enough
-  on macOS 27 and moved to a non-activating `NSPanel`: that is the next
-  step. Until then the General row's promise that the shortcut works in
-  full-screen apps does not hold on macOS.
+  admits them to a full-screen app's Space, and picos becomes an accessory
+  app while they are open (`ActivationPolicy::Accessory`, set in `begin`
+  and undone in `end`), since macOS draws no regular app's window over
+  another app's full-screen Space: on macOS 27.2 (2026-12-11) the overlay
+  of a regular picos opened on the main window's Space instead, holding
+  the full-screen app's frozen frame, and picos became the active app
+  unseen, taking the keyboard from the full-screen app (n = 2, and once at
+  the end of the delay). Electron hides the Dock icon for the same reason.
+  An accessory app has no Dock icon and no menu bar, so picos's leave the
+  screen during a capture. A non-activating `NSPanel`, which another Tauri
+  app moved to, would keep them, but turning tao's window into one needs
+  `unsafe` code or a crate that swaps the window's class; a test app
+  showed both an accessory app's window and such a panel over full-screen
+  TextEdit, taking Esc, and a regular app's window not (2026-12-11). As
+  the overlay closes, macOS makes picos's main window key and switches to
+  its Space, as the test app showed even without the policy change, so
+  Cancel first puts back the app that was in front when the overlays
+  opened (`NSWorkspace`'s `frontmostApplication`, unless it was picos),
+  which kept the test app's full-screen Space; a capture with an outcome
+  brings picos forward on purpose. **[verified on macOS 27.2,
+  2026-12-11, n = 2 each]**: ⇧⌘X over full-screen TextEdit showed the
+  overlay there within 0.4 s, the whole screen outlined, picos gone from
+  the Dock; Esc left TextEdit in front, typing into it, picos back in the
+  Dock; a drag saved the area (1200 × 800 px) and macOS switched to picos's
+  desktop with it in the annotate tool. With a 5 s delay and a switch to
+  full-screen TextEdit during the countdown, the overlay showed there 5.6
+  and 5.8 s after the click, and Esc left TextEdit in front. With Safari in
+  front on a second desktop, the overlay opened there without switching
+  and Esc left Safari in front there; a click on Safari's window saved it
+  (2648 × 1880 px) and switched to picos's desktop. Started from picos's
+  title bar, Esc left picos in front with its Dock icon and menu bar back.
 - **Pin** (Pin to Screen, in the ⋯ menu's Tools and the palette) puts the
   image as shown, edits included, in a borderless, transparent window above
   all others (`pin.rs`): one screen pixel per image pixel unless that is
@@ -864,19 +893,24 @@ sequenceDiagram
   as it shows, edits included, with a progress bar and Cancel; the result
   opens in picos with a toast. It is not an edit step: running a model again
   on every later edit would be far too slow. Cancel, or closing the sheet,
-  stops it within a tile's operator and writes nothing. **[verified on
+  stops it within a tile's operator, or within a row of the PNG once the
+  tiles are done, and writes nothing: the PNG is compressed as its rows
+  are written, the cancel flag read before each row
+  (`export::encode_png_unless`). **[verified on
   macOS 27.2, 2026-12-11]**: 2×, 4×, and 8× are offered; Fast 8× of a 640
   × 480 photo wrote `<name>-8x.png`, 5120 × 3840, with no seam (no column
   or row of the result stands out from its neighbors but the photo's own
   edges); a 2400 × 2200 photo shows Too Large at 8× with Start off.
   Cancel during the tiles stopped the run within 47 ms (the sampling
   interval) and wrote nothing, at 50 % with Fast and 61 % with Quality.
-  **It fails once the tiles are done:** the bar sits at 100 % while the
-  PNG is encoded, `upscale_run` reads the cancel flag only after
-  `export::encode` returns, and Cancel there took 2.0 s and 2.2 s to stop
-  (nothing written); in an 8× Fast run that phase is 70 % of the time. A
-  sheet left open while a screenshot opened stayed open over it and
-  offered to upscale the screenshot.
+  Once the tiles were done, the bar sat at 100 % while the PNG was
+  encoded in one piece, and Cancel there took 2.0 s and 2.2 s to stop
+  (nothing written), in an 8× Fast run 70 % of its time; hence the
+  row-by-row encoding, with which Cancel at 100 % stopped within 53 ms and
+  57 ms, writing nothing, while an uncancelled 8× still took 3.18 s and
+  wrote a valid 5120 × 3840 PNG, 4× 0.73 s **[verified]**. A sheet left
+  open while a screenshot opened stayed open over it and offered to
+  upscale the screenshot.
 - **Execution (`picos_ai::upscale`):** the model runs on 256 px tiles that
   overlap by at least 32 px; across the middle 16 px of each overlap one
   tile fades into the next, so a tile's outer 8 px, where the network saw
@@ -2380,8 +2414,9 @@ notice) ships inside the app's About window.
   to `SECURITY.md`; `.github/pull_request_template.md` holds a checklist.
 - **Dependabot** (`.github/dependabot.yml`) looks weekly at Cargo, Bun
   (`bun.lock`), and GitHub Actions. Minor and patch updates come as one
-  pull request per ecosystem, majors one by one. It leaves `xcap` alone
-  (the patched copy in `vendor/xcap`) and TypeScript majors (§10.1).
+  pull request per ecosystem, majors one by one. It leaves `global-hotkey`
+  and `xcap` alone (the patched copies in `vendor/`) and TypeScript majors
+  (§10.1).
 - **`bun.lock` names no registry.** Bun writes an empty URL for a package
   from registry.npmjs.org and the full download URL for one from any other
   registry, mirrors included, so a lockfile written through a mirror sends
@@ -2410,7 +2445,8 @@ notice) ships inside the app's About window.
     `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`), without build and
     dev dependencies or picos's own crates (`publish = false`), with each
     crate's own license files where it has them and the SPDX text where it
-    has none. 591 crates, `vendor/xcap` among them (Apache-2.0). A crate
+    has none. 591 crates, `vendor/xcap` (Apache-2.0) and
+    `vendor/global-hotkey` (Apache-2.0 OR MIT) among them. A crate
     offering a choice is noted under MIT, else Apache-2.0, else the other
     permissive licenses in the order `about.toml` gives; with Apache-2.0
     after BSD-3-Clause the file grew from 466 KB to 530 KB of texts. It
@@ -2486,7 +2522,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Purpose | Package | Version | License |
 |---|---|---|---|
 | App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
-| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-global-shortcut`, `-opener`, `-single-instance`, `-updater` | 2.4.1–2.14.1 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-global-shortcut` (over `global-hotkey`, a copy that tells a chord another app holds on macOS, `vendor/global-hotkey`), `-opener`, `-single-instance`, `-updater` | 2.4.1–2.14.1; `global-hotkey` 0.8.0 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |

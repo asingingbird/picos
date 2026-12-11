@@ -185,7 +185,7 @@ export const zhCN: Messages = {
   'settings.globalScreenshot': '全局截屏快捷键',
   'settings.globalScreenshot.detail': 'picos 打开期间，在任何应用或桌面中按 {shortcut} 都能截屏，全屏应用中也可以。',
   'settings.globalScreenshot.none': '“截屏”没有快捷键。请在“快捷键”中设置一个。',
-  'settings.globalScreenshot.taken': '其他应用正在使用 {shortcut}，因此它只在 picos 中有效。请在“快捷键”中另选一个。',
+  'settings.globalScreenshot.taken': '其他应用正在使用 {shortcut}，picos 可能收不到它。请在“快捷键”中另选一个。',
   'settings.globalScreenshot.unsuitable':
     '{shortcut} 只在 picos 中有效。要在所有应用中使用，请在“快捷键”中选择带有 Shift 以外修饰键的快捷键。',
   'settings.globalScreenshot.unavailable': 'Wayland 不允许应用使用在其他应用中生效的快捷键。要截取其他工作区，请设置截屏延迟。',

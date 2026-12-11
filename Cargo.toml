@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/picos-core", "crates/picos-capture", "crates/picos-ai", "crates/picos-oscodec", "app/src-tauri"]
-# A dependency copied in, not one of ours: it keeps its own style and lints.
-exclude = ["vendor/xcap"]
+# Dependencies copied in, not ours: they keep their own style and lints.
+exclude = ["vendor/global-hotkey", "vendor/xcap"]
 
 [workspace.package]
 version = "0.1.2"
@@ -58,6 +58,9 @@ lru = "0.19"
 # The version `image` itself depends on, so it adds no crate.
 moxcms = { version = "0.8.1", features = ["extended_range"] }
 natord = "1.0.9"
+# Writes AI upscale results as PNG row by row, so a Cancel stops the
+# encoding between rows (DESIGN.md §6.8). The version `image` uses.
+png = "0.18.1"
 # Image→PDF pages (DESIGN.md §6.10). No HTML, text layout, or image
 # codecs: picos embeds its own image streams.
 printpdf = { version = "0.13.1", default-features = false }
@@ -123,14 +126,16 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSProcessInfo",
 ] }
 # The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
-# only when a webview starts (DESIGN.md §7.6), and the collection behavior
-# that lets the capture overlays into a full-screen app's Space (§6.5).
+# only when a webview starts (DESIGN.md §7.6), and for the capture overlays
+# (§6.5) the collection behavior that lets them into a full-screen app's
+# Space and the app in front, which Cancel puts back (`NSRunningApplication`).
 # Already in the tree through Tauri.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSAccessibility",
   "NSApplication",
   "NSResponder",
+  "NSRunningApplication",
   "NSWindow",
   "NSWorkspace",
 ] }
@@ -190,8 +195,11 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# xcap without PipeWire, so Linux builds on Ubuntu 22.04 (vendor/xcap/PICOS.md).
+# xcap without PipeWire, so Linux builds on Ubuntu 22.04 (vendor/xcap/PICOS.md),
+# and global-hotkey telling a chord another app holds on macOS
+# (vendor/global-hotkey/PICOS.md).
 [patch.crates-io]
+global-hotkey = { path = "vendor/global-hotkey" }
 xcap = { path = "vendor/xcap" }
 
 # Image decoding is unusably slow without optimizations, so dependencies are

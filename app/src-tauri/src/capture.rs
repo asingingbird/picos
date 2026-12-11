@@ -103,6 +103,10 @@ impl Stage {
 struct Session {
     screens: Vec<Screen>,
     purpose: Purpose,
+    /// macOS: the app in front when the overlays opened, unless picos, which
+    /// Cancel puts back in front (`leave_accessory`).
+    #[cfg(target_os = "macos")]
+    in_front: Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>,
 }
 
 /// What a capture is for.
@@ -306,7 +310,18 @@ async fn begin<R: Runtime>(
         .iter()
         .map(|screen| (screen.units, screen.place))
         .collect();
-    *captures.lock() = Stage::Open(Session { screens, purpose });
+    *captures.lock() = Stage::Open(Session {
+        screens,
+        purpose,
+        #[cfg(target_os = "macos")]
+        in_front: app_in_front(),
+    });
+    // macOS draws no regular app's window over another app's full-screen
+    // Space, whatever its collection behavior, but an accessory app's it
+    // does (DESIGN.md §6.5): picos is one while its overlays are open, its
+    // Dock icon hidden until `end` makes it a regular app again.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
     for (index, (units, place)) in places.into_iter().enumerate() {
         open_overlay(app, captures, index, units, place)?;
     }
@@ -420,9 +435,10 @@ fn open_overlay<R: Runtime>(
 
 /// macOS: lets the overlay into a full-screen app's Space, which a window
 /// that joins every Space does not enter on that alone
-/// (`NSWindowCollectionBehaviorFullScreenAuxiliary`). AppKit wants this on
-/// the main thread, where only the window's address goes: finding its
-/// `NSWindow` among the app's windows needs no `unsafe`.
+/// (`NSWindowCollectionBehaviorFullScreenAuxiliary`); picos must also be an
+/// accessory app then (`begin`). AppKit wants this on the main thread,
+/// where only the window's address goes: finding its `NSWindow` among the
+/// app's windows needs no `unsafe`.
 #[cfg(target_os = "macos")]
 fn join_full_screen_spaces<R: Runtime>(overlay: &WebviewWindow<R>) -> tauri::Result<()> {
     use objc2::MainThreadMarker;
@@ -444,6 +460,34 @@ fn join_full_screen_spaces<R: Runtime>(overlay: &WebviewWindow<R>) -> tauri::Res
             );
         }
     })
+}
+
+/// macOS: the app in front now, unless it is picos.
+#[cfg(target_os = "macos")]
+fn app_in_front() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+
+    if NSRunningApplication::currentApplication().isActive() {
+        return None;
+    }
+    NSWorkspace::sharedWorkspace().frontmostApplication()
+}
+
+/// macOS: makes picos a regular app again (`begin`). On Cancel the app that
+/// was in front comes back first: as the overlay closes, macOS would
+/// otherwise make picos's main window key and switch to its Space, away
+/// from the full-screen app or the desktop the user was on.
+#[cfg(target_os = "macos")]
+fn leave_accessory<R: Runtime>(app: &AppHandle<R>, session: &Session, cancelled: bool) {
+    use objc2_app_kit::NSApplicationActivationOptions;
+
+    if cancelled && let Some(front) = session.in_front.clone() {
+        // Queued on the main thread after the overlays' destruction.
+        let _ = app.run_on_main_thread(move || {
+            front.activateWithOptions(NSApplicationActivationOptions::empty());
+        });
+    }
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
 }
 
 /// The monitor an overlay window covers, from its label.
@@ -650,6 +694,8 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
             let _ = overlay.destroy();
         }
     }
+    #[cfg(target_os = "macos")]
+    leave_accessory(app, &session, outcome.is_none());
     for screen in &session.screens {
         let _ = fs::remove_file(&screen.file);
     }

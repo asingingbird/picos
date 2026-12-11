@@ -9,8 +9,9 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor};
+use std::io::{BufRead, BufReader, Cursor, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -185,6 +186,69 @@ pub fn encode(
         Some(xmp) => add_xmp(bytes, format, &xmp),
         None => Ok(bytes),
     }
+}
+
+/// `image` as a PNG without metadata, as [`encode`] writes one, in the
+/// colors `icc_profile` describes, or `None` once `cancelled` is set. The
+/// rows are compressed as they are written and the flag is read before
+/// each one, so a Cancel stops even a large image's encoding at once: AI
+/// upscale's 8× results take seconds to compress (DESIGN.md §6.8).
+pub fn encode_png_unless(
+    image: &DynamicImage,
+    icc_profile: Option<&[u8]>,
+    cancelled: &AtomicBool,
+) -> Result<Option<Vec<u8>>> {
+    let failed = |error: png::EncodingError| Error::Encode(error.to_string());
+    let image = for_png(image);
+    let (color, depth) = match image.color() {
+        image::ColorType::L8 => (png::ColorType::Grayscale, png::BitDepth::Eight),
+        image::ColorType::La8 => (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight),
+        image::ColorType::Rgb8 => (png::ColorType::Rgb, png::BitDepth::Eight),
+        image::ColorType::Rgba8 => (png::ColorType::Rgba, png::BitDepth::Eight),
+        image::ColorType::L16 => (png::ColorType::Grayscale, png::BitDepth::Sixteen),
+        image::ColorType::La16 => (png::ColorType::GrayscaleAlpha, png::BitDepth::Sixteen),
+        image::ColorType::Rgb16 => (png::ColorType::Rgb, png::BitDepth::Sixteen),
+        image::ColorType::Rgba16 => (png::ColorType::Rgba, png::BitDepth::Sixteen),
+        other => unreachable!("for_png leaves 8 or 16-bit gray or RGB, not {other:?}"),
+    };
+    let mut info = png::Info::with_size(image.width(), image.height());
+    info.icc_profile = icc_profile.map(Cow::Borrowed);
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::with_info(&mut out, info).map_err(failed)?;
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    // What `encode` asks of `image`'s encoder: `CompressionType::Default`
+    // and `FilterType::Adaptive`.
+    encoder.set_compression(png::Compression::Balanced);
+    encoder.set_filter(png::Filter::Adaptive);
+    let mut writer = encoder.write_header().map_err(failed)?;
+    let mut stream = writer.stream_writer().map_err(failed)?;
+    // Rows of `bytes_per_pixel × width` bytes; a zero size never gets here,
+    // since `write_header` refuses it.
+    let row = usize::from(image.color().bytes_per_pixel()) * image.width() as usize;
+    // PNG keeps 16-bit samples big-endian; `image` holds them as the CPU does.
+    let mut big_endian = Vec::new();
+    for line in image.as_bytes().chunks_exact(row) {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let line = if depth == png::BitDepth::Sixteen {
+            big_endian.clear();
+            big_endian.extend(
+                line.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .flat_map(|&sample| u16::from_ne_bytes(sample).to_be_bytes()),
+            );
+            &big_endian
+        } else {
+            line
+        };
+        stream.write_all(line)?;
+    }
+    stream.finish().map_err(failed)?;
+    writer.finish().map_err(failed)?;
+    Ok(Some(out))
 }
 
 fn prepare(encoder: &mut impl ImageEncoder, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Result<()> {
@@ -905,5 +969,33 @@ mod tests {
                 assert_eq!(copy.dimensions(), image.dimensions(), "{format:?}");
             }
         }
+    }
+
+    #[test]
+    fn png_rows_keep_every_sample_and_stop_once_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let icc = rgb_profile("Display P3");
+        // 16-bit samples whose two bytes differ, so a byte order mix-up shows.
+        let deep = DynamicImage::ImageRgba16(image::ImageBuffer::from_fn(5, 3, |x, y| {
+            let value = 0x0102 + 0x1111 * (x + 5 * y) as u16;
+            Rgba([value, value ^ 0xF0F0, 0x8001, 0xFF00 | x as u16])
+        }));
+        let gray = DynamicImage::ImageLumaA16(image::ImageBuffer::from_fn(4, 2, |x, y| {
+            LumaA([0x0A0B + 0x0101 * (x + 4 * y) as u16, 0xC0DE])
+        }));
+        let untouched = AtomicBool::new(false);
+        for (image, profile) in [(ramp(), Some(&icc)), (deep, Some(&icc)), (gray, None)] {
+            let bytes = encode_png_unless(&image, profile.map(Vec::as_slice), &untouched)
+                .unwrap()
+                .expect("not cancelled");
+            let copy = image::load_from_memory(&bytes).unwrap();
+            assert_eq!(copy.color(), image.color());
+            assert_eq!(copy.as_bytes(), image.as_bytes(), "{:?}", image.color());
+            let (_, read) = read_back(dir.path(), &bytes);
+            assert_eq!(read.as_ref(), profile, "{:?}", image.color());
+        }
+
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(encode_png_unless(&ramp(), None, &cancelled).unwrap(), None);
     }
 }

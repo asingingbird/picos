@@ -184,7 +184,7 @@ export const en = {
   'settings.globalScreenshot.detail':
     'While picos is open, {shortcut} takes a screenshot from any app or desktop, even over a full-screen app.',
   'settings.globalScreenshot.none': 'Take Screenshot has no shortcut. Choose one in Shortcuts.',
-  'settings.globalScreenshot.taken': 'Another app uses {shortcut}, so it works only in picos. Choose another in Shortcuts.',
+  'settings.globalScreenshot.taken': 'Another app uses {shortcut}, so picos may not get it. Choose another in Shortcuts.',
   'settings.globalScreenshot.unsuitable':
     '{shortcut} works only in picos. To use one everywhere, choose a shortcut with a modifier key other than Shift in Shortcuts.',
   'settings.globalScreenshot.unavailable':

@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use picos_ai::models::{Catalog, Feature, ONNX_RUNTIME, Progress, Status, Store};
 use picos_ai::upscale::{self, Scale, UpscaleError, UpscaleModel, UpscaleOptions, Upscaler};
-use picos_core::export::{self, DEFAULT_JPEG_QUALITY, Embedded, ExportFormat, ExportOptions};
+use picos_core::export;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -182,7 +182,7 @@ pub async fn upscale_delete(
 /// Upscales the image `id` as it shows, edits included, by `scale` with
 /// `model`, and writes it to `path` as PNG with the image's color profile.
 /// `on_progress` hears the tiles done. A newer call, or [`upscale_cancel`],
-/// stops it before anything is written.
+/// stops it before anything is written, the PNG's encoding included.
 #[tauri::command]
 pub async fn upscale_run<R: Runtime>(
     id: u64,
@@ -206,23 +206,10 @@ pub async fn upscale_run<R: Runtime>(
             let _ = on_progress.send(progress);
         };
         let image = upscaler.upscale(&decoded.image, scale, report, &cancel)?;
-        let options = ExportOptions {
-            format: ExportFormat::Png,
-            quality: DEFAULT_JPEG_QUALITY,
-            keep_metadata: false,
-        };
-        let bytes = export::encode(
-            &image,
-            decoded.icc_profile.as_deref(),
-            &Embedded::default(),
-            options,
-        )?;
+        // Encoding an 8× result takes seconds; it stops between rows too.
+        let bytes = export::encode_png_unless(&image, decoded.icc_profile.as_deref(), &cancel)?
+            .ok_or(UpscaleError::Cancelled)?;
         drop(image);
-        // Encoding a large image takes a while; a cancel during it still
-        // leaves no file.
-        if cancel.load(Ordering::Relaxed) {
-            return Err(UpscaleError::Cancelled.into());
-        }
         crate::export::write_image_file(&path, &bytes)?;
         Ok(())
     })

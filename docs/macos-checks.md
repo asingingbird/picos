@@ -9,9 +9,8 @@ are in ROADMAP.md, DESIGN.md, [p1.md](perf/p1.md#p1-features-on-macos-2026-12-10
 and [p5.md](perf/p5.md). That run drove picos through the accessibility
 tree and posted input, so what is left below is mostly what needs a
 person's pointer, trackpad, or ears, or other hardware. Those from
-`56024f4` were run the same way on 2026-12-11; their results are in
-DESIGN.md and [p5.md](perf/p5.md), and the rows below that failed then
-say what happened.
+`56024f4` were run the same way on 2026-12-11, and so were the fixes for
+what failed then; the results are in DESIGN.md and [p5.md](perf/p5.md).
 
 Setup for every section: `main` or later; arm builds need no NASM (only
 x86_64 builds do, DESIGN.md §10.1).
@@ -70,14 +69,11 @@ app, from the Safari-downloaded `x64` DMG of
 | Copy picos to Applications from the `x64` DMG on an Intel Mac, or under Rosetta, and open it | The same dialogs as on Apple Silicon and Open Anyway | DESIGN.md §10.4, "Code signing" |
 | The first release signed with picos's certificate (DESIGN.md §10.4): copy it to Applications from its Safari-downloaded `aarch64` DMG and open it; `codesign -dv --verbose=2` on it | The same dialogs as for 0.1.1 and Open Anyway; `Authority=picos`, no `runtime` flag | DESIGN.md §10.4, "Code signing" |
 
-## P6: title bar, capture, and upscale
+## P6: title bar
 
 | Check | Expected | Record in |
 |---|---|---|
 | With VoiceOver on, ⋯ → Customize Title Bar: ⌥→ on a button, ⌫ on another, and a tool dragged from the shelf | VoiceOver reads each move | DESIGN.md §7.2, "Customize Title Bar" |
-| AI upscale (Apple Silicon): a 640 × 480 photo, Fast, 8×; Cancel once the bar reads 100 % (while the PNG is encoded) | Cancel stops within a second and writes nothing (on 2026-12-11 it took 2.0 s: the cancel flag is read only after encoding) | DESIGN.md §6.8 |
-| ⇧⌘X over a full-screen app (TextEdit, ⌃⌘F); then Settings → General → Screenshot delay 5 s, Take Screenshot in picos, and switch to that app | The overlays cover the full-screen app; after Save, picos comes forward with the screenshot in the annotate tool (on 2026-12-11 the overlay opened on picos's Space instead, unseen, so the NSPanel step in DESIGN.md §6.5 is due) | DESIGN.md §6.5, "Desktops and Spaces" |
-| Bind Take Screenshot to a chord another app holds | The system-wide row says another app uses it; the chord still works inside picos (on 2026-12-11 neither held: macOS registered the chord for both apps, DESIGN.md §6.5) | DESIGN.md §6.5, "System-wide shortcut" |
 
 ## About sheet
 
