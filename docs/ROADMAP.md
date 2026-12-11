@@ -448,10 +448,14 @@ in `docs/perf/`.
       Safari-downloaded Apple Silicon DMG gave the README's steps exactly:
       could not verify, Done, Open Anyway with the password, then no more
       questions; the Intel DMG under Rosetta is on the Mac list.
-- [ ] The macOS signing certificate (made 2026-12-10) stored as the
+- [x] The macOS signing certificate (made 2026-12-10) stored as the
       `release` environment's `MACOS_CERTIFICATE` and
       `MACOS_CERTIFICATE_PASSWORD` secrets and backed up offline by the
-      owner. Without them `release.yml` cannot sign the macOS builds.
+      owner. Stored 2026-12-11 from the Mac's `~/picos-signing`, after
+      the `.p12` imported into a throwaway keychain as `release.yml` does
+      and `codesign` signed a probe with it (`Authority=picos`); backed up
+      offline the same day, then deleted from the Mac and this PC. A
+      release run proves the signing step itself.
 - [x] Updater: signing key generated, stored as a secret, backed up offline;
       `latest.json` published by `release.yml`. Built 2026-12-10 (§10.4):
       the key is in the `release` environment and backed up offline by the
