@@ -87,9 +87,6 @@ rxing = { version = "0.9.4", default-features = false, features = [
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Temporary Esc hotkey while the screenshot delay counts down (`countdown.rs`),
-# so pressing Esc cancels even when another app or Space has focus.
-global-hotkey = "0.8"
 # Reads character maps and table directories of the fonts resvg uses: the
 # version resvg itself depends on.
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
@@ -134,15 +131,19 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 # The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
 # only when a webview starts (DESIGN.md §7.6), and for the capture overlays
 # (§6.5) the collection behavior that lets them into a full-screen app's
-# Space and the app in front, which Cancel puts back (`NSRunningApplication`).
+# Space and, through the process id of the window in front where the user
+# is (`libc`'s `pid_t`), the app Cancel puts back (`NSRunningApplication`).
+# The overlays' crosshair, set again once they are on screen (`NSCursor`).
 # Development builds also draw the Dock icon again after a capture
 # (`NSDockTile`, `NSImageView`). Already in the tree through Tauri.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
+  "libc",
   "NSAccessibility",
   "NSApplication",
   "NSColor",
   "NSControl",
+  "NSCursor",
   "NSDockTile",
   "NSImage",
   "NSImageView",

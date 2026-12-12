@@ -121,8 +121,6 @@ export interface Settings {
   shortcuts: Record<string, string | null>;
   /** The title bar's buttons by action ID on each side of the title, in order; null shows the default ones (`lib/title-bar.ts`). */
   titleBar: { leading: string[]; trailing: string[] } | null;
-  /** Seconds Take Screenshot waits when started inside picos: 0, 3, 5, or 10. */
-  screenshotDelay: number;
   /** Whether picos shows its icon in the menu bar, notification area, or tray while it runs (`tray.rs`). */
   trayIcon: boolean;
   /** Last folder used by an open dialog, remembered separately from saves. */
@@ -438,10 +436,9 @@ export const api = {
   saveImage: (id: number) => invoke<void>('save_image', { id }),
   /**
    * Captures every monitor, picos included, and covers each with an overlay window (DESIGN.md §6.5), to save a
-   * screenshot, scan for codes, or pick a color; after `delay` seconds, which a countdown window counts down where
-   * the user is, and `CAPTURE_COUNTDOWN` tells this window too.
+   * screenshot, scan for codes, or pick a color.
    */
-  startCapture: (purpose: CapturePurpose, delay = 0) => invoke<void>('start_capture', { purpose, delay }),
+  startCapture: (purpose: CapturePurpose) => invoke<void>('start_capture', { purpose }),
   /** What the transparent overlay window calling it covers: monitor pixel size and windows. */
   captureOverlay: () => invoke<CaptureOverlay>('capture_overlay'),
   /** Samples a live 15×15 sRGB pixel patch around `(x, y)` for Pick Color's loupe (`capture::capture_loupe`). */
@@ -450,12 +447,8 @@ export const api = {
   showOverlay: () => invoke<void>('show_overlay'),
   /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED`, `CAPTURE_SCANNED`, or `CAPTURE_PICKED` follows. */
   finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
-  /** Ends the capture, or the delay before it, without a screenshot. */
+  /** Ends the capture without a screenshot. */
   cancelCapture: () => invoke<void>('cancel_capture'),
-  /** The seconds left of the screenshot delay, for the countdown window as it opens. */
-  countdownSeconds: () => invoke<number>('countdown_seconds'),
-  /** Sizes the countdown window to `width` × `height` CSS pixels and puts it in the middle of the screen the pointer is on. */
-  placeCountdown: (width: number, height: number) => invoke<void>('place_countdown', { width, height }),
   /** Shows the tray icon with a menu of `labels`, or removes it for null (`tray.rs`). */
   setTray: (labels: TrayLabels | null) => invoke<void>('set_tray', { labels }),
   /** The color of pixel `x`, `y` of the image `id` as it shows, in sRGB as the viewer shows it (DESIGN.md §6.10); null outside it. */
@@ -897,9 +890,6 @@ export const CAPTURE_SCANNED = 'capture-scanned';
 
 /** Event from `capture.rs`, with the color of the screen pixel picked (`PickedColor`). */
 export const CAPTURE_PICKED = 'capture-picked';
-
-/** Event from `capture.rs`, with the seconds left of the screenshot delay; 0, to the main window, when it is over. */
-export const CAPTURE_COUNTDOWN = 'capture-countdown';
 
 /** The tray menu's labels, in the language picos shows (`tray::Labels`). */
 export interface TrayLabels {

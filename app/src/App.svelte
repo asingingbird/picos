@@ -68,7 +68,6 @@
   import {
     ABOUT_REQUESTED,
     api,
-    CAPTURE_COUNTDOWN,
     CAPTURE_FAILED,
     CAPTURE_PICKED,
     CAPTURE_SAVED,
@@ -121,11 +120,6 @@
   let confirmingTrash = $state(false);
   /** The alert saying that macOS has not given picos the screen (DESIGN.md §6.5). */
   let captureDenied = $state(false);
-  /**
-   * Seconds left of the screenshot delay (DESIGN.md §6.5), which a window of its own counts down; null when none is
-   * counting down. Esc here cancels it.
-   */
-  let countdown = $state<number | null>(null);
   let exporting = $state(false);
   let stitching = $state(false);
   /** The Customize Title Bar sheet (DESIGN.md §7.2). */
@@ -808,15 +802,15 @@
   }
 
   /**
-   * Captures every monitor, picos included, after `delay` seconds, and lets the user choose an area: to keep, or to
-   * read codes or a color from.
+   * Captures every monitor, picos included, and lets the user choose an area: to keep, or to read codes or a color
+   * from.
    */
-  async function startCapture(purpose: CapturePurpose, delay = 0): Promise<void> {
+  async function startCapture(purpose: CapturePurpose): Promise<void> {
     // The palette or the ⋯ menu that started it leaves the screen first.
     await nextFrame();
     await nextFrame();
     try {
-      await api.startCapture(purpose, delay);
+      await api.startCapture(purpose);
     } catch (error) {
       captureFailed(error);
     }
@@ -826,11 +820,6 @@
   function captureFailed(error: unknown): void {
     if (isMac && errorKind(error) === 'capture') captureDenied = true;
     else showToast(t('toast.captureFailed'));
-  }
-
-  function cancelCountdown(): void {
-    countdown = null;
-    void api.cancelCapture();
   }
 
   /** Lists the codes a scan found (DESIGN.md §6.6), or says with `none` that there were none. */
@@ -1063,12 +1052,6 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    // Esc stops the screenshot delay before anything else.
-    if (countdown !== null && event.key === 'Escape' && !event.defaultPrevented) {
-      event.preventDefault();
-      cancelCountdown();
-      return;
-    }
     if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || confirmingSave || exporting) {
       return;
     }
@@ -1195,7 +1178,6 @@
     const unlistenCapture = listen<string>(CAPTURE_SAVED, ({ payload }) => void annotateCapture(payload));
     const unlistenScan = listen<QrFound[]>(CAPTURE_SCANNED, ({ payload }) => showScan(payload, 'qr.noneOnScreen'));
     const unlistenPicked = listen<PickedColor>(CAPTURE_PICKED, ({ payload }) => (colorCard = { color: payload }));
-    const unlistenCountdown = listen<number>(CAPTURE_COUNTDOWN, ({ payload }) => (countdown = payload > 0 ? payload : null));
     const unlistenFailed = listen<unknown>(CAPTURE_FAILED, ({ payload }) => captureFailed(payload));
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
     // The tray menu's items that need this window (Open, Settings, QR from Image/Clipboard), which Rust has brought forward.
@@ -1259,7 +1241,6 @@
       void unlistenCapture.then((stop) => stop());
       void unlistenScan.then((stop) => stop());
       void unlistenPicked.then((stop) => stop());
-      void unlistenCountdown.then((stop) => stop());
       void unlistenFailed.then((stop) => stop());
       void unlistenPins.then((stop) => stop());
       void unlistenTray.then((stop) => stop());
@@ -1600,14 +1581,9 @@
     <CaptureChooser
       bind:open={showingCaptureChooser}
       onchoose={(purpose) => {
-        const delay = settings.value.screenshotDelay;
-        if (delay === 0) {
-          // Give the chooser sheet a moment to leave the screen before capturing,
-          // while picos's main window itself stays visible.
-          setTimeout(() => void startCapture(purpose, 0), 140);
-        } else {
-          void startCapture(purpose, delay);
-        }
+        // Give the chooser sheet a moment to leave the screen before capturing,
+        // while picos's main window itself stays visible.
+        setTimeout(() => void startCapture(purpose), 140);
       }}
     />
   {/if}

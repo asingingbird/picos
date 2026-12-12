@@ -146,7 +146,7 @@ picos/
 ├─ e2e/                       # WebdriverIO end-to-end tests
 ├─ tool/                      # notices generator, latest.json writer,
 │                             # Real-ESRGAN conversion
-├─ vendor/                    # global-hotkey and xcap with picos's patches
+├─ vendor/                    # xcap with picos's patches
 └─ docs/                      # DESIGN.md, ROADMAP.md, check lists, measurements
 ```
 
@@ -155,8 +155,7 @@ picos/
 | Window | Purpose | Key properties |
 |---|---|---|
 | Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 640 × 480; size and position are not remembered; on Linux its page reloads when WebKit's web process dies (§8.1) |
-| Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow, visible on all workspaces (on macOS also a full-screen app's Space); full screen on X11 (§6.5); it shows the frozen frame of its monitor, so it is opaque |
-| Countdown | The screenshot delay, while it lasts (§6.5) | `decorations: false`, transparent around its panel, `alwaysOnTop`, `skipTaskbar`, not resizable, never focused, visible on all workspaces (on macOS also a full-screen app's Space); sized to its panel by its page and kept in the middle of the screen the pointer is on |
+| Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow, transparent over the live screen; visible on all workspaces and full screen on X11; on macOS on the Space it opens on, a full-screen app's too, and opened anew on the Space the user goes to (§6.5) |
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
 
 Launching picos while it is already running forwards the file arguments to
@@ -171,8 +170,7 @@ its icon sits in the macOS menu bar, the Windows notification area, or a
 Linux tray (`tray.rs`). Its menu offers Take Screenshot, Scan QR Code on
 Screen, Pick Color from Screen, Show picos, Open, Settings, and Quit
 picos. A capture from it starts once the menu has left the screen
-(250 ms), a screenshot after the delay set in Settings, as Take Screenshot
-inside picos waits; Open and Settings bring the main window forward
+(250 ms); Open and Settings bring the main window forward
 first, and Quit closes the main window as its close button does. On macOS
 the icon is a template image, drawn in the menu bar's own color: the app
 icon's photos without the background as one shape, the gaps between them,
@@ -264,7 +262,7 @@ and renders it from the decoded source.
 
 | Data | Location | Format |
 |---|---|---|
-| Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, the screenshot delay to the nearest delay offered, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
+| Settings | OS config directory, `settings.json` | JSON with `"version": 1`. Loading is lenient per field: a missing or invalid field (unknown value, wrong type) falls back to its default and numbers are clamped, without losing the other fields; a file that is not a JSON object is kept as `settings.json.bad` and defaults are used. Written atomically. |
 | Recent files | OS data directory, `recent.json` | `{ "version": 1, "paths": [...] }`, newest first, deduplicated, capped at 20. Paths that no longer exist stay (a removable drive may come back) but are not offered. Written atomically. |
 | Thumbnail cache | OS cache directory, `thumbnails/` | One file per thumbnail (longest side 256 px; JPEG at quality 80, or PNG for images with alpha — the `image` crate encodes WebP only losslessly), named by a BLAKE3 hash of the path, size, modification time, side, and a cache-format version. 128 MB budget; over it, the least recently used files go until 90 % is left, with each file's modification time recording its last use so the order survives restarts. |
 | Models | OS data directory, `models/<id>/<version>/` | ONNX Runtime, dictionaries, and ONNX models, each checked against the size and SHA-256 compiled into the app (`picos_ai::models::Catalog`); a `.verified` marker records a checked artifact |
@@ -765,45 +763,34 @@ sequenceDiagram
   Color from Screen capture the screen as it is, picos included. After a
   capture with an outcome the main window comes forward (a screenshot
   opens in the annotate tool); Cancel leaves every window where it was.
-  The system's own screenshot shortcuts stay as they are.
-- **Screenshot delay** (Settings → General: Off, 3 s, 5 s, or 10 s; Off by
-  default) applies to Take Screenshot started inside picos or from the
-  tray icon (§5.3), so the user can switch to another app, desktop, or
-  Space first. A window of its own counts it down, with Cancel, where the
-  user is (`countdown.rs`; owner, 2026-12-12, as until then the main
-  window showed the countdown, unseen from another desktop or Space): on
-  every Space on macOS, over a full-screen app too (picos is an accessory
-  app from the delay's start, see "Desktops and Spaces"), and on every
-  workspace on X11, in the middle of the screen the pointer is on, which
-  it checks every 200 ms and moves to. It never takes the keyboard; its
-  page measures the panel, and Rust sizes and places the window. Windows
-  has no window on every virtual desktop (tao leaves
-  `visible_on_all_workspaces` out there), so there the countdown stays on
-  the desktop it opened on **[to verify]**. Esc in the main window cancels
-  too. Rust keeps the time (`count_down` in `capture.rs`) and sends each
-  second left: a webview that is off screen, as on another desktop or
-  Space, slows its own timers. At 0 the countdown window closes and the
-  screen is captured 150 ms later, so the screenshot does not show it. A
-  click on Cancel makes picos the active app, and as the countdown closes
-  macOS would make picos's main window key and switch to its Space, so
-  after such a click the app that was in front gets the keyboard back
-  first, as with the overlays' Cancel: the countdown notes the app in
-  front at each check, and puts back the one that was in front until
-  picos became active, if that was less than a second before the click.
-  **[verified on macOS 27.2, 2026-12-11, 5 s, with the countdown still in
-  the main window]**: a switch to another desktop 2.5 s in put the
-  overlay there 5.6 s after the click; Esc or Cancel during the countdown
-  stopped it (no overlay within 7 s); ⇧⌘X with picos in front counted
-  down and opened one overlay, at 5.5 s. **[verified on macOS 27.2,
-  2026-12-12, a development build, 5 s, n = 1 each]**: started from the
-  title bar, the countdown showed 220 × 192 pt in the middle of the
-  screen, the main window showing none, and the frozen frame did not hold
-  it; after a switch to full-screen Chrome 0.9 s in, it showed there over
-  Chrome, and the overlay opened there at 6 s; a click on its Cancel there
-  stopped the screenshot (no overlay within 5.5 s) and left Chrome in
-  front on its Space, picos back in the Dock; Esc in the main window
-  stopped it too. With one display, moving to another screen was not
-  tried **[to verify]**.
+  The system's own screenshot shortcuts stay as they are. Another request
+  while the overlays are open, as from the tray icon on another desktop,
+  workspace, or Space, closes them and opens the new capture where the
+  user is (owner, 2026-12-12; until then it brought the open overlays
+  forward, which could not reach a full-screen app's Space, see "Desktops
+  and Spaces"); one while the screens are described starts nothing.
+  **[verified on macOS 27.2, 2026-12-12, a test build,
+  n = 1 each]**, through the `start_capture` command the tray's items
+  call: an Area overlay opened on picos's desktop, then a request from
+  full-screen Chrome's Space, opened one overlay there and none was left
+  on the desktop; Esc left Chrome in front on its Space, picos in the Dock.
+  Area, Window, Scan QR, and Pick Color started from Chrome's Space each
+  opened there with picos an accessory app, and Window mode offered Chrome
+  as one window; a second request on the desktop replaced the first
+  there. Posted clicks opened no status item's menu, picos's or another
+  app's (n = 2); by hand **[verified by the owner, 2026-12-12, a
+  development build]**, picos's menu opened over full-screen Chrome, its
+  Take Screenshot → Area opened the overlay there and Esc left Chrome in
+  front on its Space, and an overlay left open on the desktop was
+  replaced by one there, none left behind.
+- **No screenshot delay** (owner, 2026-12-12). A capture starts at once.
+  A delay of 3, 5, or 10 s, counted down in a window of its own where the
+  user was, was built and removed as not useful enough for what it took:
+  a window that followed the user across desktops and Spaces, a
+  system-wide Esc while it counted, and an accessory app over full-screen
+  apps from its start. To capture another desktop or Space, the user
+  switches there and uses the tray icon, or starts the capture first: on
+  macOS it follows ("Desktops and Spaces").
 - **System-wide shortcut** (Settings → General, on by default). While
   picos runs, Take Screenshot's chord, as Settings → Shortcuts binds it, is
   registered with the OS through `tauri-plugin-global-shortcut` 2.4.1
@@ -878,43 +865,109 @@ sequenceDiagram
   from every window, picos's too, so that text was wrong on X11, and the
   current one, that picos may not get the chord, fits what X11 does.
 - **Desktops and Spaces.** The overlays open where the user is, whichever
-  desktop the main window is on: they are built visible on all workspaces,
-  which on macOS joins every Space and on X11 makes them sticky, while
-  Windows opens new windows on the current virtual desktop anyway. On macOS
-  they also get `NSWindowCollectionBehaviorFullScreenAuxiliary`, which
-  admits them to a full-screen app's Space, and picos becomes an accessory
-  app while they are open, and during the delay's countdown before them,
-  which gets the same behavior (`ActivationPolicy::Accessory`, `dock.rs`,
-  set in `begin` or as the countdown opens and undone in `end` or as a
-  cancelled countdown closes), since macOS draws no regular app's window over
-  another app's full-screen Space: on macOS 27.2 (2026-12-11) the overlay
-  of a regular picos opened on the main window's Space instead, holding
-  the full-screen app's frozen frame, and picos became the active app
-  unseen, taking the keyboard from the full-screen app (n = 2, and once at
-  the end of the delay). Electron hides the Dock icon for the same reason.
+  desktop the main window is on: on X11 they are built on every workspace
+  (sticky), while macOS and Windows open new windows on the current Space
+  or virtual desktop anyway. On macOS the capture follows the user from
+  Space to Space, as macOS's own screenshot does (owner, 2026-12-12). An
+  overlay stays on the Space it opened on, so every 50 ms
+  `follow_spaces` (`capture.rs`) asks AppKit where each overlay is
+  (`occlusionState`, `isOnActiveSpace`). Once one is out of sight on
+  another Space than the user's, as on a display whose Space alone
+  changed, or back in sight after being out of it, the capture opens its
+  overlays anew on the user's Space (`follow`), with that Space's windows
+  to offer, and the overlays it left close as the first new one shows. An
+  overlay in sight is never replaced: with a Space per display, AppKit
+  does not say whether the current Space of a display without the
+  keyboard counts as active. Each opening gives
+  the overlays a new id in their labels (`capture-{id}-{monitor}`), and a
+  command from an overlay with another id acts for no capture, so a left
+  overlay never ends or finishes it. Both cases occur: macOS takes the
+  overlay along when picos is the active app as the user leaves a
+  full-screen Space, never into one, and leaves it behind otherwise
+  (macOS 27.2, 2026-12-12, n = 2 each). Opening anew is the step a second
+  request already takes ("Starting a capture"), so following needs no
+  other way to open overlays. An overlay that joined every Space instead
+  showed on each but held the keyboard on none, its crosshair a plain
+  pointer and Esc going to the app there, and entered no full-screen
+  Space it was not built on; Esc on the desktop then switched to the
+  full-screen Space the capture opened on (owner report, 2026-12-12).
+  picos learns of a Space change only by asking: `NSWorkspace`'s
+  notification comes through a block, which objc2 binds as `unsafe`. The
+  new overlays show as soon as they are built, before their page loads
+  (WKWebView draws no background, so they are see-through until then),
+  and take the keyboard: a key pressed in that time is lost. The
+  crosshair shows 95–163 ms (median 128 ms) after macOS ends the switch,
+  which itself takes about 1 s from the key press (macOS 27.2,
+  2026-12-12, a test build, n = 16): up to 50 ms the check, 30 ms
+  listing the windows, 25 ms building the window, and up to 50 ms until
+  the next check sees it on screen. Shown once their page had loaded,
+  with a check every 100 ms, they took 130–235 ms (n = 16), the page
+  loading in 50 ms, and 150 ms from `tauri dev`'s server (237–339 ms in
+  all, n = 8). As an overlay comes
+  on screen under a pointer that does not move, macOS resets the cursor
+  to the arrow, after WebKit set the crosshair in 2 of 14 switches, so
+  `follow_spaces` sets the crosshair once more when each opening's
+  overlays are in sight (0 of 16 after).
+  On macOS the overlays also get
+  `NSWindowCollectionBehaviorFullScreenAuxiliary`, which admits them to a
+  full-screen app's Space, and picos is an accessory app while they are
+  open (`ActivationPolicy::Accessory`, `dock.rs`, set in `begin` or
+  `follow` and undone in `follow` or `end`) when another app is in front
+  as they open, and while the capture follows the user over a full-screen
+  app: one whose frontmost window covers a whole screen, as none on a
+  desktop does below the menu bar (`full_screen_app`). Elsewhere picos is
+  a regular app, its Dock icon and menu bar on screen (owner,
+  2026-12-12: the Dock icon left as the capture followed the user to any
+  Space). Overlays that never come in sight did not get into the Space
+  they opened for, as one with two apps side by side, and the next
+  opening is an accessory app's. macOS draws no regular app's window over another
+  app's full-screen Space: on macOS 27.2 (2026-12-11) the overlay of a
+  regular picos opened on the main window's Space instead, holding the
+  full-screen app's frozen frame, and picos became the active app unseen,
+  taking the keyboard from the full-screen app (n = 2). Electron hides
+  the Dock icon for the same reason.
   An accessory app has no Dock icon and no menu bar, so picos's leave the
   screen during a capture. A non-activating `NSPanel`, which another Tauri
   app moved to, would keep them, but turning tao's window into one needs
   `unsafe` code or a crate that swaps the window's class; a test app
   showed both an accessory app's window and such a panel over full-screen
-  TextEdit, taking Esc, and a regular app's window not (2026-12-11). As
-  the overlay closes, macOS makes picos's main window key and switches to
-  its Space, as the test app showed even without the policy change, so
-  Cancel first puts back the app that was in front when the overlays
-  opened (`NSWorkspace`'s `frontmostApplication`, unless it was picos),
-  which kept the test app's full-screen Space; a capture with an outcome
-  brings picos forward on purpose. **[verified on macOS 27.2,
+  TextEdit, taking Esc, and a regular app's window not (2026-12-11).
+  Following opens new overlays rather than moving the old ones: in a test
+  app on macOS 27.2 (2026-12-12, n = 1 each), a window built while the
+  app was regular stayed out of full-screen Chrome's Space after the app
+  became an accessory one, whether reordered, given its collection
+  behavior again, or moved to the active Space; one built while the app
+  was an accessory one entered it. As the overlay closes, macOS makes
+  picos's main window key and switches to its Space, as the test app
+  showed even without the policy change, so Cancel first gives the
+  keyboard to the app whose window is in front on the Space the user is
+  on (`picos_capture::front_app`, of the windows a capture offers; none
+  when that is picos's own). Not to the app in front as the capture
+  opened: after following, that one may be on another Space, where macOS
+  would switch. A capture with an outcome brings picos forward on
+  purpose. **[verified on macOS 27.2,
   2026-12-11, n = 2 each]**: ⇧⌘X over full-screen TextEdit showed the
   overlay there within 0.4 s, the whole screen outlined, picos gone from
   the Dock; Esc left TextEdit in front, typing into it, picos back in the
   Dock; a drag saved the area (1200 × 800 px) and macOS switched to picos's
-  desktop with it in the annotate tool. With a 5 s delay and a switch to
-  full-screen TextEdit during the countdown, the overlay showed there 5.6
-  and 5.8 s after the click, and Esc left TextEdit in front. With Safari in
+  desktop with it in the annotate tool. With Safari in
   front on a second desktop, the overlay opened there without switching
   and Esc left Safari in front there; a click on Safari's window saved it
   (2648 × 1880 px) and switched to picos's desktop. Started from picos's
   title bar, Esc left picos in front with its Dock icon and menu bar back.
+  **[verified on macOS 27.2, 2026-12-12, a test build, n = 2 each,
+  Spaces switched with the owner's ⌃⇧P and ⌃⇧Q]**: an Area capture started
+  in picos on its desktop followed to full-screen Chrome's Space, on to
+  full-screen VS Code's, and back, each time with the keyboard and the
+  crosshair, the pointer still, Window mode offering Chrome there and
+  picos and Ghostty on the desktop; picos had its Dock tile on the
+  desktop and none over Chrome and VS Code. Esc on Chrome's Space left
+  Chrome in front there, picos back in the Dock. One started with Chrome
+  in front (the tray's path) followed to the desktop, where Esc kept the
+  desktop, picos in front with its main window on top. Finished after
+  following (`finish_capture`, n = 1), a capture saved the area of
+  Chrome's Space (400 × 200 px) and switched to picos's desktop. With one
+  display, a second one was not tried **[to verify]**.
   A development build runs the bare executable, which macOS shows in the
   Dock with its generic "exec" icon. Tauri sets picos's icon once at
   launch, and macOS forgets it whenever an accessory app becomes a regular
@@ -926,8 +979,7 @@ sequenceDiagram
   and with the Dock tile's content set at once it never left; in a bundle
   the icon stayed without either, as picos's release bundle takes its
   icon from `icon.icns`. **[verified on macOS 27.2, 2026-12-12, a
-  development build]**: after a capture and after a cancelled countdown,
-  the Dock showed picos's icon.
+  development build]**: after a capture, the Dock showed picos's icon.
   On X11 (2026-12-11, at `56024f4`) Ctrl+Shift+X from workspace 2 showed
   the sticky overlay there, shifted then as under "Coordinates", and a
   click saved the screenshot, after which GNOME switched to workspace 1,
@@ -2266,8 +2318,8 @@ button moves left while it shows, and an OCR block's copy button sits on
 the line above the block, covering part of that line's text.
 
 **Sliders or segments.** A choice among fewer than 5 options is a
-segmented control, not a slider (owner, 2026-12-11): the screenshot delay
-(Off, 3, 5, 10 s), the upscale scale (2×, 4×, 8×) and model, the redaction
+segmented control, not a slider (owner, 2026-12-11): the upscale scale
+(2×, 4×, 8×) and model, the redaction
 style, the export format. Sliders are for ranges; the shortest today is
 the palette count, 8 values (5 to 12).
 

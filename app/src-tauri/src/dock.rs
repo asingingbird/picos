@@ -1,7 +1,7 @@
-//! macOS: picos without a Dock icon or menu bar while the screenshot delay
-//! counts down and the capture overlays are open, and with them again after
-//! (DESIGN.md §6.5). macOS draws no regular app's window over another app's
-//! full-screen Space, but an accessory app's it does.
+//! macOS: picos without a Dock icon or menu bar while the capture overlays
+//! are open, and with them again after (DESIGN.md §6.5). macOS draws no
+//! regular app's window over another app's full-screen Space, but an
+//! accessory app's it does.
 
 use tauri::{ActivationPolicy, AppHandle, Runtime};
 

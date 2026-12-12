@@ -222,6 +222,18 @@ pub fn describe(own: Own<'_>) -> Result<Vec<MonitorInfo>> {
         .collect()
 }
 
+/// The process whose window is frontmost on the desktop, workspace, or Space
+/// the user is on, of the windows a capture offers; `None` when that window
+/// is one of `own`'s or there is none. On macOS the app a cancelled capture
+/// gives the keyboard back to: the one recorded as the capture opened may
+/// be on another Space by then, and macOS would switch there.
+pub fn front_app(own: Own<'_>) -> Option<u32> {
+    listed_windows(own)
+        .first()
+        .map(|window| window.pid)
+        .filter(|&pid| pid != own.pid)
+}
+
 /// Captures the live pixels of the monitor with `monitor_id` right now.
 pub fn capture_monitor(monitor_id: u32) -> Result<RgbaImage> {
     if !permitted() {

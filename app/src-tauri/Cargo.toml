@@ -15,7 +15,6 @@ tauri-build.workspace = true
 [dependencies]
 blake3.workspace = true
 chrono.workspace = true
-global-hotkey.workspace = true
 image.workspace = true
 lru.workspace = true
 picos-ai.workspace = true

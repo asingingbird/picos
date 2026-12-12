@@ -7,12 +7,10 @@ import { mount } from 'svelte';
 
 import App from './App.svelte';
 import CaptureOverlay from './features/capture/CaptureOverlay.svelte';
-import CountdownWindow from './features/capture/CountdownWindow.svelte';
 import PinWindow from './features/pin/PinWindow.svelte';
 import { setLanguage } from './lib/i18n/index.svelte';
 import { api } from './lib/ipc/api';
 import { followReducedMotion } from './lib/motion';
-import { applyAppearance } from './lib/settings.svelte';
 
 // Right-click does nothing in picos for now (DESIGN.md §7.2): the webview's
 // page menu (Back, Reload, Print, ...) never shows, in any window, and a pin
@@ -40,20 +38,12 @@ async function useChosenLanguage(): Promise<void> {
 }
 
 // One bundle for every window: the capture overlays (`capture.rs`) are
-// named `capture-N`, the screenshot delay's countdown (`countdown.rs`)
-// `countdown`, the pins (`pin.rs`) `pin-N`.
+// named `capture-S-N`, the pins (`pin.rs`) `pin-N`.
 const target = document.getElementById('app')!;
 const label = getCurrentWindow().label;
 if (label.startsWith('capture-')) {
   await useChosenLanguage();
   mount(CaptureOverlay, { target });
-} else if (label === 'countdown') {
-  // A panel on a see-through window, in the chosen language and appearance.
-  document.documentElement.classList.add('countdown-window');
-  const chosen = await api.getSettings();
-  setLanguage(chosen.language);
-  applyAppearance(chosen);
-  mount(CountdownWindow, { target });
 } else if (label.startsWith('pin-')) {
   // A pin's page is see-through around and behind its image.
   document.documentElement.classList.add('pin-window');

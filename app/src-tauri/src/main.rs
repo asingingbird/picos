@@ -7,7 +7,6 @@ mod bench;
 mod capture;
 mod color;
 mod commands;
-mod countdown;
 #[cfg(target_os = "macos")]
 mod dock;
 mod edits;
@@ -94,7 +93,6 @@ fn main() {
         .manage(pdf::MadePdf::default())
         .manage(color::Palettes::default())
         .manage(update::Download::default())
-        .manage(countdown::Countdowns::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -130,8 +128,6 @@ fn main() {
             capture::show_overlay,
             capture::finish_capture,
             capture::cancel_capture,
-            countdown::countdown_seconds,
-            countdown::place_countdown,
             tray::set_tray,
             color::color_sample,
             color::color_palette,

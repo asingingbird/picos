@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
-  import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
   import Select from '../../lib/design/Select.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import SliderValue from '../../lib/design/SliderValue.svelte';
@@ -71,15 +70,6 @@
       0,
     ),
   );
-
-
-  /** The screenshot delays offered, in seconds; 0 is none. */
-  const delays = $derived(
-    [0, 3, 5, 10].map((delay) => ({
-      value: String(delay),
-      label: delay === 0 ? t('settings.screenshotDelay.off') : t('settings.seconds', { seconds: delay }),
-    })),
-  );
 </script>
 
 <Group title={t('settings.group.app')}>
@@ -135,14 +125,6 @@
       onCheckedChange={(trayIcon) => settings.update({ trayIcon })}
       labelledby="settings-tray"
       describedby="settings-tray-detail"
-    />
-  </Row>
-  <Row id="settings-screenshot-delay" label={t('settings.screenshotDelay')} detail={t('settings.screenshotDelay.detail')}>
-    <SegmentedControl
-      value={String(settings.value.screenshotDelay)}
-      options={delays}
-      onValueChange={(value) => settings.update({ screenshotDelay: Number(value) })}
-      labelledby="settings-screenshot-delay"
     />
   </Row>
 </Group>

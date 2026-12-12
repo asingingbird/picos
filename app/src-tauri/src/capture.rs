@@ -8,15 +8,14 @@
 //! QR scan (§6.6) reads the codes in the rectangle and sends them to the
 //! main window, saving nothing; a color pick (§6.10) reads the one pixel
 //! clicked, converts it from the display's color profile to sRGB, and sends
-//! its color the same way. A screenshot taken inside picos or from the tray
-//! may wait out the delay set in Settings first, counting down in a window
-//! of its own where the user is (`countdown.rs`).
+//! its color the same way.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use image::{DynamicImage, RgbImage};
 use picos_capture::{Area, Units};
@@ -33,12 +32,12 @@ use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::color::PickedColor;
 use crate::commands::CommandError;
-use crate::countdown::{self, Countdown};
 use crate::pin;
 use crate::profile::Profile;
 use crate::window::{self, MAIN};
 
-/// Overlay windows are named this, then the index of their monitor.
+/// Overlay windows are named this, then their capture's `Session::id`, a
+/// hyphen, and the index of their monitor.
 pub const OVERLAY: &str = "capture-";
 
 /// The overlays' title, which no other picos window has, so a window list
@@ -54,21 +53,14 @@ pub const SCANNED: &str = "capture-scanned";
 /// Event giving the main window the color of the screen pixel picked.
 pub const PICKED: &str = "capture-picked";
 
-/// Event telling the countdown and the main window the seconds left of the
-/// screenshot delay; 0, to the main window, when it is over.
-pub const COUNTDOWN: &str = "capture-countdown";
-
 /// Event telling the main window why a screenshot the system-wide shortcut
 /// or the tray asked for failed, with the error (`CommandError`).
 pub const FAILED: &str = "capture-failed";
 
-/// How long the countdown gets to leave the screen before the screen is
-/// captured, so the screenshot does not show it.
-const COUNTDOWN_GONE: Duration = Duration::from_millis(150);
-
-/// How often, during the delay, the countdown checks which screen the
-/// pointer is on, to move there.
-const FOLLOW_EVERY: Duration = Duration::from_millis(200);
+/// How often, while the overlays are open, macOS checks whether the user
+/// went to another Space, to bring the capture there (`follow_spaces`).
+#[cfg(target_os = "macos")]
+const SPACE_CHECK_EVERY: Duration = Duration::from_millis(50);
 
 /// Where capture keeps its frames, the webview data the overlays share with
 /// the main window (WebView2 wants one environment per process), and the
@@ -80,27 +72,19 @@ pub struct Captures {
 }
 
 /// Where capture is, from a request to Save or Cancel. One request at a
-/// time: while one waits or captures, another is not started twice.
+/// time: while one captures, another is not started twice.
 #[derive(Default)]
 enum Stage {
     #[default]
     Idle,
-    /// Counting down the screenshot delay. A message on the sender cuts it
-    /// short; dropping it cancels the screenshot too.
-    Delay(mpsc::Sender<Wake>),
     /// Capturing the screens, until the overlays open.
     Capturing,
     /// The overlays are open.
     Open(Session),
 }
 
-/// What ends the screenshot delay early.
-enum Wake {
-    /// The system-wide shortcut: the screen now.
-    Now,
-    /// Cancel; `clicked` when the countdown's own Cancel was clicked.
-    Cancel { clicked: bool },
-}
+/// The next capture's [`Session::id`].
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 impl Stage {
     fn session(&self) -> Result<&Session, CommandError> {
@@ -113,17 +97,50 @@ impl Stage {
 
 /// One capture, from the overlays opening to Save or Cancel.
 struct Session {
+    /// In its overlays' labels, so the overlays of a capture another request
+    /// replaced, or that the capture left as it followed the user to another
+    /// Space (macOS), never act for it. New each time it opens overlays.
+    id: u64,
+    /// macOS: the `id` the capture first had, which stays as it follows the
+    /// user from Space to Space (`follow_spaces`).
+    #[cfg(target_os = "macos")]
+    capture: u64,
     screens: Vec<Screen>,
     purpose: Purpose,
-    /// macOS: the app in front when the overlays opened, unless picos, which
-    /// Cancel puts back in front (`leave_accessory`).
-    #[cfg(target_os = "macos")]
-    in_front: Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>,
-    /// macOS: whether picos switched to an accessory app for this capture
-    /// (only when another app was in front, so overlays can enter its
-    /// full-screen Space without hiding picos when picos itself is in front).
+    /// macOS: whether picos is an accessory app for this capture: when
+    /// another app was in front as it opened, so overlays can enter its
+    /// full-screen Space without hiding picos when picos itself is in
+    /// front, and while it follows the user over a full-screen app.
     #[cfg(target_os = "macos")]
     hid_dock: bool,
+}
+
+impl Session {
+    /// The index of the screen whose overlay takes the keyboard: the primary
+    /// monitor's, or the first when none is primary.
+    fn primary(&self) -> usize {
+        self.screens
+            .iter()
+            .position(|screen| screen.primary)
+            .unwrap_or(0)
+    }
+
+    /// Whether overlay `window` is one of this capture's current overlays.
+    fn shows_in(&self, window: &WebviewWindow<impl Runtime>) -> bool {
+        screen_index(window).is_some_and(|index| window.label() == overlay_label(self.id, index))
+    }
+
+    /// Whether this capture made picos an accessory app (macOS).
+    fn hid_dock(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.hid_dock
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
 }
 
 /// What a capture is for.
@@ -140,15 +157,6 @@ pub enum Purpose {
     ScanQr,
     /// The color of the pixel clicked, read and nothing saved.
     PickColor,
-}
-
-impl Purpose {
-    pub fn is_screenshot(self) -> bool {
-        matches!(
-            self,
-            Self::ScreenshotWindow | Self::ScreenshotArea | Self::ScreenshotFullscreen
-        )
-    }
 }
 
 /// How a capture ended, for the main window.
@@ -228,25 +236,23 @@ pub struct Selection {
     pub height: u32,
 }
 
-/// Captures every monitor and covers each with an overlay to choose from. A
-/// screenshot taken inside picos waits `delay` seconds first, counting down
-/// where the user is. While a capture is open, another request brings its
-/// overlays forward; one during the delay or the capture starts nothing.
+/// Captures every monitor and covers each with an overlay to choose from.
+/// While a capture is open, another request closes its overlays and starts
+/// anew where the user is; one while the screens are described starts
+/// nothing.
 #[tauri::command]
 pub async fn start_capture<R: Runtime>(
     purpose: Purpose,
-    delay: u32,
     app: AppHandle<R>,
 ) -> Result<(), CommandError> {
-    start(&app, purpose, delay).await
+    start(&app, purpose).await
 }
 
-/// A capture asked for outside the main window: by the system-wide shortcut
-/// (`hotkey.rs`) or the tray menu (`tray.rs`). picos may be behind other
-/// apps or on another desktop, so a failure brings the main window forward
-/// to say why.
-pub async fn start_outside<R: Runtime>(app: &AppHandle<R>, purpose: Purpose, delay: u32) {
-    if let Err(error) = start(app, purpose, delay).await
+/// A capture asked for outside the main window, from the tray menu
+/// (`tray.rs`). picos may be behind other apps or on another desktop, so a
+/// failure brings the main window forward to say why.
+pub async fn start_outside<R: Runtime>(app: &AppHandle<R>, purpose: Purpose) {
+    if let Err(error) = start(app, purpose).await
         && let Some(main) = app.get_webview_window(MAIN)
     {
         window::bring_forward(&main);
@@ -254,145 +260,63 @@ pub async fn start_outside<R: Runtime>(app: &AppHandle<R>, purpose: Purpose, del
     }
 }
 
-/// Ends any capture, or the delay before one, without a screenshot: the
-/// main window is gone.
+/// Ends any capture without a screenshot: the main window is gone.
 pub fn cancel<R: Runtime>(app: &AppHandle<R>) {
     end(app, None);
 }
 
-/// Ends only an active screenshot delay (never open capture overlays), used
-/// by the temporary Esc hotkey while the countdown is on screen.
-pub fn cancel_delay<R: Runtime>(app: &AppHandle<R>) {
+async fn start<R: Runtime>(app: &AppHandle<R>, purpose: Purpose) -> Result<(), CommandError> {
     let captures = app.state::<Captures>();
-    let mut stage = captures.lock();
-    if let Stage::Delay(wake) = &*stage {
-        let _ = wake.send(Wake::Cancel { clicked: false });
-        *stage = Stage::Idle;
-    }
-}
-
-async fn start<R: Runtime>(
-    app: &AppHandle<R>,
-    purpose: Purpose,
-    delay: u32,
-) -> Result<(), CommandError> {
-    let captures = app.state::<Captures>();
-    let delayed = {
+    let replaced = {
         let mut stage = captures.lock();
-        match &*stage {
-            Stage::Idle => {}
-            Stage::Open(_) => {
-                drop(stage);
-                focus_overlays(app);
+        let replaced = match std::mem::take(&mut *stage) {
+            Stage::Idle => None,
+            // Another request while the overlays are open, as from the tray
+            // on another desktop, workspace, or Space, where they need not
+            // show: they close, and the new capture opens where the user is.
+            Stage::Open(session) => Some(session),
+            // A second request while one is under way.
+            Stage::Capturing => {
+                *stage = Stage::Capturing;
                 return Ok(());
             }
-            // The system-wide shortcut during the delay: the screen now.
-            Stage::Delay(wake) if delay == 0 => {
-                let _ = wake.send(Wake::Now);
-                return Ok(());
-            }
-            // The same key press twice (the system-wide shortcut and the
-            // page's), or a second request while one is under way.
-            Stage::Delay(_) | Stage::Capturing => return Ok(()),
-        }
-        if delay == 0 {
-            *stage = Stage::Capturing;
-            None
-        } else {
-            let (now, wait) = mpsc::channel();
-            *stage = Stage::Delay(now);
-            Some(wait)
-        }
-    };
-    let mut countdown_hid_dock = false;
-    if let Some(wait) = delayed {
-        let counter = app.clone();
-        let (waited, hid_dock) =
-            tauri::async_runtime::spawn_blocking(move || count_down(&counter, delay, &wait))
-                .await?;
-        countdown_hid_dock = hid_dock;
-        let mut stage = captures.lock();
-        if !waited || !matches!(*stage, Stage::Delay(_)) {
-            // macOS: no overlays will make picos a regular app again.
-            #[cfg(target_os = "macos")]
-            if waited && countdown_hid_dock {
-                crate::dock::show(app);
-            }
-            return Ok(());
-        }
+        };
         *stage = Stage::Capturing;
-    }
-    let started = begin(app, &captures, purpose, countdown_hid_dock).await;
+        replaced
+    };
+    // macOS: whether the capture replaced left picos an accessory app.
+    let accessory = replaced.is_some_and(|session| {
+        for (label, overlay) in app.webview_windows() {
+            if label.starts_with(OVERLAY) {
+                let _ = overlay.destroy();
+            }
+        }
+        session.hid_dock()
+    });
+    let started = begin(app, &captures, purpose, accessory).await;
     if started.is_err() {
         // Nothing to choose from: close what opened.
         end(app, None);
-        // macOS: the countdown may have made picos an accessory app.
+        // macOS: the capture replaced may have left picos an accessory app.
         #[cfg(target_os = "macos")]
-        if countdown_hid_dock {
+        if accessory {
             crate::dock::show(app);
         }
     }
     started
 }
 
-/// Counts `seconds` down, one a second, in the countdown window, which
-/// follows the pointer from screen to screen, then gives it time to leave
-/// the screen; false when the screenshot was cancelled. The time is kept
-/// here, not in a page: a webview that is not on screen, as when the user
-/// switches to another desktop or Space, slows its timers down.
-fn count_down<R: Runtime>(
-    app: &AppHandle<R>,
-    seconds: u32,
-    wake: &mpsc::Receiver<Wake>,
-) -> (bool, bool) {
-    let webview_data = app.state::<Captures>().webview_data.clone();
-    let mut countdown = Countdown::open(app, webview_data.as_deref(), seconds);
-    let mut cancelled = None;
-    'count: for left in (1..=seconds).rev() {
-        countdown.tick(left);
-        let second = Instant::now() + Duration::from_secs(1);
-        while let Some(rest) = second.checked_duration_since(Instant::now()) {
-            match wake.recv_timeout(rest.min(FOLLOW_EVERY)) {
-                Err(RecvTimeoutError::Timeout) => countdown.follow(),
-                Ok(Wake::Now) => break 'count,
-                Ok(Wake::Cancel { clicked }) => {
-                    cancelled = Some(clicked);
-                    break 'count;
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    cancelled = Some(false);
-                    break 'count;
-                }
-            }
-        }
-    }
-    if cancelled.is_none() {
-        countdown.close();
-        cancelled = match wake.recv_timeout(COUNTDOWN_GONE) {
-            Ok(Wake::Cancel { clicked }) => Some(clicked),
-            Err(RecvTimeoutError::Disconnected) => Some(false),
-            Ok(Wake::Now) | Err(RecvTimeoutError::Timeout) => None,
-        };
-    }
-    let hid_dock = countdown.hid_dock();
-    match cancelled {
-        Some(clicked) => {
-            countdown.cancelled(clicked);
-            (false, false)
-        }
-        None => (true, hid_dock),
-    }
-}
-
+/// Opens the overlays; `accessory` when picos already is an accessory app
+/// (macOS), left so by the capture this one replaced.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 async fn begin<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
     purpose: Purpose,
-    countdown_hid_dock: bool,
+    accessory: bool,
 ) -> Result<(), CommandError> {
     if purpose == Purpose::ScreenshotFullscreen {
-        return capture_fullscreen(app, captures, countdown_hid_dock).await;
+        return capture_fullscreen(app, captures, accessory).await;
     }
     let titles = offered_titles(app);
     let screens = tauri::async_runtime::spawn_blocking(move || describe_screens(&titles)).await??;
@@ -401,41 +325,260 @@ async fn begin<R: Runtime>(
         .iter()
         .map(|screen| (screen.units, screen.place))
         .collect();
-    #[cfg(target_os = "macos")]
-    let in_front = app_in_front();
     // macOS draws no regular app's window over another app's full-screen
     // Space, whatever its collection behavior, but an accessory app's it
     // does (DESIGN.md §6.5). Only switch to accessory when another app is in
-    // front (or the countdown already did), so taking a screenshot while
-    // picos itself is in front never hides picos or flickers its Dock icon.
+    // front (or picos already is one), so taking a screenshot while picos
+    // itself is in front never hides picos or flickers its Dock icon.
     #[cfg(target_os = "macos")]
-    let need_accessory = countdown_hid_dock || in_front.is_some();
+    let need_accessory = accessory || app_in_front().is_some();
+    let session_id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     *captures.lock() = Stage::Open(Session {
+        id: session_id,
+        #[cfg(target_os = "macos")]
+        capture: session_id,
         screens,
         purpose,
-        #[cfg(target_os = "macos")]
-        in_front,
         #[cfg(target_os = "macos")]
         hid_dock: need_accessory,
     });
     #[cfg(target_os = "macos")]
-    if need_accessory && !countdown_hid_dock {
+    if need_accessory && !accessory {
         crate::dock::hide(app)?;
     }
     for (index, (units, place)) in places.into_iter().enumerate() {
-        open_overlay(app, captures, index, units, place)?;
+        open_overlay(app, captures, session_id, index, units, place)?;
     }
+    #[cfg(target_os = "macos")]
+    follow_spaces(app.clone(), session_id);
     Ok(())
+}
+
+/// macOS: where an overlay is as the user moves between Spaces.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whereabouts {
+    /// Not on screen yet, or gone.
+    Unknown,
+    /// Out of sight, on another Space than the one the user is on.
+    Elsewhere,
+    /// Out of sight on the user's Space, as while the Space changes.
+    OutOfSight,
+    /// On screen.
+    InSight,
+}
+
+/// macOS: where overlay `window` is. AppKit wants this on the main thread,
+/// where only the window's address goes: finding its `NSWindow` among the
+/// app's windows needs no `unsafe`.
+#[cfg(target_os = "macos")]
+fn whereabouts<R: Runtime>(window: &WebviewWindow<R>) -> Whereabouts {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSWindow, NSWindowOcclusionState};
+
+    let Ok(address) = window.ns_window().map(|window| window.addr()) else {
+        return Whereabouts::Unknown;
+    };
+    let (done, answer) = mpsc::sync_channel(1);
+    let asked = window.run_on_main_thread(move || {
+        let Some(main_thread) = MainThreadMarker::new() else {
+            return;
+        };
+        let place = NSApplication::sharedApplication(main_thread)
+            .windows()
+            .to_vec()
+            .into_iter()
+            .find(|window| std::ptr::from_ref::<NSWindow>(window).addr() == address)
+            .filter(|window| window.isVisible())
+            .map_or(Whereabouts::Unknown, |window| {
+                // In sight first: with a Space per display, whether the
+                // current Space of a display other than the one with the
+                // keyboard counts as active is not documented, and an
+                // overlay the user sees is never replaced.
+                if window
+                    .occlusionState()
+                    .contains(NSWindowOcclusionState::Visible)
+                {
+                    Whereabouts::InSight
+                } else if !window.isOnActiveSpace() {
+                    Whereabouts::Elsewhere
+                } else {
+                    Whereabouts::OutOfSight
+                }
+            });
+        let _ = done.send(place);
+    });
+    if asked.is_err() {
+        return Whereabouts::Unknown;
+    }
+    answer
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or(Whereabouts::Unknown)
+}
+
+/// macOS: shows the crosshair, the overlays' only cursor (`cursor:
+/// crosshair` in `CaptureOverlay.svelte`), as overlay `window` is on screen.
+/// WebKit sets it as the window takes the keyboard, but a window coming on
+/// screen under a pointer that does not move resets the cursor to the
+/// arrow, which can come after (macOS 27.2, 2026-12-12: 2 of 14 Space
+/// switches, the arrow 2 ms after the window was on screen and 8 ms after
+/// WebKit's crosshair), and WebKit sets it again only when the pointer
+/// moves.
+#[cfg(target_os = "macos")]
+fn show_crosshair<R: Runtime>(window: &WebviewWindow<R>) {
+    let _ = window.run_on_main_thread(|| objc2_app_kit::NSCursor::crosshairCursor().set());
+}
+
+/// macOS: brings capture `capture` along as the user goes to another Space,
+/// as macOS's own screenshot does, until it ends. An overlay stays on the
+/// Space it opened on, unless macOS takes it along: it does when picos is
+/// the active app as the user leaves a full-screen Space, and never into
+/// one. Either way the capture opens its overlays anew where the user is
+/// (`follow`), with that Space's windows to offer, once the switch is over:
+/// when an overlay is out of sight on another Space, as on a display whose
+/// Space alone changed, or back in sight after being out of it. Once the
+/// overlays of each opening are on screen, it shows the crosshair.
+#[cfg(target_os = "macos")]
+fn follow_spaces<R: Runtime>(app: AppHandle<R>, capture: u64) {
+    std::thread::spawn(move || {
+        let mut watched = 0;
+        let mut pointed = 0;
+        let mut away = std::collections::HashSet::new();
+        loop {
+            std::thread::sleep(SPACE_CHECK_EVERY);
+            let labels: Vec<String> = {
+                let captures = app.state::<Captures>();
+                let stage = captures.lock();
+                let Stage::Open(session) = &*stage else {
+                    return;
+                };
+                if session.capture != capture {
+                    return;
+                }
+                if session.id != watched {
+                    watched = session.id;
+                    away.clear();
+                }
+                (0..session.screens.len())
+                    .map(|index| overlay_label(session.id, index))
+                    .collect()
+            };
+            let mut moved = false;
+            for label in labels {
+                let Some(overlay) = app.get_webview_window(&label) else {
+                    continue;
+                };
+                match whereabouts(&overlay) {
+                    Whereabouts::Unknown => {}
+                    Whereabouts::Elsewhere => moved = true,
+                    Whereabouts::OutOfSight => {
+                        away.insert(label);
+                    }
+                    Whereabouts::InSight => {
+                        moved |= away.remove(&label);
+                        if pointed != watched {
+                            pointed = watched;
+                            show_crosshair(&overlay);
+                        }
+                    }
+                }
+            }
+            if moved {
+                // Overlays that never came in sight did not get into the
+                // Space they opened for: one of a full-screen app that
+                // `full_screen_app` did not tell (as two apps side by side),
+                // which only an accessory app's enter.
+                follow(&app, capture, pointed != watched);
+            }
+        }
+    });
+}
+
+/// macOS: whether the Space the user is on is a full-screen app's: on some
+/// screen, the frontmost window covers all of it, as no window on a desktop
+/// does below the menu bar (2026-12-12: full-screen Chrome and VS Code at
+/// 0,0 and the screen's size, a zoomed window from y = 62 at 2×).
+#[cfg(target_os = "macos")]
+fn full_screen_app(screens: &[Screen]) -> bool {
+    screens.iter().any(|screen| {
+        screen.windows.first().is_some_and(|window| {
+            window.x == 0
+                && window.y == 0
+                && window.width >= screen.width
+                && window.height >= screen.height
+        })
+    })
+}
+
+/// macOS: opens capture `capture`'s overlays again on the Space the user is
+/// on. Over a full-screen app (`full_screen_app`, or `accessory`) picos is
+/// an accessory app, as macOS lets only an accessory app's windows into its
+/// Space; elsewhere it is a regular one, its Dock icon on screen. The new
+/// overlays show at once, before their page loads, and the primary one
+/// takes the keyboard; the ones left close as the first new page shows
+/// (`show_overlay`).
+#[cfg(target_os = "macos")]
+fn follow<R: Runtime>(app: &AppHandle<R>, capture: u64, accessory: bool) {
+    let Ok(screens) = describe_screens(&offered_titles(app)) else {
+        return;
+    };
+    let places: Vec<_> = screens
+        .iter()
+        .map(|screen| (screen.units, screen.place))
+        .collect();
+    let accessory = accessory || full_screen_app(&screens);
+    let captures = app.state::<Captures>();
+    let (session_id, primary, was_accessory) = {
+        let mut stage = captures.lock();
+        let Stage::Open(session) = &mut *stage else {
+            return;
+        };
+        if session.capture != capture {
+            return;
+        }
+        session.id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+        session.screens = screens;
+        (
+            session.id,
+            session.primary(),
+            std::mem::replace(&mut session.hid_dock, accessory),
+        )
+    };
+    match (was_accessory, accessory) {
+        (false, true) => {
+            let _ = crate::dock::hide(app);
+        }
+        (true, false) => crate::dock::show(app),
+        _ => {}
+    }
+    for (index, (units, place)) in places.into_iter().enumerate() {
+        if open_overlay(app, &captures, session_id, index, units, place).is_err() {
+            continue;
+        }
+        let Some(overlay) = app.get_webview_window(&overlay_label(session_id, index)) else {
+            continue;
+        };
+        // Transparent until its page loads (about 50 ms; WKWebView draws
+        // no background), so the crosshair (`follow_spaces`) and the
+        // keyboard are there that much sooner; a key pressed before the
+        // page loads is lost.
+        let _ = overlay.show();
+        if index == primary {
+            let _ = overlay.set_focus();
+            let _ = AsRef::<Webview<R>>::as_ref(&overlay).set_focus();
+        }
+    }
 }
 
 /// Captures the full monitor the pointer is currently on (falling back to the
 /// primary monitor), saves it immediately to Screenshots, and hands it to the
-/// main window without opening selection overlays.
+/// main window without opening selection overlays; `accessory` as in
+/// `begin`.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 async fn capture_fullscreen<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
-    countdown_hid_dock: bool,
+    accessory: bool,
 ) -> Result<(), CommandError> {
     let titles = offered_titles(app);
     let pointer = pointer_position(app);
@@ -452,7 +595,7 @@ async fn capture_fullscreen<R: Runtime>(
     let path = tauri::async_runtime::spawn_blocking(move || save(&folder, &image)).await??;
     *captures.lock() = Stage::Idle;
     #[cfg(target_os = "macos")]
-    if countdown_hid_dock {
+    if accessory {
         crate::dock::show(app);
     }
     if let Some(main) = app.get_webview_window(MAIN) {
@@ -526,27 +669,36 @@ fn describe_screens(titles: &[String]) -> Result<Vec<Screen>, CommandError> {
         .collect())
 }
 
+/// The label of capture `session_id`'s overlay for monitor `index`.
+fn overlay_label(session_id: u64, index: usize) -> String {
+    format!("{OVERLAY}{session_id}-{index}")
+}
+
 /// Opens the hidden overlay for monitor `index`, laid exactly over it. It
 /// shows itself once its frame has loaded (`show_overlay`).
 #[cfg_attr(target_os = "macos", allow(unused_variables))]
 fn open_overlay<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
+    session_id: u64,
     index: usize,
     units: Units,
     (x, y, width, height): (i32, i32, u32, u32),
 ) -> Result<(), CommandError> {
-    let label = format!("{OVERLAY}{index}");
+    let label = overlay_label(session_id, index);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title(OVERLAY_TITLE)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         // On the desktop, workspace, or Space the user is on, wherever the
-        // main window is: on macOS it joins every Space, so the one in
-        // front too; X11 window managers keep it on every workspace;
-        // Windows opens new windows on the current desktop anyway.
-        .visible_on_all_workspaces(true)
+        // main window is: X11 window managers keep it on every workspace;
+        // macOS and Windows open new windows on the current Space or
+        // desktop anyway. On macOS it stays on that one Space, and the
+        // capture opens anew where the user goes (`follow_spaces`): one that
+        // joined every Space showed on each but kept the keyboard on none,
+        // and entered no full-screen Space it was not built on.
+        .visible_on_all_workspaces(cfg!(not(target_os = "macos")))
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
@@ -576,52 +728,26 @@ fn open_overlay<R: Runtime>(
             overlay.set_size(tauri::LogicalSize::new(f64::from(width), f64::from(height)))?;
         }
     }
-    // Closed some other way (Alt+F4), an overlay ends the capture as Cancel does.
+    // Closed some other way (Alt+F4), an overlay ends the capture as Cancel
+    // does, unless another request has replaced that capture.
     let app = app.clone();
     overlay.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            end(&app, None);
+            let matches_current = matches!(
+                &*app.state::<Captures>().lock(),
+                Stage::Open(session) if session.id == session_id
+            );
+            if matches_current {
+                end(&app, None);
+            }
         }
     });
     Ok(())
 }
 
-/// macOS: lets an overlay or the countdown into a full-screen app's Space,
-/// which a window that joins every Space does not enter on that alone
-/// (`NSWindowCollectionBehaviorFullScreenAuxiliary`); picos must also be an
-/// accessory app then (`dock.rs`). AppKit wants this on the main thread,
-/// where only the window's address goes: finding its `NSWindow` among the
-/// app's windows needs no `unsafe`.
-#[cfg(target_os = "macos")]
-pub fn join_full_screen_spaces<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSApplication, NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior,
-    };
-
-    let address = window.ns_window()?.addr();
-    window.run_on_main_thread(move || {
-        let Some(main_thread) = MainThreadMarker::new() else {
-            return;
-        };
-        let windows = NSApplication::sharedApplication(main_thread).windows();
-        if let Some(window) = windows
-            .to_vec()
-            .into_iter()
-            .find(|window| std::ptr::from_ref::<NSWindow>(window).addr() == address)
-        {
-            window.setLevel(NSPopUpMenuWindowLevel);
-            window.setCollectionBehavior(
-                window.collectionBehavior()
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::CanJoinAllSpaces,
-            );
-        }
-    })
-}
-
 /// macOS: puts the capture overlay above both the Menu Bar (level 24) and the
-/// Dock (level 20), lets it enter full-screen Spaces, and sets its exact
+/// Dock (level 20), lets it into the full-screen Space it opens on (picos is
+/// an accessory app then, `begin`), and sets its exact
 /// full-monitor AppKit frame after raising the level so AppKit never clamps it
 /// below the menu bar. That way the frozen frame aligns 1:1 with the screen
 /// and the pointer can pick colors or drag regions over the Dock and menu bar.
@@ -658,9 +784,7 @@ fn configure_overlay_on_macos<R: Runtime>(
             window.setSharingType(NSWindowSharingType::None);
             window.setLevel(NSScreenSaverWindowLevel);
             window.setCollectionBehavior(
-                window.collectionBehavior()
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::CanJoinAllSpaces,
+                window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenAuxiliary,
             );
             if let Some(primary) = NSScreen::screens(main_thread).firstObject() {
                 let primary_h = primary.frame().size.height;
@@ -688,18 +812,37 @@ pub fn app_in_front() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningAppl
     NSWorkspace::sharedWorkspace().frontmostApplication()
 }
 
-/// macOS: makes picos a regular app again (`begin`). On Cancel the app that
-/// was in front comes back first: as the overlay closes, macOS would
-/// otherwise make picos's main window key and switch to its Space, away
-/// from the full-screen app or the desktop the user was on.
+/// macOS: makes picos a regular app again (`begin`). On Cancel the app
+/// whose window is in front on the Space the user is on comes back first:
+/// as the overlay closes, macOS would otherwise make picos's main window key
+/// and switch to its Space, away from the full-screen app or the desktop the
+/// user was on. Not the app in front as the capture opened, which may be on
+/// another Space by then, where macOS would switch.
 #[cfg(target_os = "macos")]
 fn leave_accessory<R: Runtime>(app: &AppHandle<R>, session: &Session, cancelled: bool) {
-    use objc2_app_kit::NSApplicationActivationOptions;
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 
-    if cancelled && let Some(front) = session.in_front.clone() {
+    let titles = if cancelled {
+        offered_titles(app)
+    } else {
+        Vec::new()
+    };
+    let front = cancelled
+        .then(|| {
+            picos_capture::front_app(picos_capture::Own {
+                pid: std::process::id(),
+                titles: &titles,
+            })
+        })
+        .flatten()
+        .and_then(|pid| i32::try_from(pid).ok());
+    if let Some(pid) = front {
         // Queued on the main thread after the overlays' destruction.
         let _ = app.run_on_main_thread(move || {
-            front.activateWithOptions(NSApplicationActivationOptions::empty());
+            if let Some(front) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            {
+                front.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
         });
     }
     if session.hid_dock {
@@ -707,9 +850,15 @@ fn leave_accessory<R: Runtime>(app: &AppHandle<R>, session: &Session, cancelled:
     }
 }
 
-/// The monitor an overlay window covers, from its label.
+/// The monitor an overlay window covers, from its label (`capture-{session}-{index}`).
 fn screen_index(window: &WebviewWindow<impl Runtime>) -> Option<usize> {
-    window.label().strip_prefix(OVERLAY)?.parse().ok()
+    window
+        .label()
+        .strip_prefix(OVERLAY)?
+        .rsplit('-')
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// What the overlay `window` shows.
@@ -720,6 +869,9 @@ pub fn capture_overlay<R: Runtime>(
 ) -> Result<Overlay, CommandError> {
     let stage = captures.lock();
     let session = stage.session()?;
+    if !session.shows_in(&window) {
+        return Err(CommandError::NoCapture);
+    }
     let screen = screen_index(&window)
         .and_then(|index| session.screens.get(index))
         .ok_or(CommandError::NoCapture)?;
@@ -793,18 +945,30 @@ pub fn show_overlay<R: Runtime>(
     window: WebviewWindow<R>,
     captures: State<'_, Captures>,
 ) -> Result<(), CommandError> {
-    let primary = {
+    let (primary, current) = {
         let stage = captures.lock();
-        let screens = &stage.session()?.screens;
+        let session = stage.session()?;
+        if !session.shows_in(&window) {
+            return Err(CommandError::NoCapture);
+        }
         let index = screen_index(&window).ok_or(CommandError::NoCapture)?;
-        screens.get(index).is_some_and(|screen| screen.primary)
-            || (index == 0 && !screens.iter().any(|screen| screen.primary))
+        (
+            index == session.primary(),
+            format!("{OVERLAY}{}-", session.id),
+        )
     };
     #[cfg(target_os = "linux")]
     let presented = present_on_x11(&window, primary);
     #[cfg(not(target_os = "linux"))]
     let presented = false;
     window.show()?;
+    // The overlays the capture left as it followed the user to another
+    // Space (macOS) close now that this one is there.
+    for (label, overlay) in window.app_handle().webview_windows() {
+        if label.starts_with(OVERLAY) && !label.starts_with(&current) {
+            let _ = overlay.destroy();
+        }
+    }
     if primary {
         if !presented {
             window.set_focus()?;
@@ -858,24 +1022,6 @@ fn present_on_x11<R: Runtime>(window: &WebviewWindow<R>, focus: bool) -> bool {
     true
 }
 
-fn focus_overlays<R: Runtime>(app: &AppHandle<R>) {
-    for (label, overlay) in app.webview_windows() {
-        if label.starts_with(OVERLAY) {
-            #[cfg(target_os = "linux")]
-            {
-                let window = overlay.clone();
-                let _ = overlay.run_on_main_thread(move || {
-                    if !present_on_x11(&window, true) {
-                        let _ = window.set_focus();
-                    }
-                });
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = overlay.set_focus();
-        }
-    }
-}
-
 /// Ends the capture with `selection` of the frame the overlay `window`
 /// shows: a screenshot is saved as a PNG in the Screenshots folder and the
 /// main window told to open it for annotating; a scan reads the codes in it
@@ -894,7 +1040,7 @@ pub async fn finish_capture<R: Runtime>(
     // selection border or loupe in the pixels.
     let session = {
         let mut stage = captures.lock();
-        if !matches!(*stage, Stage::Open(_)) {
+        if !matches!(&*stage, Stage::Open(session) if session.shows_in(&window)) {
             return Err(CommandError::NoCapture);
         }
         let Stage::Open(session) = std::mem::take(&mut *stage) else {
@@ -974,15 +1120,16 @@ pub async fn finish_capture<R: Runtime>(
     Ok(())
 }
 
-/// Ends the capture, or the screenshot delay before it, without a
-/// screenshot.
+/// Ends the capture without a screenshot.
 #[tauri::command]
 pub fn cancel_capture<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) {
-    // The countdown's own Cancel: `count_down` hands the keyboard back.
-    if window.label() == countdown::LABEL
-        && let Stage::Delay(wake) = &*app.state::<Captures>().lock()
+    // An overlay the capture has left, or one that opened as it ended,
+    // closes alone.
+    if window.label().starts_with(OVERLAY)
+        && !matches!(&*app.state::<Captures>().lock(), Stage::Open(session) if session.shows_in(&window))
     {
-        let _ = wake.send(Wake::Cancel { clicked: true });
+        let _ = window.destroy();
+        return;
     }
     end(&app, None);
 }
@@ -1058,10 +1205,9 @@ fn free_name(folder: &Path, stem: &str) -> PathBuf {
 
 /// Closes the overlays, removes the frames, and brings the main window
 /// forward with the capture's outcome; picos stays where it was when there
-/// is none. During the delay it cancels the screenshot; while the screens
-/// are captured, it only makes way for another request.
+/// is none. While the screens are described, it only makes way for another
+/// request.
 fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
-    // Leaving `Delay` drops its sender, which ends the wait.
     let Stage::Open(session) = std::mem::take(&mut *app.state::<Captures>().lock()) else {
         return;
     };

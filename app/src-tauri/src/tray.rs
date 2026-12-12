@@ -17,7 +17,6 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::capture::{self, Purpose};
 use crate::commands::CommandError;
-use crate::settings::SettingsFile;
 use crate::window::{self, MAIN};
 
 /// Event asking the main window to run an action chosen in the tray menu,
@@ -191,20 +190,12 @@ pub fn handle_id<R: Runtime>(app: &AppHandle<R>, id: &str) {
     }
 }
 
-/// Captures the screen once the menu has left it, a screenshot after the
-/// delay set in Settings, as Take Screenshot inside picos waits.
+/// Captures the screen once the menu has left it.
 fn capture_screen<R: Runtime>(app: &AppHandle<R>, purpose: Purpose) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let delay = if purpose.is_screenshot() {
-            app.state::<SettingsFile>().load().screenshot_delay
-        } else {
-            0
-        };
-        if delay == 0 {
-            let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(MENU_GONE)).await;
-        }
-        capture::start_outside(&app, purpose, delay).await;
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(MENU_GONE)).await;
+        capture::start_outside(&app, purpose).await;
     });
 }
 

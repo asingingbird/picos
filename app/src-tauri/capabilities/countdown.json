@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "countdown",
-  "description": "The screenshot delay's countdown (DESIGN.md §6.5, §8.2): picos's own capture commands and nothing else, so the countdown cannot open dialogs, files, or URLs.",
-  "windows": ["countdown"],
-  "permissions": ["core:default"]
-}

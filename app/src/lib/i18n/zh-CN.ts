@@ -73,7 +73,6 @@ export const zhCN: Messages = {
   'capture.chooser.areaDetail': '拖移框选屏幕上的任意区域',
   'capture.chooser.fullscreen': '全屏',
   'capture.chooser.fullscreenDetail': '截取当前整个屏幕',
-  'capture.countdown': '{seconds} 秒后截屏',
   'capture.cancel': '取消',
   'action.scanQr': '识别二维码',
   'action.createQr': '生成二维码',
@@ -198,9 +197,6 @@ export const zhCN: Messages = {
   'settings.globalScreenshot.unsuitable':
     '{shortcut} 只在 picos 中有效。要在所有应用中使用，请在“快捷键”中选择带有 Shift 以外修饰键的快捷键。',
   'settings.globalScreenshot.unavailable': 'Wayland 不允许应用使用在其他应用中生效的快捷键。要截取其他工作区，请设置截屏延迟。',
-  'settings.screenshotDelay': '截屏延迟',
-  'settings.screenshotDelay.detail': '在 picos 中或从它的图标“截屏”时，会先等待这段时间，以便你切换到其他应用或桌面。点按“取消”或按 Esc 可停止。',
-  'settings.screenshotDelay.off': '关',
   'settings.trayIcon.macos': '在菜单栏中显示 picos',
   'settings.trayIcon.windows': '在通知区域中显示 picos',
   'settings.trayIcon.linux': '在系统托盘中显示 picos',

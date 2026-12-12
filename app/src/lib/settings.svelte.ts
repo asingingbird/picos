@@ -19,7 +19,6 @@ export const DEFAULT_SETTINGS: Settings = {
   inspector: false,
   shortcuts: {},
   titleBar: null,
-  screenshotDelay: 0,
   trayIcon: true,
   lastOpenDir: null,
   lastSaveDir: null,

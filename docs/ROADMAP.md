@@ -419,9 +419,10 @@ pixels.
       While it runs, the same chord works system-wide (2026-12-11, P6
       below), and a tray icon offers it with the other screen captures
       (2026-12-12, in place of no tray icon, decided 2026-12-08; DESIGN.md
-      §5.3). The delay counts down in a window of its own that follows the
-      user to another desktop, Space, or screen (§6.5). Checked on macOS;
-      Windows and Linux are on their lists.
+      §5.3). On macOS a capture follows the user to another Space, a
+      full-screen app's too (2026-12-12, §6.5); the screenshot delay and
+      its countdown were removed the same day. Checked on macOS; Windows
+      and Linux are on their lists.
 - [x] Pin windows (zoom, opacity, click-through). Pin to Screen floats the
       image as shown in a transparent, always-on-top window; scroll zooms
       around the pointer, Ctrl or ⌘ + scroll and the right-click menu fade
@@ -774,7 +775,8 @@ in `docs/perf/`.
 - [x] Screenshots (built 2026-12-11, §6.5): picos stays visible and its
       windows can be picked; Take Screenshot's chord works system-wide
       while picos runs (Settings → General, on by default; off on
-      Wayland); a delay of 3, 5, or 10 s with a countdown. Checked on
+      Wayland); a delay of 3, 5, or 10 s with a countdown (removed
+      2026-12-12, §6.5). Checked on
       Windows: picos in the frozen frame and outlined, the chord from
       another app, the countdown and its Escape, one capture when picos is
       in front. Another virtual desktop and macOS Spaces and full-screen

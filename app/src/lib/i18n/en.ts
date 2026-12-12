@@ -71,7 +71,6 @@ export const en = {
   'capture.chooser.areaDetail': 'Drag to capture any part of the screen',
   'capture.chooser.fullscreen': 'Fullscreen',
   'capture.chooser.fullscreenDetail': 'Capture the entire current screen',
-  'capture.countdown': 'Screenshot in {seconds} s',
   'capture.cancel': 'Cancel',
   'action.scanQr': 'Scan QR Code',
   'action.createQr': 'Create QR Code',
@@ -198,10 +197,6 @@ export const en = {
     '{shortcut} works only in picos. To use one everywhere, choose a shortcut with a modifier key other than Shift in Shortcuts.',
   'settings.globalScreenshot.unavailable':
     'Wayland doesn’t let apps have shortcuts that work in other apps. To capture another workspace, set a screenshot delay.',
-  'settings.screenshotDelay': 'Screenshot delay',
-  'settings.screenshotDelay.detail':
-    'Take Screenshot, in picos or from its icon, waits this long, so you can switch to another app or desktop. Cancel or Esc stops it.',
-  'settings.screenshotDelay.off': 'Off',
   'settings.trayIcon.macos': 'Show picos in the menu bar',
   'settings.trayIcon.windows': 'Show picos in the notification area',
   'settings.trayIcon.linux': 'Show picos in the system tray',
