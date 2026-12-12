@@ -1949,7 +1949,13 @@ palette, Settings), less those this system lacks. A tool is dragged from
 the shelf onto either side of the title, along the bar, or off it to
 remove it; the buttons stay put while an accent line shows where it will
 land, and where it is let go decides (Chromium sends pointer moves once a
-frame). Clicking a shelf tool adds it at the end of the leading side. From
+frame). Clicking a shelf tool adds it at the end of the leading side. Only
+the shelf scrolls: the bar, the notes, and the shelf's heading stay put,
+so a tool dragged from the shelf's last row still finds the bar (owner,
+2026-12-12; the whole sheet used to scroll, and a tool dragged from
+below could not reach a bar scrolled out of view). **[verified on macOS
+27.2, 2026-12-12]**: with the shelf scrolled to its end, the bar stayed
+where it was; a drag from there was not tried again. From
 the keyboard the arrow keys
 move between buttons, Alt (⌥) with an arrow moves one, crossing the title
 at a side's inner end, and Delete (⌫ on a Mac) removes one. What changed

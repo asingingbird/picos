@@ -89,9 +89,7 @@
   const ghost = $derived.by(() => {
     if (!drag?.moving || !body) return null;
     const box = body.getBoundingClientRect();
-    // The body scrolls, and the ghost is placed in it.
-    const left = drag.x - box.left + body.scrollLeft;
-    return { id: drag.id, left, top: drag.y - box.top + body.scrollTop, removing: drag.target === 'remove' };
+    return { id: drag.id, left: drag.x - box.left, top: drag.y - box.top, removing: drag.target === 'remove' };
   });
   const line = $derived(drag?.moving && drag.target && drag.target !== 'remove' ? drag.target.line : null);
   const tabStop = $derived(
@@ -288,7 +286,9 @@
 {/snippet}
 
 <!-- Customize Title Bar (DESIGN.md §7.2): the bar as it will look, and a
-     shelf of the tools it does not hold. Changes apply as they are made. -->
+     shelf of the tools it does not hold. Changes apply as they are made.
+     Only the shelf scrolls, so the bar stays in view for a tool dragged
+     from anywhere on it. -->
 <Sheet bind:open title={t('titleBar.title')} closeLabel={t('titleBar.done')} width="calc(720px * var(--ui-scale))">
   <div class="body" bind:this={body}>
     <p class="note">{t('titleBar.intro')}</p>
@@ -304,7 +304,7 @@
     </div>
     <p class="note" id="{uid}-keys">{hint}</p>
 
-    <section aria-labelledby="{uid}-shelf">
+    <section class="tools" aria-labelledby="{uid}-shelf">
       <h3 id="{uid}-shelf">{t('titleBar.shelf')}</h3>
       {#if shelf.length === 0}
         <p class="note">{t('titleBar.shelfEmpty')}</p>
@@ -355,9 +355,16 @@
     flex-direction: column;
     gap: var(--space-3);
     min-height: 0;
-    overflow-y: auto;
+    overflow: hidden;
     padding: 0 var(--space-5) var(--space-4);
     user-select: none;
+  }
+
+  /* Takes the height the window leaves below the bar; the shelf scrolls in it. */
+  .tools {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 
   .note {
@@ -460,11 +467,15 @@
     font: var(--text-headline);
   }
 
+  /* The padding keeps a focused tool's ring inside the scrolled area. */
   .shelf {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(calc(96px * var(--ui-scale)), 1fr));
     gap: var(--space-2);
-    margin-top: var(--space-2);
+    min-height: 0;
+    margin: var(--space-2) calc(-1 * var(--space-1)) 0;
+    padding: var(--space-1);
+    overflow-y: auto;
   }
 
   .shelf-tool {
