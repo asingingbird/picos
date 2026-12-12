@@ -12,7 +12,7 @@
 
 <!-- Rows grouped in an inset box, as in macOS System Settings. -->
 <section class="group">
-  {#if title}<h3>{title}</h3>{/if}
+  {#if title}<h3 class="picos-section-title">{title}</h3>{/if}
   <div class="box">{@render children()}</div>
 </section>
 
@@ -24,15 +24,12 @@
   }
 
   h3 {
-    margin: 0;
     padding: 0 var(--space-1);
-    color: var(--text-secondary);
-    font: var(--text-headline);
   }
 
   .box {
     border: 1px solid var(--border);
-    border-radius: var(--radius-popover);
-    background: var(--surface);
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
   }
 </style>

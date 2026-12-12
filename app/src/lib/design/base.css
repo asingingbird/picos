@@ -45,3 +45,128 @@ kbd {
   font: var(--text-caption);
   font-family: var(--font-ui);
 }
+
+/* Shared Option A ("Quiet Precision") layout grammar across inspectors & sheets. */
+.picos-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10px * var(--ui-scale));
+  padding: var(--space-3) calc(14px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+}
+
+.picos-section-title {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.picos-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-well);
+  color: var(--text-secondary);
+  font: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.picos-pill-badge.accent {
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.picos-pill-badge.success {
+  border-color: color-mix(in srgb, var(--success) 24%, transparent);
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success-text);
+}
+
+.picos-pill-badge.warning {
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
+  color: var(--warning-text);
+}
+
+.picos-pill-badge.danger {
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger-text);
+}
+
+.picos-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: var(--text-body);
+  transition: border-color var(--duration-fast) var(--ease);
+}
+
+.picos-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.picos-input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.picos-progress {
+  width: 100%;
+  height: calc(5px * var(--ui-scale));
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-well);
+}
+
+.picos-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--duration-fast) var(--ease);
+}
+
+.picos-callout {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: var(--text-footnote);
+}
+
+.picos-callout.warning {
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  background: color-mix(in srgb, var(--warning) 11%, transparent);
+  color: var(--warning-text);
+}
+
+.picos-callout.accent {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.picos-callout svg {
+  flex-shrink: 0;
+}

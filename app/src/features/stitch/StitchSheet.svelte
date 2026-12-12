@@ -124,89 +124,103 @@
 </script>
 
 <!-- Stitch (DESIGN.md §6.7): images of the open folder joined into one new file. -->
-<Sheet bind:open title={t('stitch.title')} closeLabel={t('stitch.cancel')} width="calc(640px * var(--ui-scale))">
+<Sheet bind:open title={t('stitch.title')} closeLabel={t('stitch.cancel')} width="calc(760px * var(--ui-scale))">
   <div class="body">
-    <section aria-labelledby="{uid}-chosen">
-      <h3 id="{uid}-chosen">{t('stitch.images')}</h3>
-      <ol class="chosen">
-        {#each chosen as path, index (path)}
-          {@const entry = byPath.get(path)}
-          <li>
-            <span class="order tabular">{index + 1}</span>
-            {#if entry}<img src={thumbUrl(entry.thumb)} alt="" />{/if}
-            <span class="name">{entry?.name ?? path}</span>
-            <IconButton label={t('stitch.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
-              <ArrowLeft size={14} />
-            </IconButton>
-            <IconButton
-              label={t('stitch.later')}
-              disabled={index === chosen.length - 1}
-              onclick={() => (chosen = move(chosen, index, 1))}
-            >
-              <ArrowRight size={14} />
-            </IconButton>
-            <IconButton label={t('stitch.remove')} onclick={() => (chosen = chosen.filter((other) => other !== path))}>
-              <X size={14} />
-            </IconButton>
-          </li>
-        {/each}
-      </ol>
-      {#if others.length > 0}
-        <details class="add">
-          <summary>{t('stitch.add')}</summary>
-          <ul>
-            {#each others as entry (entry.path)}
-              <li>
-                <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
-                  <Plus size={14} />
-                  <img src={thumbUrl(entry.thumb)} alt="" />
-                  <span class="name">{entry.name}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        </details>
-      {/if}
-    </section>
+    <div class="controls-pane">
+      <section class="picos-card" aria-labelledby="{uid}-chosen">
+        <div class="sec-hd">
+          <h3 id="{uid}-chosen" class="picos-section-title">{t('stitch.images')}</h3>
+          <span class="picos-pill-badge tabular">{chosen.length}</span>
+        </div>
+        <ol class="chosen">
+          {#each chosen as path, index (path)}
+            {@const entry = byPath.get(path)}
+            <li>
+              <span class="order tabular">{index + 1}</span>
+              {#if entry}<img src={thumbUrl(entry.thumb)} alt="" />{/if}
+              <span class="name">{entry?.name ?? path}</span>
+              <IconButton label={t('stitch.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
+                <ArrowLeft size={14} />
+              </IconButton>
+              <IconButton
+                label={t('stitch.later')}
+                disabled={index === chosen.length - 1}
+                onclick={() => (chosen = move(chosen, index, 1))}
+              >
+                <ArrowRight size={14} />
+              </IconButton>
+              <IconButton label={t('stitch.remove')} onclick={() => (chosen = chosen.filter((other) => other !== path))}>
+                <X size={14} />
+              </IconButton>
+            </li>
+          {/each}
+        </ol>
+        {#if others.length > 0}
+          <details class="add">
+            <summary>{t('stitch.add')}</summary>
+            <ul>
+              {#each others as entry (entry.path)}
+                <li>
+                  <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
+                    <Plus size={14} />
+                    <img src={thumbUrl(entry.thumb)} alt="" />
+                    <span class="name">{entry.name}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      </section>
 
-    <section aria-labelledby="{uid}-layout">
-      <h3 id="{uid}-layout">{t('stitch.layout')}</h3>
-      <div class="row">
-        <SegmentedControl value={layout} options={layouts} onValueChange={(value) => (layout = value as LayoutKind)} labelledby="{uid}-layout" />
+      <section class="picos-card" aria-labelledby="{uid}-layout">
+        <h3 id="{uid}-layout" class="picos-section-title">{t('stitch.layout')}</h3>
+        <SegmentedControl
+          value={layout}
+          options={layouts}
+          onValueChange={(value) => (layout = value as LayoutKind)}
+          labelledby="{uid}-layout"
+          fullWidth
+        />
         {#if layout === 'grid'}
-          <label class="field">
-            {t('stitch.columns')}
+          <label class="field-row">
+            <span>{t('stitch.columns')}</span>
             <NumberField value={columns} min={1} max={64} label={t('stitch.columns')} onValueChange={(value) => (columns = value)} />
           </label>
         {/if}
-      </div>
-      <div class="row">
-        <label class="field">
-          {t('stitch.spacing')}
-          <NumberField value={spacing} min={0} max={4096} unit="px" label={t('stitch.spacing')} onValueChange={(value) => (spacing = value)} />
-        </label>
-        <label class="field">
-          {t('stitch.padding')}
-          <NumberField value={padding} min={0} max={4096} unit="px" label={t('stitch.padding')} onValueChange={(value) => (padding = value)} />
-        </label>
-      </div>
-      <div class="row">
-        <span id="{uid}-align">{t('stitch.align')}</span>
-        <SegmentedControl value={align} options={aligns} onValueChange={(value) => (align = value as StitchAlign)} labelledby="{uid}-align" />
-      </div>
-      <div class="row">
-        <span id="{uid}-match">{t(layout === 'horizontal' ? 'stitch.matchHeights' : 'stitch.matchWidths')}</span>
-        <Switch checked={match} onCheckedChange={(value) => (match = value)} labelledby="{uid}-match" />
-      </div>
-      <div class="row colors">
-        <span id="{uid}-background">{t('stitch.background')}</span>
-        <ColorChoice value={background} presets={backgrounds} labelledby="{uid}-background" onchange={(color) => (background = color)} />
-      </div>
-    </section>
+        <div class="pair-grid">
+          <label class="field">
+            <span>{t('stitch.spacing')}</span>
+            <NumberField value={spacing} min={0} max={4096} unit="px" label={t('stitch.spacing')} onValueChange={(value) => (spacing = value)} />
+          </label>
+          <label class="field">
+            <span>{t('stitch.padding')}</span>
+            <NumberField value={padding} min={0} max={4096} unit="px" label={t('stitch.padding')} onValueChange={(value) => (padding = value)} />
+          </label>
+        </div>
+        <div class="row">
+          <span id="{uid}-align">{t('stitch.align')}</span>
+          <SegmentedControl value={align} options={aligns} onValueChange={(value) => (align = value as StitchAlign)} labelledby="{uid}-align" />
+        </div>
+        <div class="row">
+          <span id="{uid}-match">{t(layout === 'horizontal' ? 'stitch.matchHeights' : 'stitch.matchWidths')}</span>
+          <Switch checked={match} onCheckedChange={(value) => (match = value)} labelledby="{uid}-match" />
+        </div>
+        <div class="row colors">
+          <span id="{uid}-background">{t('stitch.background')}</span>
+          <ColorChoice value={background} presets={backgrounds} labelledby="{uid}-background" onchange={(color) => (background = color)} />
+        </div>
+      </section>
+    </div>
 
-    <section aria-labelledby="{uid}-preview">
-      <h3 id="{uid}-preview">{t('stitch.preview')}</h3>
-      <div class="preview" style:height="{PREVIEW.height}px">
+    <section class="preview-pane picos-card" aria-labelledby="{uid}-preview">
+      <div class="sec-hd">
+        <h3 id="{uid}-preview" class="picos-section-title">{t('stitch.preview')}</h3>
+        {#if plan}
+          <span class="picos-pill-badge tabular">{plan.width} × {plan.height}</span>
+        {/if}
+      </div>
+      <div class="preview" style:min-height="{PREVIEW.height}px">
         {#if plan}
           <div
             class="canvas"
@@ -253,21 +267,54 @@
 
 <style>
   .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    align-items: stretch;
+    gap: var(--space-4);
     min-height: 0;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
   }
 
-  section + section {
-    margin-top: var(--space-4);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
+  @container picos-sheet (max-width: 620px) {
+    .body {
+      grid-template-columns: 1fr;
+    }
   }
 
-  h3 {
-    margin: 0 0 var(--space-2);
+  .controls-pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .preview-pane {
+    position: sticky;
+    top: 0;
+    min-width: 0;
+  }
+
+  .sec-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .pair-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
     color: var(--text);
-    font: var(--text-headline);
+    font: var(--text-footnote);
   }
 
   .chosen,
@@ -344,30 +391,34 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    margin-top: var(--space-2);
     color: var(--text);
     font: var(--text-footnote);
   }
 
   .field {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    color: var(--text-secondary);
+    font: var(--text-caption);
   }
 
-  /* The sheet's background, between a chosen color and its ring. */
   .colors {
-    --swatch-gap: var(--bg);
+    --swatch-gap: var(--surface-card);
   }
 
-  /* Transparency as a checkerboard. */
+  /* Dark-mode-safe transparency checkerboard. */
   .transparent {
-    background: repeating-conic-gradient(#d1d1d6 0% 25%, #ffffff 0% 50%) 50% / 10px 10px;
+    background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 50% / 10px 10px;
   }
 
   .preview {
     display: grid;
+    flex: 1;
     place-items: center;
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
     background: var(--canvas);
   }
@@ -398,8 +449,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .format {

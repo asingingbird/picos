@@ -57,10 +57,12 @@
   }
 
   :global(.picos-select:hover) {
+    border-color: var(--border-strong);
     background: var(--fill-hover);
   }
 
   :global(.picos-select svg) {
+    display: block;
     flex: none;
     color: var(--text-secondary);
   }

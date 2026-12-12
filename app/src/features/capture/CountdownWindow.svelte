@@ -11,19 +11,30 @@
 
   /** Seconds left before the screen is captured; null until Rust says. */
   let seconds = $state<number | null>(null);
+  let totalSeconds = $state<number>(1);
   /** Whether Rust has sized and placed the window, which the panel waits for. */
   let placed = $state(false);
   let panel = $state<HTMLElement>();
 
+  const RING_R = 26;
+  const RING_C = 2 * Math.PI * RING_R;
+  const dashOffset = $derived(
+    seconds !== null ? RING_C * (1 - Math.max(0, Math.min(1, seconds / Math.max(totalSeconds, 1)))) : 0,
+  );
+
   onMount(() => {
     const stop = listen<number>(CAPTURE_COUNTDOWN, ({ payload }) => {
-      if (payload > 0) seconds = payload;
+      if (payload > 0) {
+        seconds = payload;
+        if (payload > totalSeconds) totalSeconds = payload;
+      }
     });
     // Asked after listening, so a second that passes in between is not missed.
     void stop
       .then(() => api.countdownSeconds())
       .then(async (left) => {
         seconds ??= left;
+        totalSeconds = Math.max(totalSeconds, left);
         await tick();
         if (!panel) return;
         // The panel at its widest, with the most seconds it will show.
@@ -49,9 +60,22 @@
      closes it a moment before the screen is captured. -->
 {#if seconds !== null}
   <div class="countdown" class:placed role="status" bind:this={panel}>
-    <span class="seconds tabular" aria-hidden="true">{seconds}</span>
+    <div class="ring-wrap" aria-hidden="true">
+      <svg class="ring" viewBox="0 0 64 64">
+        <circle class="ring-track" cx="32" cy="32" r={RING_R} />
+        <circle
+          class="ring-fill"
+          cx="32"
+          cy="32"
+          r={RING_R}
+          stroke-dasharray={RING_C}
+          stroke-dashoffset={dashOffset}
+        />
+      </svg>
+      <span class="seconds tabular">{seconds}</span>
+    </div>
     <span class="label">{t('capture.countdown', { seconds })}</span>
-    <Button onclick={() => void api.cancelCapture()}>{t('capture.cancel')}</Button>
+    <Button size="sm" onclick={() => void api.cancelCapture()}>{t('capture.cancel')}</Button>
   </div>
 {/if}
 
@@ -70,14 +94,14 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     width: max-content;
-    min-width: calc(180px * var(--ui-scale));
+    min-width: calc(188px * var(--ui-scale));
     padding: var(--space-5) var(--space-6);
     border: 1px solid var(--border);
     border-radius: var(--radius-sheet);
     background: var(--surface-raised);
-    box-shadow: var(--shadow-floating);
+    box-shadow: var(--shadow-modal);
     color: var(--text);
     transform: translate(-50%, -50%);
     visibility: hidden;
@@ -87,14 +111,44 @@
     visibility: visible;
   }
 
+  .ring-wrap {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: calc(64px * var(--ui-scale));
+    height: calc(64px * var(--ui-scale));
+  }
+
+  .ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .ring-track {
+    fill: none;
+    stroke: var(--surface-well);
+    stroke-width: 4;
+  }
+
+  .ring-fill {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 4;
+    stroke-linecap: round;
+    transition: stroke-dashoffset var(--duration-slow) var(--ease);
+  }
+
   .seconds {
     font: var(--text-title2);
-    font-size: calc(48px * var(--ui-scale));
+    font-size: calc(28px * var(--ui-scale));
     line-height: 1;
   }
 
   .label {
     color: var(--text-secondary);
-    font: var(--text-body);
+    font: var(--text-footnote);
   }
 </style>

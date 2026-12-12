@@ -115,7 +115,7 @@
     <div class="about" bind:this={content}>
       <img class="icon" src={icon} alt="" />
       <p class="name">picos</p>
-      {#if version}<p class="version tabular">{t('about.version', { version })}</p>{/if}
+      {#if version}<p class="version picos-pill-badge tabular">{t('about.version', { version })}</p>{/if}
       <p class="legal">{t('about.license', { license: LICENSE })}<br />{COPYRIGHT}</p>
       {#if offersOcr || offersUpscale}<p class="note">{t('about.downloads')}</p>{/if}
       <div class="actions">
@@ -198,8 +198,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--space-1);
-    padding: 0 var(--space-6) var(--space-6);
+    gap: var(--space-2);
+    padding: var(--space-5) var(--space-6) var(--space-6);
     text-align: center;
   }
 

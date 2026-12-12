@@ -154,7 +154,7 @@ picos/
 
 | Window | Purpose | Key properties |
 |---|---|---|
-| Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 500 × 360; size and position are not remembered; on Linux its page reloads when WebKit's web process dies (§8.1) |
+| Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 640 × 480; size and position are not remembered; on Linux its page reloads when WebKit's web process dies (§8.1) |
 | Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow, visible on all workspaces (on macOS also a full-screen app's Space); full screen on X11 (§6.5); it shows the frozen frame of its monitor, so it is opaque |
 | Countdown | The screenshot delay, while it lasts (§6.5) | `decorations: false`, transparent around its panel, `alwaysOnTop`, `skipTaskbar`, not resizable, never focused, visible on all workspaces (on macOS also a full-screen app's Space); sized to its panel by its page and kept in the middle of the screen the pointer is on |
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
@@ -2126,8 +2126,10 @@ Character); Back, Forward, Stop, and Reload showed nowhere **[verified]**.
   answers `WM_NCHITTEST` with `HTMAXBUTTON` over the maximize button
   ([Microsoft](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)),
   which an HTML button cannot. With the native button the flyout appears on
-  hover **[verified in P0]**. The minimum width is 500 effective pixels,
-  the most Microsoft allows so a window fits the snap zones.
+  hover **[verified in P0]**. The minimum window size is 640 × 480
+  effective pixels, keeping comfortable canvas room beside a docked
+  inspector and room for modal sheets while still fitting half-screen snap
+  on scaled 1080p screens.
 - **Linux:** `decorations: false` and picos draws minimize, maximize, and
   close at the right in its own style. On Ubuntu 24.04 with GNOME 46 on
   X11 (2026-12-11) they work as in other GNOME apps **[verified]**:

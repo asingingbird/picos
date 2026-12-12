@@ -108,35 +108,44 @@
     {:else if swatches.length === 0}
       <p class="note">{t('color.none')}</p>
     {:else}
-      <ul class="swatches" aria-label={t('color.paletteTitle')}>
-        <!-- Two boxes can average to the same color, so the place is the key. -->
-        {#each swatches as swatch, index (index)}
-          {@const label = t('color.swatch', { hex: swatch.hex, percent: sharePercent(swatch.share) })}
-          <li>
-            <Tooltip.Root>
-              <Tooltip.Trigger
-                aria-label={label}
-                onclick={() => void oncopy(swatch.hex, t('color.copied', { value: swatch.hex }))}
-              >
-                {#snippet child({ props })}
-                  <button {...props} type="button" class="swatch" style:background-color={swatchColor(swatch.rgb)}
-                  ></button>
-                {/snippet}
-              </Tooltip.Trigger>
-              <TooltipContent text={label} side="bottom" />
-            </Tooltip.Root>
-            <span class="hex tabular">{swatch.hex}</span>
-          </li>
-        {/each}
-      </ul>
-      {#if swatches.length < count}
-        <p class="note">{t('color.fewer')}</p>
-      {/if}
+      <div class="picos-card">
+        <div class="share-ribbon" aria-hidden="true">
+          {#each swatches as swatch, index (index)}
+            <span style:flex={Math.max(swatch.share, 0.02)} style:background-color={swatchColor(swatch.rgb)}></span>
+          {/each}
+        </div>
+        <ul class="swatches" aria-label={t('color.paletteTitle')}>
+          <!-- Two boxes can average to the same color, so the place is the key. -->
+          {#each swatches as swatch, index (index)}
+            {@const pct = sharePercent(swatch.share)}
+            {@const label = t('color.swatch', { hex: swatch.hex, percent: pct })}
+            <li>
+              <Tooltip.Root>
+                <Tooltip.Trigger
+                  aria-label={label}
+                  onclick={() => void oncopy(swatch.hex, t('color.copied', { value: swatch.hex }))}
+                >
+                  {#snippet child({ props })}
+                    <button {...props} type="button" class="swatch" style:background-color={swatchColor(swatch.rgb)}
+                    ></button>
+                  {/snippet}
+                </Tooltip.Trigger>
+                <TooltipContent text={label} side="bottom" />
+              </Tooltip.Root>
+              <span class="hex tabular">{swatch.hex}</span>
+              <span class="share tabular">{pct}%</span>
+            </li>
+          {/each}
+        </ul>
+        {#if swatches.length < count}
+          <p class="note">{t('color.fewer')}</p>
+        {/if}
+      </div>
     {/if}
-    <div class="count">
-      <span class="label" id="{uid}-count">{t('color.count')}</span>
-      <Slider value={count} min={MIN} max={MAX} onValueChange={(value) => (count = value)} labelledby="{uid}-count" />
-      <span class="value tabular">
+    <div class="count picos-card">
+      <div class="count-row">
+        <span class="label" id="{uid}-count">{t('color.count')}</span>
+        <Slider value={count} min={MIN} max={MAX} onValueChange={(value) => (count = value)} labelledby="{uid}-count" />
         <SliderValue
           text={String(count)}
           value={count}
@@ -145,20 +154,22 @@
           label={t('color.count')}
           onValueChange={(value) => (count = value)}
         />
-      </span>
+      </div>
     </div>
   </div>
 
   <footer>
-    <Button
-      disabled={!swatches || swatches.length === 0}
-      onclick={async () => {
-        if (swatches && (await oncopy(paletteText(swatches)))) copied.show('all');
-      }}
-    >
-      <CopyIcon copied={copied.is('all')} size={14} strokeWidth={1.75} />
-      {t(copied.is('all') ? 'copy.copied' : 'color.copyAll')}
-    </Button>
+    <span class="copy-all">
+      <Button
+        disabled={!swatches || swatches.length === 0}
+        onclick={async () => {
+          if (swatches && (await oncopy(paletteText(swatches)))) copied.show('all');
+        }}
+      >
+        <CopyIcon copied={copied.is('all')} size={14} strokeWidth={1.75} />
+        {t(copied.is('all') ? 'copy.copied' : 'color.copyAll')}
+      </Button>
+    </span>
     <Button disabled={busy || !swatches || swatches.length === 0} onclick={() => void exportStrip()}>
       {t('color.exportStrip')}
     </Button>
@@ -171,13 +182,21 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
-    padding: 0 var(--space-5) var(--space-4);
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
   }
 
   /* Focused only so the sheet starts with nothing selected. */
   .body:focus {
     outline: none;
+  }
+
+  .share-ribbon {
+    display: flex;
+    height: calc(10px * var(--ui-scale));
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
   }
 
   .swatches {
@@ -193,13 +212,14 @@
     flex: 1;
     flex-direction: column;
     align-items: center;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
   }
 
   .swatch {
     width: 100%;
-    height: calc(72px * var(--ui-scale));
+    height: calc(74px * var(--ui-scale));
+    margin-bottom: 2px;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
@@ -211,11 +231,17 @@
   }
 
   .swatch:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
   }
 
   .hex {
+    color: var(--text);
+    font: var(--text-caption);
+    font-weight: 600;
+  }
+
+  .share {
     color: var(--text-secondary);
     font: var(--text-caption);
   }
@@ -223,32 +249,43 @@
   .note {
     margin: 0;
     color: var(--text-secondary);
-    font: var(--text-body);
+    font: var(--text-footnote);
   }
 
   .count {
+    padding: var(--space-2) calc(14px * var(--ui-scale));
+  }
+
+  .count-row {
     display: flex;
     align-items: center;
     gap: var(--space-3);
   }
 
-  .label {
-    color: var(--text);
-    font: var(--text-body);
+  .count-row :global(.picos-slider) {
+    --slider-width: 100%;
+    flex: 1;
   }
 
-  .value {
-    min-width: 2ch;
-    color: var(--text-secondary);
-    font: var(--text-body);
+  .label {
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  /* Keeps Export Strip stationary when "Copy All" flips to the shorter "Copied". */
+  .copy-all :global(.button) {
+    min-width: calc(104px * var(--ui-scale));
   }
 
   footer {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .spacer {

@@ -209,13 +209,13 @@
 </script>
 
 <!-- Batch (DESIGN.md §6.10): images of the open folder converted, resized, and renamed into new files. -->
-<Sheet bind:open title={t('batch.title')} closeLabel={t('batch.close')} width="calc(720px * var(--ui-scale))">
-  <div class="body" inert={running !== null}>
+<Sheet bind:open title={t('batch.title')} closeLabel={t('batch.close')} width="calc(860px * var(--ui-scale))">
+  <div class="body" class:split={!result} inert={running !== null}>
     {#if result}
       {@const counts = tally(result.summary)}
       {@const notes = noteworthy(result.summary, result.items)}
-      <section aria-labelledby="{uid}-summary">
-        <h3 id="{uid}-summary">
+      <section class="picos-card" aria-labelledby="{uid}-summary">
+        <h3 id="{uid}-summary" class="picos-section-title">
           {t(result.dryRun ? 'batch.summary.dryRun' : result.summary.cancelled ? 'batch.summary.stopped' : 'batch.summary.done')}
         </h3>
         <ul class="counts tabular">
@@ -243,13 +243,14 @@
         {#if result.summary.folder}<p class="note path" title={result.summary.folder}>{result.summary.folder}</p>{/if}
       </section>
     {:else}
-      <section aria-labelledby="{uid}-files">
+      <div class="left-pane">
+      <section class="picos-card" aria-labelledby="{uid}-files">
         <div class="heading">
-          <h3 id="{uid}-files">{t('batch.files')}</h3>
-          <span class="note tabular">{t('batch.chosen', { count: chosen.length, total: entries.length })}</span>
+          <h3 id="{uid}-files" class="picos-section-title">{t('batch.files')}</h3>
+          <span class="picos-pill-badge accent tabular">{t('batch.chosen', { count: chosen.length, total: entries.length })}</span>
           <span class="spacer"></span>
-          <Button variant="plain" onclick={() => (chosen = entries.map((entry) => entry.path))}>{t('batch.selectAll')}</Button>
-          <Button variant="plain" onclick={() => (chosen = [])}>{t('batch.selectNone')}</Button>
+          <Button variant="plain" size="sm" onclick={() => (chosen = entries.map((entry) => entry.path))}>{t('batch.selectAll')}</Button>
+          <Button variant="plain" size="sm" onclick={() => (chosen = [])}>{t('batch.selectNone')}</Button>
         </div>
         <ul class="files" aria-labelledby="{uid}-files">
           {#each entries as entry (entry.path)}
@@ -272,8 +273,8 @@
         </ul>
       </section>
 
-      <section aria-labelledby="{uid}-options">
-        <h3 id="{uid}-options">{t('batch.options')}</h3>
+      <section class="picos-card" aria-labelledby="{uid}-options">
+        <h3 id="{uid}-options" class="picos-section-title">{t('batch.options')}</h3>
         <div class="grid">
           <span class="label" id="{uid}-format">{t('batch.format')}</span>
           <div class="inline">
@@ -388,14 +389,21 @@
           <span class="label" id="{uid}-folder">{t('batch.folder')}</span>
           <div class="inline" role="group" aria-labelledby="{uid}-folder">
             <span class="path" title={plan?.folder ?? ''}>{plan?.folder ?? ''}</span>
-            {#if folder}<Button variant="plain" onclick={() => (folder = null)}>{t('batch.defaultFolder')}</Button>{/if}
-            <Button onclick={() => void chooseFolder()}>{t('batch.chooseFolder')}</Button>
+            {#if folder}<Button variant="plain" size="sm" onclick={() => (folder = null)}>{t('batch.defaultFolder')}</Button>{/if}
+            <Button size="sm" onclick={() => void chooseFolder()}>{t('batch.chooseFolder')}</Button>
           </div>
         </div>
       </section>
+      </div>
 
-      <section aria-labelledby="{uid}-preview">
-        <h3 id="{uid}-preview">{t('batch.preview')}</h3>
+      <section class="preview-pane picos-card" aria-labelledby="{uid}-preview">
+        <div class="heading">
+          <h3 id="{uid}-preview" class="picos-section-title">{t('batch.preview')}</h3>
+          {#if plan && !plan.error}
+            <span class="picos-pill-badge tabular">{plan.items.length}</span>
+            {#if taken > 0}<span class="picos-pill-badge warning tabular">{taken} {t('batch.exists')}</span>{/if}
+          {/if}
+        </div>
         {#if chosen.length === 0}
           <p class="note">{t('batch.noFiles')}</p>
         {:else if plan?.error}
@@ -443,14 +451,14 @@
   <footer>
     {#if running}
       <div
-        class="track"
+        class="picos-progress track"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={running.total}
         aria-valuenow={running.finished}
         aria-valuetext={progress}
       >
-        <div class="fill" style:width="{(running.finished / Math.max(running.total, 1)) * 100}%"></div>
+        <div class="picos-progress-fill" style:width="{(running.finished / Math.max(running.total, 1)) * 100}%"></div>
       </div>
       <span class="status tabular" role="status">{progress}</span>
       <span class="spacer"></span>
@@ -481,28 +489,44 @@
 
 <style>
   .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
     min-height: 0;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
   }
 
-  section + section {
-    margin-top: var(--space-4);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
+  .body.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    align-items: start;
+    gap: var(--space-4);
   }
 
-  h3 {
-    margin: 0 0 var(--space-2);
-    color: var(--text);
-    font: var(--text-headline);
+  @container picos-sheet (max-width: 680px) {
+    .body.split {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .left-pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .preview-pane {
+    position: sticky;
+    top: 0;
+    min-width: 0;
   }
 
   .heading {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
-    margin-bottom: var(--space-2);
   }
 
   .heading h3 {
@@ -656,10 +680,6 @@
 
   section .note {
     margin-top: var(--space-2);
-  }
-
-  .heading .note {
-    margin-top: 0;
   }
 
   .text {
@@ -856,8 +876,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .status {
@@ -872,15 +893,5 @@
   .track {
     flex: none;
     width: calc(160px * var(--ui-scale));
-    height: 4px;
-    overflow: hidden;
-    border-radius: var(--radius-pill);
-    background: var(--fill-pressed);
-  }
-
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--duration-medium) var(--ease);
   }
 </style>

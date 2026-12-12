@@ -41,7 +41,9 @@
 </script>
 
 <div class="empty">
-  <ImagePlus size={40} strokeWidth={1.25} />
+  <div class="hero-icon">
+    <ImagePlus size={28} strokeWidth={1.5} />
+  </div>
   <h1>{t('viewer.empty.title')}</h1>
   <p>
     {shortcut ? t('viewer.empty.hint', { shortcut }) : t('viewer.empty.hintNoShortcut')}
@@ -49,16 +51,20 @@
   <Button variant="primary" onclick={onopen}>{t('viewer.open')}</Button>
 
   {#if recent.length > 0}
-    <section class="recent" aria-labelledby="recent-heading">
+    <section class="recent picos-card" aria-labelledby="recent-heading">
       <header>
-        <h2 id="recent-heading">{t('recent.title')}</h2>
+        <h2 id="recent-heading" class="picos-section-title">{t('recent.title')}</h2>
         <button type="button" class="clear" onclick={clear}>{t('recent.clear')}</button>
       </header>
       <ul>
         {#each recent as file (file.path)}
+          {@const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.') + 1).toUpperCase() : ''}
           <li>
             <button type="button" class="file" title={file.path} onclick={() => onopenrecent(file.path)}>
-              <span class="name">{file.name}</span>
+              <div class="file-main">
+                <span class="name">{file.name}</span>
+                {#if ext}<span class="picos-pill-badge">{ext}</span>{/if}
+              </div>
               <span class="folder">{folderOf(file.path)}</span>
             </button>
           </li>
@@ -74,8 +80,21 @@
     flex-direction: column;
     align-items: center;
     gap: var(--space-2);
+    padding: var(--space-4);
     color: var(--text-tertiary);
     text-align: center;
+  }
+
+  .hero-icon {
+    display: grid;
+    place-items: center;
+    width: calc(56px * var(--ui-scale));
+    height: calc(56px * var(--ui-scale));
+    border: 1px solid var(--border);
+    border-radius: calc(14px * var(--ui-scale));
+    background: var(--surface-card);
+    box-shadow: var(--shadow-pill);
+    color: var(--text-secondary);
   }
 
   h1 {
@@ -91,35 +110,37 @@
   }
 
   .recent {
-    width: min(360px, 80vw);
-    margin-top: var(--space-8);
+    width: min(calc(380px * var(--ui-scale)), 86vw);
+    margin-top: var(--space-6);
+    gap: var(--space-2);
     text-align: left;
   }
 
   .recent header {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    padding: 0 var(--space-2) var(--space-1);
-  }
-
-  h2 {
-    margin: 0;
-    color: var(--text-secondary);
-    font: var(--text-caption);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    padding: 0 var(--space-1);
   }
 
   .clear {
-    padding: 0;
+    padding: 2px var(--space-2);
     border: 0;
+    border-radius: var(--radius-control);
     background: none;
     color: var(--accent-text);
     font: var(--text-footnote);
+    font-weight: 500;
+  }
+
+  .clear:hover {
+    background: var(--fill-hover);
   }
 
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -128,13 +149,22 @@
   .file {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     width: 100%;
-    padding: var(--space-1) var(--space-2);
+    padding: calc(6px * var(--ui-scale)) var(--space-2);
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     text-align: left;
     transition: background-color var(--duration-fast) var(--ease);
+  }
+
+  .file-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   .file:hover {

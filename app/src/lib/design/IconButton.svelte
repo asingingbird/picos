@@ -12,6 +12,8 @@
     tooltipSide?: 'top' | 'bottom' | 'left' | 'right';
     /** Makes it a toggle button: on shows an accent icon on an accent tint. */
     pressed?: boolean;
+    /** Circular hit target for floating pill bars like the HUD. */
+    shape?: 'default' | 'round';
     onclick?: (event: MouseEvent) => void;
     /** The icon. */
     children: Snippet;
@@ -23,6 +25,7 @@
     disabled = false,
     tooltipSide = 'bottom',
     pressed,
+    shape = 'default',
     onclick,
     children,
   }: Props = $props();
@@ -31,7 +34,9 @@
 <Tooltip.Root>
   <Tooltip.Trigger {disabled} {onclick} aria-label={label} aria-pressed={pressed}>
     {#snippet child({ props })}
-      <button {...props} type="button" class="icon-button" class:pressed>{@render children()}</button>
+      <button {...props} type="button" class="icon-button" class:pressed class:round={shape === 'round'}>
+        {@render children()}
+      </button>
     {/snippet}
   </Tooltip.Trigger>
   <TooltipContent text={label} {shortcut} side={tooltipSide} />
@@ -41,6 +46,7 @@
   .icon-button {
     display: inline-grid;
     place-items: center;
+    flex-shrink: 0;
     width: var(--control-height);
     height: var(--control-height);
     padding: 0;
@@ -66,9 +72,13 @@
     color: var(--text-tertiary);
   }
 
+  .round {
+    border-radius: var(--radius-pill);
+  }
+
   .pressed,
   .pressed:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    background: var(--accent-soft);
     color: var(--accent-text);
   }
 
@@ -78,6 +88,7 @@
 
   /* The icon follows the UI scale; Lucide's size attributes do not. */
   .icon-button :global(svg) {
+    display: block;
     width: var(--icon-size);
     height: var(--icon-size);
   }

@@ -54,8 +54,7 @@
   }
 </script>
 
-<!-- A slider's value; a right-click turns it into a field to type an exact value (DESIGN.md §7.4).
-     It takes its color, font, and alignment from the element it sits in. -->
+<!-- A slider's value as a subtle click-to-type numeric pill (right-click also works). -->
 {#if editing}
   <input
     class="field tabular"
@@ -70,7 +69,16 @@
   <Tooltip.Root>
     <Tooltip.Trigger>
       {#snippet child({ props })}
-        <span {...props} class="value" role="presentation" oncontextmenu={open}>{text}</span>
+        <button
+          {...props}
+          type="button"
+          class="value tabular"
+          aria-label={label}
+          onclick={open}
+          oncontextmenu={open}
+        >
+          {text}
+        </button>
       {/snippet}
     </Tooltip.Trigger>
     <TooltipContent text={t('slider.typeHint')} side="top" />
@@ -79,19 +87,42 @@
 
 <style>
   .value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: calc(44px * var(--ui-scale));
+    height: calc(22px * var(--ui-scale));
+    padding: 0 calc(7px * var(--ui-scale));
+    border: 1px solid var(--border-subtle);
+    border-radius: calc(5px * var(--ui-scale));
+    background: var(--surface-well);
+    color: var(--text);
+    font: var(--text-caption);
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
+    transition:
+      border-color var(--duration-fast) var(--ease),
+      background-color var(--duration-fast) var(--ease);
+  }
+
+  .value:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-raised);
   }
 
   .field {
     box-sizing: border-box;
-    width: calc(64px * var(--ui-scale));
-    height: calc(var(--control-height) - var(--space-1));
-    padding: 0 var(--space-1);
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius-control) - 2px);
+    width: calc(56px * var(--ui-scale));
+    height: calc(22px * var(--ui-scale));
+    padding: 0 calc(6px * var(--ui-scale));
+    border: 1px solid var(--accent);
+    border-radius: calc(5px * var(--ui-scale));
     background: var(--bg);
     color: var(--text);
-    font: inherit;
-    text-align: right;
+    font: var(--text-caption);
+    font-weight: 600;
+    text-align: center;
+    outline: none;
   }
 </style>

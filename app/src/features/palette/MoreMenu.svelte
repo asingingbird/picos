@@ -104,9 +104,12 @@
   }
 
   :global(.menu-heading) {
-    padding: var(--space-1) var(--space-2) 2px;
+    padding: calc(6px * var(--ui-scale)) var(--space-2) 3px;
     color: var(--text-secondary);
     font: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   @keyframes menu-in {
@@ -119,9 +122,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    height: calc(var(--control-height) - var(--space-1));
+    height: calc(var(--control-height) - 2px);
     padding: 0 var(--space-2);
-    border-radius: calc(var(--radius-control) - 2px);
+    border-radius: calc(var(--radius-control) - 1px);
     color: var(--text);
     font: var(--text-body);
     outline: none;

@@ -131,83 +131,92 @@
 </script>
 
 <!-- Make PDF (DESIGN.md §6.10): images of the open folder, one per page. -->
-<Sheet bind:open title={t('pdf.title')} closeLabel={t('pdf.cancel')} width="calc(640px * var(--ui-scale))">
+<Sheet
+  bind:open
+  title={t('pdf.title')}
+  subtitle={t('pdf.subtitle')}
+  closeLabel={t('pdf.cancel')}
+  width="calc(740px * var(--ui-scale))"
+>
   <div class="body">
-    <p class="subtitle">{t('pdf.subtitle')}</p>
-
-    <section aria-labelledby="{uid}-chosen">
-      <h3 id="{uid}-chosen">{t('pdf.images')}</h3>
-      <ol class="chosen" bind:this={list}>
-        {#each chosen as path, index (path)}
-          {@const entry = byPath.get(path)}
-          <li
-            class:dragging={drag?.from === index}
-            class:drop-before={drag !== null && drag.to < drag.from && drag.to === index}
-            class:drop-after={drag !== null && drag.to > drag.from && drag.to === index}
-          >
-            <span
-              class="grip"
-              aria-hidden="true"
-              onpointerdown={(event) => ongripdown(event, index)}
-              onpointermove={ongripmove}
-              onpointerup={ongripup}
-              onpointercancel={() => (drag = null)}
+    <div class="controls-pane">
+      <section class="picos-card" aria-labelledby="{uid}-chosen">
+        <div class="sec-hd">
+          <h3 id="{uid}-chosen" class="picos-section-title">{t('pdf.images')}</h3>
+          <span class="picos-pill-badge tabular">{chosen.length}</span>
+        </div>
+        <ol class="chosen" bind:this={list}>
+          {#each chosen as path, index (path)}
+            {@const entry = byPath.get(path)}
+            <li
+              class:dragging={drag?.from === index}
+              class:drop-before={drag !== null && drag.to < drag.from && drag.to === index}
+              class:drop-after={drag !== null && drag.to > drag.from && drag.to === index}
             >
-              <GripVertical size={14} />
-            </span>
-            <span class="order tabular">{index + 1}</span>
-            <button type="button" class="pick" aria-pressed={path === shown} onclick={() => (selected = path)}>
-              {#if entry}<img src={thumbUrl(entry.thumb)} alt="" draggable="false" />{/if}
-              <span class="name">{entry?.name ?? path}</span>
+              <span
+                class="grip"
+                aria-hidden="true"
+                onpointerdown={(event) => ongripdown(event, index)}
+                onpointermove={ongripmove}
+                onpointerup={ongripup}
+                onpointercancel={() => (drag = null)}
+              >
+                <GripVertical size={14} />
+              </span>
+              <span class="order tabular">{index + 1}</span>
+              <button type="button" class="pick" aria-pressed={path === shown} onclick={() => (selected = path)}>
+                {#if entry}<img src={thumbUrl(entry.thumb)} alt="" draggable="false" />{/if}
+                <span class="name">{entry?.name ?? path}</span>
+              </button>
+              <IconButton label={t('pdf.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
+                <ArrowUp size={14} />
+              </IconButton>
+              <IconButton
+                label={t('pdf.later')}
+                disabled={index === chosen.length - 1}
+                onclick={() => (chosen = move(chosen, index, 1))}
+              >
+                <ArrowDown size={14} />
+              </IconButton>
+              <IconButton label={t('pdf.remove')} onclick={() => (chosen = chosen.filter((other) => other !== path))}>
+                <X size={14} />
+              </IconButton>
+            </li>
+          {/each}
+        </ol>
+        {#if others.length > 0}
+          <details class="add">
+            <summary>{t('pdf.add')}</summary>
+            <button type="button" class="all" onclick={() => (chosen = [...chosen, ...others.map((entry) => entry.path)])}>
+              {t('pdf.addAll')}
             </button>
-            <IconButton label={t('pdf.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
-              <ArrowUp size={14} />
-            </IconButton>
-            <IconButton
-              label={t('pdf.later')}
-              disabled={index === chosen.length - 1}
-              onclick={() => (chosen = move(chosen, index, 1))}
-            >
-              <ArrowDown size={14} />
-            </IconButton>
-            <IconButton label={t('pdf.remove')} onclick={() => (chosen = chosen.filter((other) => other !== path))}>
-              <X size={14} />
-            </IconButton>
-          </li>
-        {/each}
-      </ol>
-      {#if others.length > 0}
-        <details class="add">
-          <summary>{t('pdf.add')}</summary>
-          <button type="button" class="all" onclick={() => (chosen = [...chosen, ...others.map((entry) => entry.path)])}>
-            {t('pdf.addAll')}
-          </button>
-          <ul>
-            {#each others as entry (entry.path)}
-              <li>
-                <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
-                  <Plus size={14} />
-                  <img src={thumbUrl(entry.thumb)} alt="" draggable="false" />
-                  <span class="name">{entry.name}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        </details>
-      {/if}
-    </section>
+            <ul>
+              {#each others as entry (entry.path)}
+                <li>
+                  <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
+                    <Plus size={14} />
+                    <img src={thumbUrl(entry.thumb)} alt="" draggable="false" />
+                    <span class="name">{entry.name}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      </section>
 
-    <section class="page" aria-labelledby="{uid}-page">
-      <div class="options">
-        <h3 id="{uid}-page">{t('pdf.page')}</h3>
+      <section class="picos-card" aria-labelledby="{uid}-page">
+        <h3 id="{uid}-page" class="picos-section-title">{t('pdf.page')}</h3>
         <div class="row">
           <span id="{uid}-size">{t('pdf.pageSize')}</span>
-          <Select
-            value={pageSize}
-            options={pageSizes}
-            onValueChange={(value) => (pageSize = value as PdfPageSize)}
-            labelledby="{uid}-size"
-          />
+          <div class="select-wrap">
+            <Select
+              value={pageSize}
+              options={pageSizes}
+              onValueChange={(value) => (pageSize = value as PdfPageSize)}
+              labelledby="{uid}-size"
+            />
+          </div>
         </div>
         <div class="row">
           <span id="{uid}-orientation">{t('pdf.orientation')}</span>
@@ -231,47 +240,53 @@
             labelledby="{uid}-margin"
           />
         </div>
-      </div>
+      </section>
+    </div>
 
-      <figure class="preview" aria-label={t('pdf.preview')}>
-        <div class="stage" style:width="{PREVIEW.width}px" style:height="{PREVIEW.height}px">
-          {#if drawn && shownEntry}
-            <div class="paper" style:width="{drawn.width}px" style:height="{drawn.height}px">
-              {#if drawn.room.x > 0}
-                <div
-                  class="room"
-                  style:left="{drawn.room.x}px"
-                  style:top="{drawn.room.y}px"
-                  style:width="{drawn.room.width}px"
-                  style:height="{drawn.room.height}px"
-                ></div>
-              {/if}
-              <img
-                src={thumbUrl(shownEntry.thumb)}
-                alt=""
-                draggable="false"
-                style:left="{drawn.image.x}px"
-                style:top="{drawn.image.y}px"
-                style:width="{drawn.image.width}px"
-                style:height="{drawn.image.height}px"
-              />
-            </div>
-          {:else if chosen.length === 0}
-            <p class="note">{t('pdf.choose')}</p>
-          {/if}
-        </div>
+    <figure class="preview picos-card" aria-label={t('pdf.preview')}>
+      <div class="sec-hd">
+        <span class="picos-section-title">{t('pdf.preview')}</span>
         {#if dimensions && shown !== null}
-          <figcaption class="note tabular">
+          <span class="picos-pill-badge accent tabular">
             {t('pdf.pageOf', { index: chosen.indexOf(shown) + 1, total: chosen.length })}
-            <br />
-            {t(dimensions.unit === 'in' ? 'pdf.sizeIn' : 'pdf.sizeMm', {
-              width: dimensions.width,
-              height: dimensions.height,
-            })}
-          </figcaption>
+          </span>
         {/if}
-      </figure>
-    </section>
+      </div>
+      <div class="stage" style:min-height="{PREVIEW.height}px">
+        {#if drawn && shownEntry}
+          <div class="paper" style:width="{drawn.width}px" style:height="{drawn.height}px">
+            {#if drawn.room.x > 0}
+              <div
+                class="room"
+                style:left="{drawn.room.x}px"
+                style:top="{drawn.room.y}px"
+                style:width="{drawn.room.width}px"
+                style:height="{drawn.room.height}px"
+              ></div>
+            {/if}
+            <img
+              src={thumbUrl(shownEntry.thumb)}
+              alt=""
+              draggable="false"
+              style:left="{drawn.image.x}px"
+              style:top="{drawn.image.y}px"
+              style:width="{drawn.image.width}px"
+              style:height="{drawn.image.height}px"
+            />
+          </div>
+        {:else if chosen.length === 0}
+          <p class="note">{t('pdf.choose')}</p>
+        {/if}
+      </div>
+      {#if dimensions && shown !== null}
+        <figcaption class="note tabular">
+          {t(dimensions.unit === 'in' ? 'pdf.sizeIn' : 'pdf.sizeMm', {
+            width: dimensions.width,
+            height: dimensions.height,
+          })}
+        </figcaption>
+      {/if}
+    </figure>
   </div>
 
   <footer>
@@ -288,27 +303,37 @@
 
 <style>
   .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    align-items: stretch;
+    gap: var(--space-4);
     min-height: 0;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
   }
 
-  .subtitle {
-    margin: 0 0 var(--space-3);
-    color: var(--text-secondary);
-    font: var(--text-footnote);
+  @container picos-sheet (max-width: 620px) {
+    .body {
+      grid-template-columns: 1fr;
+    }
   }
 
-  section + section {
-    margin-top: var(--space-4);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
+  .controls-pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
   }
 
-  h3 {
-    margin: 0 0 var(--space-2);
-    color: var(--text);
-    font: var(--text-headline);
+  .sec-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .select-wrap {
+    min-width: calc(140px * var(--ui-scale));
   }
 
   .chosen,
@@ -379,7 +404,9 @@
   }
 
   .pick[aria-pressed='true'] {
-    background: var(--fill-pressed);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
   }
 
   .chosen img,
@@ -441,23 +468,12 @@
     background: var(--fill-hover);
   }
 
-  .page {
-    display: flex;
-    gap: var(--space-5);
-  }
-
-  .options {
-    flex: 1;
-    min-width: 0;
-  }
-
   .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     min-height: var(--control-height);
-    margin-top: var(--space-2);
     color: var(--text);
     font: var(--text-footnote);
   }
@@ -467,12 +483,17 @@
   }
 
   .preview {
+    position: sticky;
+    top: 0;
     margin: 0;
   }
 
   .stage {
     display: grid;
+    flex: 1;
     place-items: center;
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
     background: var(--canvas);
   }
@@ -510,8 +531,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .count {

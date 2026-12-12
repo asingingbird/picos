@@ -49,10 +49,15 @@
     gap: var(--space-1);
     min-width: 0;
     height: var(--control-height);
-    padding: 0 var(--space-2);
+    padding: 0 calc(9px * var(--ui-scale));
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     background: var(--bg);
+    transition: border-color var(--duration-fast) var(--ease);
+  }
+
+  .field:hover {
+    border-color: var(--border-strong);
   }
 
   /* The ring every control shows (base.css), drawn around the field and its unit. */

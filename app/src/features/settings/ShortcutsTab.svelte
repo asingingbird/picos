@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { RotateCcw, TriangleAlert, X } from '@lucide/svelte';
+  import { RotateCcw, Search, TriangleAlert, X } from '@lucide/svelte';
 
   import Button from '../../lib/design/Button.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
@@ -31,7 +31,24 @@
   /** The action whose new chord the next key press sets. */
   let recording = $state<ActionId | null>(null);
   let pending = $state<Pending | null>(null);
+  let query = $state('');
   const uid = $props.id();
+
+  const needle = $derived(query.trim().toLowerCase());
+  const filteredGroups = $derived(
+    GROUPS.map((group) => ({
+      group,
+      actions: ACTIONS.filter((action) => {
+        if (action.group !== group) return false;
+        if (!needle) return true;
+        const name = t(action.label).toLowerCase();
+        const keys = bindings(action.id, overrides)
+          .map((c) => chordLabel(c).toLowerCase())
+          .join(' ');
+        return name.includes(needle) || keys.includes(needle);
+      }),
+    })).filter((entry) => entry.actions.length > 0),
+  );
 
   function commit(id: ActionId, binding: Binding): void {
     settings.update({ shortcuts: assign(overrides, id, binding) });
@@ -78,10 +95,30 @@
   });
 </script>
 
+<div class="shortcuts-page">
+<div class="search-bar">
+  <Search size={15} strokeWidth={1.5} />
+  <input
+    type="text"
+    class="search-input"
+    bind:value={query}
+    placeholder={t('settings.shortcuts.search')}
+    aria-label={t('settings.shortcuts.search')}
+  />
+  {#if query}
+    <button type="button" class="clear-search" aria-label={t('settings.close')} onclick={() => (query = '')}>
+      <X size={14} strokeWidth={1.5} />
+    </button>
+  {/if}
+</div>
+
 <div class="shortcuts">
-  {#each GROUPS as group (group)}
+  {#if filteredGroups.length === 0}
+    <p class="empty">{t('settings.shortcuts.noMatch', { query: query.trim() })}</p>
+  {/if}
+  {#each filteredGroups as { group, actions } (group)}
     <Group title={t(`action.group.${group}`)}>
-      {#each ACTIONS.filter((action) => action.group === group) as action (action.id)}
+      {#each actions as action (action.id)}
         {@const chords = bindings(action.id, overrides)}
         {@const name = t(action.label)}
         {@const id = `${uid}-${action.id}`}
@@ -161,10 +198,72 @@
     {t('settings.shortcuts.resetAll')}
   </Button>
 </footer>
+</div>
 
 <style>
+  .shortcuts-page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  .search-bar {
+    position: sticky;
+    top: calc(-1 * var(--space-4));
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-5)) var(--space-4);
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--surface);
+    color: var(--text-secondary);
+  }
+
+  .search-input {
+    flex: 1;
+    min-width: 0;
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--bg);
+    color: var(--text);
+    font: var(--text-body);
+  }
+
+  .search-input::placeholder {
+    color: var(--text-secondary);
+  }
+
+  .clear-search {
+    display: inline-grid;
+    place-items: center;
+    width: calc(22px * var(--ui-scale));
+    height: calc(22px * var(--ui-scale));
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+  }
+
+  .clear-search:hover {
+    background: var(--fill-hover);
+    color: var(--text);
+  }
+
+  .empty {
+    margin: var(--space-6) 0;
+    color: var(--text-secondary);
+    font: var(--text-body);
+    text-align: center;
+  }
+
   .shortcuts {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: var(--space-4);
   }

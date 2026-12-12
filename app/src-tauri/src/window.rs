@@ -41,9 +41,9 @@ pub fn create_main<R: Runtime>(
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("picos")
         .inner_size(1120.0, 760.0)
-        // Microsoft asks for 500 effective pixels at most so the window fits
-        // Windows 11's snap zones.
-        .min_inner_size(500.0, 360.0)
+        // Keeps enough canvas beside a docked inspector and room for modal
+        // sheets while still fitting half-screen snap on scaled 1080p screens.
+        .min_inner_size(640.0, 480.0)
         .visible(false)
         .initialization_script(platform_script());
     if let Some(dir) = webview_data {

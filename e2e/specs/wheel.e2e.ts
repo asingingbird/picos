@@ -53,8 +53,8 @@ describe('the wheel', () => {
   it('zooms only with Ctrl or ⌘, and otherwise pans', async () => {
     await expectShowing(name);
     // The smallest window picos allows.
-    await browser.setWindowSize(500, 360);
-    const expected = await fitOnceResized(500, 360);
+    await browser.setWindowSize(640, 480);
+    const expected = await fitOnceResized(640, 480);
     const fit = await expectTransform(
       ({ a }) => Math.abs(a / expected - 1) < 0.01,
       `scaled to fit the resized window (${expected.toFixed(4)})`,

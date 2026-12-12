@@ -14,7 +14,7 @@ describe('an animated GIF larger than the window', () => {
   it('plays', async () => {
     await expectShowing(still);
     // The smallest window picos allows.
-    await browser.setWindowSize(500, 360);
+    await browser.setWindowSize(640, 480);
     await browser.keys(Key.ArrowRight);
     await expectShowing(animated);
 

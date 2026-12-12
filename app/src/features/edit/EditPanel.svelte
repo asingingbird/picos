@@ -82,73 +82,89 @@
       </div>
     </header>
 
-    <section aria-labelledby="{uid}-tools">
-      <h3 id="{uid}-tools">{t('edit.tools')}</h3>
-      <div class="buttons">
-        <Button onclick={() => onaction('crop')}>
-          <Crop {...icon} />
-          {t('action.crop')}
-        </Button>
-        <Button onclick={() => onaction('resize')}>
-          <Scaling {...icon} />
-          {t('action.resize')}
-        </Button>
-        <Button onclick={() => onaction('annotate')}>
-          <Pencil {...icon} />
-          {t('action.annotate')}
-        </Button>
-        <Button onclick={() => onaction('adjust')}>
-          <SlidersHorizontal {...icon} />
-          {t('action.adjust')}
-        </Button>
-        <Button onclick={() => onaction('watermark')}>
-          <Stamp {...icon} />
-          {t('action.watermark')}
-        </Button>
-      </div>
-      <div class="tools turns">
-        <IconButton
-          label={t('action.rotateLeft')}
-          shortcut={shortcut('rotateLeft')}
-          onclick={() => onaction('rotateLeft')}
-        >
-          <RotateCcw {...icon} />
-        </IconButton>
-        <IconButton
-          label={t('action.rotateRight')}
-          shortcut={shortcut('rotateRight')}
-          onclick={() => onaction('rotateRight')}
-        >
-          <RotateCw {...icon} />
-        </IconButton>
-        <IconButton
-          label={t('action.flipHorizontal')}
-          shortcut={shortcut('flipHorizontal')}
-          onclick={() => onaction('flipHorizontal')}
-        >
-          <!-- Mirrored left to right, across a vertical axis. -->
-          <CaretsToAxisDashedVertical {...icon} />
-        </IconButton>
-        <IconButton
-          label={t('action.flipVertical')}
-          shortcut={shortcut('flipVertical')}
-          onclick={() => onaction('flipVertical')}
-        >
-          <CaretsToAxisDashedHorizontal {...icon} />
-        </IconButton>
-      </div>
-    </section>
+    <div class="panel-body">
+      <section class="picos-card" aria-labelledby="{uid}-tools">
+        <h3 id="{uid}-tools" class="picos-section-title">{t('edit.tools')}</h3>
+        <div class="tool-grid">
+          <button type="button" class="tool-tile" onclick={() => onaction('crop')}>
+            <Crop {...icon} />
+            <span class="tile-label">{t('action.crop')}</span>
+            {#if shortcut('crop')}<kbd>{shortcut('crop')}</kbd>{/if}
+          </button>
+          <button type="button" class="tool-tile" onclick={() => onaction('resize')}>
+            <Scaling {...icon} />
+            <span class="tile-label">{t('action.resize')}</span>
+            {#if shortcut('resize')}<kbd>{shortcut('resize')}</kbd>{/if}
+          </button>
+          <button type="button" class="tool-tile" onclick={() => onaction('annotate')}>
+            <Pencil {...icon} />
+            <span class="tile-label">{t('action.annotate')}</span>
+            {#if shortcut('annotate')}<kbd>{shortcut('annotate')}</kbd>{/if}
+          </button>
+          <button type="button" class="tool-tile" onclick={() => onaction('adjust')}>
+            <SlidersHorizontal {...icon} />
+            <span class="tile-label">{t('action.adjust')}</span>
+            {#if shortcut('adjust')}<kbd>{shortcut('adjust')}</kbd>{/if}
+          </button>
+          <button type="button" class="tool-tile" onclick={() => onaction('watermark')}>
+            <Stamp {...icon} />
+            <span class="tile-label">{t('action.watermark')}</span>
+            {#if shortcut('watermark')}<kbd>{shortcut('watermark')}</kbd>{/if}
+          </button>
+        </div>
+        <div class="turns">
+          <IconButton
+            label={t('action.rotateLeft')}
+            shortcut={shortcut('rotateLeft')}
+            onclick={() => onaction('rotateLeft')}
+          >
+            <RotateCcw {...icon} />
+          </IconButton>
+          <IconButton
+            label={t('action.rotateRight')}
+            shortcut={shortcut('rotateRight')}
+            onclick={() => onaction('rotateRight')}
+          >
+            <RotateCw {...icon} />
+          </IconButton>
+          <IconButton
+            label={t('action.flipHorizontal')}
+            shortcut={shortcut('flipHorizontal')}
+            onclick={() => onaction('flipHorizontal')}
+          >
+            <!-- Mirrored left to right, across a vertical axis. -->
+            <CaretsToAxisDashedVertical {...icon} />
+          </IconButton>
+          <IconButton
+            label={t('action.flipVertical')}
+            shortcut={shortcut('flipVertical')}
+            onclick={() => onaction('flipVertical')}
+          >
+            <CaretsToAxisDashedHorizontal {...icon} />
+          </IconButton>
+        </div>
+      </section>
 
-    <section aria-labelledby="{uid}-history">
-      <h3 id="{uid}-history">{t('edit.history')}</h3>
-      <ol class="history">
-        <li>{t('edit.original')}</li>
-        {#each state.ops as op, index (index)}
-          <li>{opLabel(op, t)}</li>
-        {/each}
-      </ol>
-      <p class="note">{t('edit.note')}</p>
-    </section>
+      <section class="picos-card" aria-labelledby="{uid}-history">
+        <div class="row">
+          <h3 id="{uid}-history" class="picos-section-title">{t('edit.history')}</h3>
+          <span class="picos-pill-badge tabular">{state.ops.length}</span>
+        </div>
+        <ol class="history">
+          <li class:current={state.ops.length === 0}>
+            <span class="dot"></span>
+            <span>{t('edit.original')}</span>
+          </li>
+          {#each state.ops as op, index (index)}
+            <li class:current={index === state.ops.length - 1}>
+              <span class="dot"></span>
+              <span>{opLabel(op, t)}</span>
+            </li>
+          {/each}
+        </ol>
+        <p class="note">{t('edit.note')}</p>
+      </section>
+    </div>
 
     <footer class="file">
       <div class="line">
@@ -165,92 +181,186 @@
 </aside>
 
 <style>
-  /* The layout every view of the panel shares, the tools' own included. */
+  /* Sticky header + scrollable card body + sticky footer shared by edit mode and every edit tool. */
   .panel {
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: var(--space-4);
     width: var(--inspector-width);
     height: 100%;
-    overflow-y: auto;
-    padding: var(--space-4);
+    overflow: hidden;
     border-left: 1px solid var(--border);
     background: var(--surface);
+  }
+
+  .panel :global(header) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: calc(44px * var(--ui-scale));
+    padding: calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale));
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg);
+  }
+
+  .panel :global(.panel-body) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: calc(10px * var(--ui-scale));
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-3);
     scrollbar-width: thin;
   }
 
-  .panel :global(header),
   .panel :global(.tools),
-  .panel :global(.row) {
+  .panel :global(.row),
+  .panel :global(.crumb) {
     display: flex;
     align-items: center;
     gap: var(--space-1);
   }
 
-  .panel :global(header),
   .panel :global(.row) {
     justify-content: space-between;
+    gap: var(--space-2);
   }
 
-  .panel :global(h2),
-  .panel :global(h3) {
+  .panel :global(.crumb) {
+    min-width: 0;
+    gap: calc(6px * var(--ui-scale));
+  }
+
+  .panel :global(.crumb-back) {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: calc(24px * var(--ui-scale));
+    height: calc(24px * var(--ui-scale));
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease);
+  }
+
+  .panel :global(.crumb-back:hover) {
+    background: var(--fill-hover);
+    color: var(--text);
+  }
+
+  .panel :global(h2) {
     margin: 0;
+    overflow: hidden;
     color: var(--text);
     font: var(--text-headline);
-  }
-
-  .panel :global(h3) {
-    margin-bottom: var(--space-2);
-  }
-
-  .panel :global(.row h3) {
-    margin-bottom: 0;
-  }
-
-  .panel :global(section + section) {
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .panel :global(.note) {
-    margin: var(--space-3) 0 0;
+    margin: 0;
     color: var(--text-secondary);
     font: var(--text-footnote);
   }
 
   .panel :global(footer) {
     display: flex;
+    flex: none;
+    align-items: center;
     gap: var(--space-2);
-    margin-top: auto;
+    padding: calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale));
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .panel :global(.spacer) {
     flex: 1;
   }
 
-  .buttons {
+  .tool-grid {
     display: flex;
     flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
+    gap: calc(5px * var(--ui-scale));
   }
 
-  .buttons :global(.button) {
-    justify-content: flex-start;
+  .tool-tile {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+    height: calc(32px * var(--ui-scale));
+    padding: 0 calc(10px * var(--ui-scale));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 500;
+    text-align: left;
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      border-color var(--duration-fast) var(--ease);
+  }
+
+  .tool-tile:hover {
+    border-color: var(--border-strong);
+    background: var(--fill-hover);
+  }
+
+  .tool-tile:active {
+    background: var(--fill-pressed);
+  }
+
+  .tool-tile :global(svg) {
+    display: block;
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+
+  .tile-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tool-tile kbd {
+    flex-shrink: 0;
+    padding: 1px 5px;
+    border: 1px solid var(--border-subtle);
+    border-radius: calc(4px * var(--ui-scale));
+    background: var(--surface-card);
+    color: var(--text-secondary);
   }
 
   .turns {
-    margin-top: var(--space-3);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    justify-items: center;
+    padding: 3px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface);
   }
 
   /* Export and Save above the way out of edit mode. */
-  .file {
+  .panel footer.file {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .line {
     display: flex;
+    align-items: center;
     gap: var(--space-2);
   }
 
@@ -259,18 +369,37 @@
   }
 
   .history {
+    display: flex;
+    flex-direction: column;
+    gap: calc(6px * var(--ui-scale));
     margin: 0;
-    padding-left: var(--space-5);
-    color: var(--text);
+    padding: 0;
+    list-style: none;
+    color: var(--text-secondary);
     font: var(--text-footnote);
   }
 
-  .history li + li {
-    margin-top: var(--space-1);
+  .history li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
-  /* The newest change in effect. */
-  .history li:last-child {
-    color: var(--accent-text);
+  .history .dot {
+    flex-shrink: 0;
+    width: calc(6px * var(--ui-scale));
+    height: calc(6px * var(--ui-scale));
+    border-radius: 50%;
+    background: var(--border-strong);
+  }
+
+  .history li.current {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .history li.current .dot {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 </style>

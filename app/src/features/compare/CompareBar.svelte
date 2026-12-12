@@ -53,26 +53,29 @@
       labelledby="{uid}-layout"
     />
     <span class="separator"></span>
-    <span class="name">{first.name}</span>
-    <IconButton label={t('compare.swap')} onclick={onswap}>
-      <ArrowLeftRight size={16} strokeWidth={1.5} />
-    </IconButton>
-    <DropdownMenu.Root>
-      <Tooltip.Root>
-        <Tooltip.Trigger>
-          {#snippet child({ props: tooltipProps })}
-            <DropdownMenu.Trigger {...tooltipProps}>
-              {#snippet child({ props })}
-                <button {...props} type="button" class="name picker">
-                  <span>{second.name}</span>
-                  <ChevronDown size={14} strokeWidth={1.5} />
-                </button>
-              {/snippet}
-            </DropdownMenu.Trigger>
-          {/snippet}
-        </Tooltip.Trigger>
-        <TooltipContent text={t('compare.choose')} />
-      </Tooltip.Root>
+    <div class="pair">
+      <span class="picos-pill-badge accent">A</span>
+      <span class="name">{first.name}</span>
+      <IconButton label={t('compare.swap')} onclick={onswap}>
+        <ArrowLeftRight size={15} strokeWidth={1.5} />
+      </IconButton>
+      <span class="picos-pill-badge">B</span>
+      <DropdownMenu.Root>
+        <Tooltip.Root>
+          <Tooltip.Trigger>
+            {#snippet child({ props: tooltipProps })}
+              <DropdownMenu.Trigger {...tooltipProps}>
+                {#snippet child({ props })}
+                  <button {...props} type="button" class="name picker">
+                    <span>{second.name}</span>
+                    <ChevronDown size={14} strokeWidth={1.5} />
+                  </button>
+                {/snippet}
+              </DropdownMenu.Trigger>
+            {/snippet}
+          </Tooltip.Trigger>
+          <TooltipContent text={t('compare.choose')} />
+        </Tooltip.Root>
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="compare-picker" align="center" sideOffset={6}>
           {#if choices.length > 0}
@@ -95,9 +98,10 @@
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+      </DropdownMenu.Root>
+    </div>
     <span class="separator"></span>
-    <Button variant="primary" onclick={ondone}>{t('compare.done')}</Button>
+    <Button variant="primary" size="sm" onclick={ondone}>{t('compare.done')}</Button>
   </div>
   {#if layout === 'onion'}
     <div class="row opacity">
@@ -133,10 +137,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    max-width: calc(100% - var(--space-3) * 2);
-    padding: var(--space-1);
+    width: max-content;
+    max-width: calc(100% - var(--space-4));
+    padding: calc(5px * var(--ui-scale)) var(--space-2);
     border: 1px solid var(--border);
-    border-radius: var(--radius-popover);
+    border-radius: calc(12px * var(--ui-scale));
     background: var(--surface-raised);
     box-shadow: var(--shadow-floating);
     transform: translateX(-50%);
@@ -151,7 +156,14 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
+    gap: calc(6px * var(--ui-scale)) var(--space-2);
+  }
+
+  .pair {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(5px * var(--ui-scale));
+    min-width: 0;
   }
 
   .separator {
@@ -160,11 +172,18 @@
     background: var(--border);
   }
 
+  @media (max-width: 680px) {
+    .separator {
+      display: none;
+    }
+  }
+
   .name {
-    max-width: calc(160px * var(--ui-scale));
+    max-width: calc(104px * var(--ui-scale));
     overflow: hidden;
     color: var(--text);
-    font: var(--text-body);
+    font: var(--text-footnote);
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -197,7 +216,8 @@
   }
 
   .opacity {
-    padding: 0 var(--space-2);
+    padding: var(--space-1) var(--space-2) 2px;
+    border-top: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     font: var(--text-footnote);
   }

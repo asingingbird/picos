@@ -63,17 +63,39 @@
 {/snippet}
 
 <aside class="inspector" aria-label={t('inspector.label')}>
+  {#if described}
+    <div class="summary picos-card">
+      <div class="summary-name" title={described.image.name}>{described.image.name}</div>
+      <div class="badges">
+        <span class="picos-pill-badge accent">{described.image.info.format.toUpperCase()}</span>
+        <span class="picos-pill-badge tabular">{described.image.info.width} × {described.image.info.height}</span>
+        {#if described.metadata?.colorProfile}
+          <span class="picos-pill-badge">{described.metadata.colorProfile}</span>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   {#each sections as section (section.id)}
-    <section aria-labelledby="{uid}-{section.id}">
-      <h2 id="{uid}-{section.id}">{section.title}</h2>
+    <section class="card picos-card" aria-labelledby="{uid}-{section.id}">
+      <h2 id="{uid}-{section.id}" class="picos-section-title">{section.title}</h2>
       {#if 'text' in section}
         <p class="value">{@render value(section.text)}</p>
+      {:else if section.id === 'exposure'}
+        <div class="telemetry">
+          {#each section.rows as row (row.label)}
+            <div class="chip">
+              <span class="chip-label">{row.label}</span>
+              <span class="chip-value value tabular">{@render value(row.value)}</span>
+            </div>
+          {/each}
+        </div>
       {:else}
         <dl>
           {#each section.rows as row (row.label)}
             <div class="row">
               <dt>{row.label}</dt>
-              <dd class="value">{@render value(row.value)}</dd>
+              <dd class="value tabular">{@render value(row.value)}</dd>
             </div>
           {/each}
         </dl>
@@ -83,54 +105,79 @@
 </aside>
 
 <style>
-  /*
-   * One label column for the whole panel, as wide as the longest label up
-   * to 40 %; sections, lists, and rows share it through subgrids so values
-   * line up from section to section.
-   */
   .inspector {
-    display: grid;
+    display: flex;
     flex: none;
-    grid-template-columns: fit-content(40%) minmax(0, 1fr);
-    align-content: start;
-    column-gap: var(--space-2);
+    flex-direction: column;
+    gap: calc(10px * var(--ui-scale));
     width: var(--inspector-width);
     height: 100%;
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-3);
     border-left: 1px solid var(--border);
     background: var(--surface);
     scrollbar-width: thin;
   }
 
-  section,
-  dl,
-  .row {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
+  .summary {
+    gap: var(--space-2);
   }
 
-  section + section {
-    margin-top: var(--space-4);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
-  }
-
-  h2 {
-    grid-column: 1 / -1;
-    margin: 0 0 var(--space-2);
+  .summary-name {
+    overflow: hidden;
     color: var(--text);
     font: var(--text-headline);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(5px * var(--ui-scale));
+  }
+
+  .card {
+    gap: var(--space-2);
   }
 
   dl {
-    row-gap: var(--space-1);
+    display: flex;
+    flex-direction: column;
+    gap: calc(6px * var(--ui-scale));
     margin: 0;
   }
 
-  p.value {
-    grid-column: 1 / -1;
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: var(--space-2);
+  }
+
+  .telemetry {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(6px * var(--ui-scale));
+  }
+
+  .chip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: calc(6px * var(--ui-scale)) var(--space-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+  }
+
+  .chip-label {
+    color: var(--text-secondary);
+    font: var(--text-caption);
+  }
+
+  .chip-value {
+    font-weight: 600;
   }
 
   dt {

@@ -82,36 +82,41 @@
     min-height: 0;
   }
 
-  /* macOS Settings' toolbar: icon over label, the open tab in the accent color. */
+  /* Option A horizontal pill tab bar on the header band. */
   :global(.settings-tablist) {
     display: flex;
     flex-shrink: 0;
     justify-content: center;
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-4) var(--space-3);
-    border-bottom: 1px solid var(--border);
+    padding: var(--space-2) var(--space-5);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   :global(.settings-tab) {
-    display: flex;
-    flex-direction: column;
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
-    min-width: calc(76px * var(--ui-scale));
-    padding: var(--space-1) var(--space-2);
-    border: 0;
+    justify-content: center;
+    gap: calc(6px * var(--ui-scale));
+    height: calc(30px * var(--ui-scale));
+    padding: 0 var(--space-3);
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
-    font: var(--text-caption);
+    font: var(--text-footnote);
+    font-weight: 500;
+    line-height: 1;
     transition:
       background-color var(--duration-fast) var(--ease),
-      color var(--duration-fast) var(--ease);
+      color var(--duration-fast) var(--ease),
+      box-shadow var(--duration-fast) var(--ease);
   }
 
   :global(.settings-tab svg) {
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
+    display: block;
+    width: calc(15px * var(--ui-scale));
+    height: calc(15px * var(--ui-scale));
   }
 
   :global(.settings-tab:hover) {
@@ -120,8 +125,11 @@
   }
 
   :global(.settings-tab[data-state='active']) {
-    background: var(--fill-hover);
+    border-color: var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-pill);
     color: var(--accent-text);
+    font-weight: 600;
   }
 
   /* ShortcutsTab's sticky footer bleeds over this padding. */

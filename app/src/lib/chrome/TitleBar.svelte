@@ -153,7 +153,7 @@
 
   .title {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
     min-width: 0;
     max-width: 60vw;
@@ -169,7 +169,11 @@
 
   .detail {
     flex-shrink: 0;
+    padding: 1px calc(7px * var(--ui-scale));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface-well);
     color: var(--text-secondary);
-    font: var(--text-footnote);
+    font: var(--text-caption);
   }
 </style>

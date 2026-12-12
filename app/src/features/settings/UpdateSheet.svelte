@@ -79,39 +79,41 @@
   width="calc(440px * var(--ui-scale))"
 >
   <div class="body">
-    <RefreshCw size={32} strokeWidth={1.25} />
-    <p>{t(platform === 'windows' ? 'update.body.windows' : 'update.body')}</p>
-    {#if unsaved}
-      <p class="warning">{t('update.unsaved')}</p>
-    {/if}
-    {#if progress}
-      <div
-        class="track"
-        role="progressbar"
-        aria-label={t('update.downloading')}
-        aria-valuemin={0}
-        aria-valuemax={progress.total || undefined}
-        aria-valuenow={progress.total ? progress.done : undefined}
-        aria-valuetext={installing
-          ? t('update.installing')
-          : progress.total
-            ? t('update.progress', { done: size(progress.done), total: size(progress.total) })
-            : size(progress.done)}
-      >
-        <div class="fill" class:indeterminate={!progress.total} style:width="{share * 100}%"></div>
-      </div>
-      <span class="detail tabular">
-        {#if installing}
-          {t('update.installing')}
-        {:else if progress.total}
-          {t('update.progress', { done: size(progress.done), total: size(progress.total) })}
-        {:else}
-          {size(progress.done)}
-        {/if}
-      </span>
-    {:else if failure}
-      <p class="failure" role="alert">{t(failureMessage(failure))}</p>
-    {/if}
+    <div class="card picos-card">
+      <div class="icon-badge"><RefreshCw size={24} strokeWidth={1.5} /></div>
+      <p>{t(platform === 'windows' ? 'update.body.windows' : 'update.body')}</p>
+      {#if unsaved}
+        <p class="warning">{t('update.unsaved')}</p>
+      {/if}
+      {#if progress}
+        <div
+          class="picos-progress"
+          role="progressbar"
+          aria-label={t('update.downloading')}
+          aria-valuemin={0}
+          aria-valuemax={progress.total || undefined}
+          aria-valuenow={progress.total ? progress.done : undefined}
+          aria-valuetext={installing
+            ? t('update.installing')
+            : progress.total
+              ? t('update.progress', { done: size(progress.done), total: size(progress.total) })
+              : size(progress.done)}
+        >
+          <div class="picos-progress-fill fill" class:indeterminate={!progress.total} style:width="{share * 100}%"></div>
+        </div>
+        <span class="detail tabular">
+          {#if installing}
+            {t('update.installing')}
+          {:else if progress.total}
+            {t('update.progress', { done: size(progress.done), total: size(progress.total) })}
+          {:else}
+            {size(progress.done)}
+          {/if}
+        </span>
+      {:else if failure}
+        <p class="failure" role="alert">{t(failureMessage(failure))}</p>
+      {/if}
+    </div>
   </div>
   <footer class="footer">
     {#if progress}
@@ -127,13 +129,24 @@
 
 <style>
   .body {
-    display: flex;
-    flex-direction: column;
+    padding: var(--space-4) var(--space-5);
+  }
+
+  .card {
     align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-5) var(--space-4);
-    color: var(--text-secondary);
+    padding: var(--space-5) var(--space-4);
     text-align: center;
+  }
+
+  .icon-badge {
+    display: grid;
+    place-items: center;
+    width: calc(48px * var(--ui-scale));
+    height: calc(48px * var(--ui-scale));
+    border: 1px solid var(--border);
+    border-radius: calc(12px * var(--ui-scale));
+    background: var(--surface);
+    color: var(--accent-text);
   }
 
   p {
@@ -148,21 +161,6 @@
 
   .failure {
     color: var(--danger-text);
-  }
-
-  .track {
-    width: 100%;
-    height: 6px;
-    overflow: hidden;
-    border-radius: 3px;
-    background: var(--fill-hover);
-  }
-
-  .fill {
-    height: 100%;
-    border-radius: inherit;
-    background: var(--accent);
-    transition: width var(--duration-fast) linear;
   }
 
   /* The size is not known yet: a segment that sweeps the track. */
@@ -194,6 +192,8 @@
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
-    padding: var(--space-3) var(--space-4) var(--space-4);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 </style>

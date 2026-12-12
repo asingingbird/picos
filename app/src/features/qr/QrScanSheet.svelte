@@ -49,8 +49,10 @@
 <Sheet bind:open title={t('qr.scanTitle')} closeLabel={t('qr.close')}>
   <ol class="results">
     {#each found as result, index (index)}
-      <li>
-        <div class="kind">{t(`qr.kind.${result.content.kind}`)}</div>
+      <li class="picos-card">
+        <div class="head-row">
+          <span class="picos-pill-badge accent">{t(`qr.kind.${result.content.kind}`)}</span>
+        </div>
         <div class="headline">{headline(result.content)}</div>
         {#if result.content.kind === 'wifi'}
           <div class="detail">
@@ -67,9 +69,9 @@
         <div class="actions">
           {#if opensInBrowser(result.content)}
             {@const url = result.content.url}
-            <Button onclick={() => openAddress(url, index)}>{t('qr.open')}</Button>
+            <Button variant="primary" size="sm" onclick={() => openAddress(url, index)}>{t('qr.open')}</Button>
           {/if}
-          <Button onclick={() => void copy(result, index)}>
+          <Button variant={opensInBrowser(result.content) ? 'secondary' : 'primary'} size="sm" onclick={() => void copy(result, index)}>
             {@const done = outcome?.index === index && outcome.copied}
             {@const password = result.content.kind === 'wifi' && result.content.password}
             <CopyIcon copied={done} size={14} strokeWidth={1.75} />
@@ -91,27 +93,20 @@
     gap: var(--space-3);
     min-height: 0;
     margin: 0;
-    padding: 0 var(--space-5) var(--space-5);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
     list-style: none;
   }
 
-  li + li {
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--border);
-  }
-
-  .kind {
-    color: var(--text-secondary);
-    font: var(--text-caption);
-    text-transform: uppercase;
+  .head-row {
+    display: flex;
+    align-items: center;
   }
 
   .headline {
-    margin-top: var(--space-1);
     overflow-wrap: anywhere;
     color: var(--text);
-    font: var(--text-body);
+    font: var(--text-headline);
     user-select: text;
   }
 
@@ -124,9 +119,10 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
   }
 
   .status {

@@ -59,11 +59,11 @@
   onpointerenter={() => onhoverchange(true)}
   onpointerleave={() => onhoverchange(false)}
 >
-  <IconButton label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
+  <IconButton shape="round" label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
     <ChevronLeft {...icon} />
   </IconButton>
   <span class="separator"></span>
-  <IconButton label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
+  <IconButton shape="round" label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
     <ZoomOut {...icon} />
   </IconButton>
   <Tooltip.Root>
@@ -74,13 +74,14 @@
     </Tooltip.Trigger>
     <TooltipContent text={t('viewer.actualSize')} shortcut={key('actualSize')} side="top" />
   </Tooltip.Root>
-  <IconButton label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
+  <IconButton shape="round" label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
     <ZoomIn {...icon} />
   </IconButton>
-  <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
+  <IconButton shape="round" label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
     {#if fitted}<Expand {...icon} />{:else}<Scan {...icon} />{/if}
   </IconButton>
   <IconButton
+    shape="round"
     label={t('action.rotateRight')}
     shortcut={key('rotateRight')}
     tooltipSide="top"
@@ -90,7 +91,7 @@
     <RotateCw {...icon} />
   </IconButton>
   <span class="separator"></span>
-  <IconButton label={t('viewer.next')} shortcut={key('next')} tooltipSide="top" disabled={!canNext} onclick={onnext}>
+  <IconButton shape="round" label={t('viewer.next')} shortcut={key('next')} tooltipSide="top" disabled={!canNext} onclick={onnext}>
     <ChevronRight {...icon} />
   </IconButton>
 </div>
@@ -133,19 +134,26 @@
   }
 
   .readout {
-    min-width: 52px;
-    height: var(--control-height);
-    padding: 0 var(--space-2);
-    border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: calc(52px * var(--ui-scale));
+    height: calc(var(--control-height) - 4px);
+    padding: 0 calc(10px * var(--ui-scale));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface-well);
     color: var(--text);
     font: var(--text-footnote);
-    font-weight: 500;
-    transition: background-color var(--duration-fast) var(--ease);
+    font-weight: 600;
+    line-height: 1;
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      border-color var(--duration-fast) var(--ease);
   }
 
   .readout:hover {
+    border-color: var(--border-strong);
     background: var(--fill-hover);
   }
 

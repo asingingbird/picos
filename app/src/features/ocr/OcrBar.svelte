@@ -121,20 +121,23 @@
   <div class="row">
     <span class="grip" aria-hidden="true"><GripVertical size={14} strokeWidth={1.5} /></span>
     <span class="label" aria-live="polite">
-      <ScanText size={16} strokeWidth={1.5} />
-      {t(result ? 'ocr.title' : 'ocr.reading')}
+      <ScanText size={15} strokeWidth={1.5} />
+      <span>{t(result ? 'ocr.title' : 'ocr.reading')}</span>
+      {#if result}
+        <span class="picos-pill-badge accent tabular">{result.lines.length}</span>
+      {/if}
     </span>
     {#if result}
       {@const document = result}
-      <Button aria-expanded={showText} aria-controls="ocr-text" onclick={toggleText}>
+      <Button size="sm" aria-expanded={showText} aria-controls="ocr-text" onclick={toggleText}>
         {t(showText ? 'ocr.hideText' : 'ocr.showText')}
       </Button>
-      <Button onclick={() => void copyAll(document)}>
+      <Button size="sm" onclick={() => void copyAll(document)}>
         <CopyIcon copied={copied.is('all')} size={14} strokeWidth={1.75} />
         {t(copied.is('all') ? 'copy.copied' : 'ocr.copyAll')}
       </Button>
     {/if}
-    <Button variant="primary" onclick={ondone}>{t('ocr.done')}</Button>
+    <Button variant="primary" size="sm" onclick={ondone}>{t('ocr.done')}</Button>
   </div>
   {#if result && showText}
     <textarea
@@ -157,10 +160,12 @@
     z-index: 5;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
-    padding: var(--space-1);
+    gap: var(--space-2);
+    width: max-content;
+    max-width: calc(100% - var(--space-4));
+    padding: calc(5px * var(--ui-scale)) var(--space-2);
     border: 1px solid var(--border);
-    border-radius: var(--radius-popover);
+    border-radius: calc(12px * var(--ui-scale));
     background: var(--surface-raised);
     box-shadow: var(--shadow-floating);
     transform: translateX(-50%);
@@ -211,10 +216,10 @@
   .text {
     display: block;
     width: 100%;
-    min-width: calc(320px * var(--ui-scale));
-    height: calc(220px * var(--ui-scale));
+    min-width: min(calc(320px * var(--ui-scale)), calc(100vw - var(--space-8)));
+    height: min(calc(200px * var(--ui-scale)), 40vh);
     margin: 0;
-    padding: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     background: var(--bg);

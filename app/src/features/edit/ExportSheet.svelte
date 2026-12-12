@@ -81,35 +81,36 @@
   bind:open
   title={t('export.title')}
   closeLabel={t('export.cancel')}
-  width="calc(420px * var(--ui-scale))"
+  width="calc(440px * var(--ui-scale))"
   onOpenAutoFocus={focusExport}
 >
   <div class="body">
-    <div class="field">
-      <span class="label" id="{uid}-format">{t('export.format')}</span>
-      <SegmentedControl
-        value={format}
-        options={formats}
-        onValueChange={(value) => (format = value as ExportFormat)}
-        labelledby="{uid}-format"
-      />
-    </div>
-
-    {#if format === 'jpeg'}
+    <div class="picos-card">
       <div class="field">
-        <span class="label" id="{uid}-quality">{t('export.quality')}</span>
-        {#if lossless}
-          <p class="detail">{t('export.lossless')}</p>
-        {:else}
-          <div class="quality">
-            <Slider
-              value={quality}
-              min={1}
-              max={100}
-              onValueChange={(value) => (quality = value)}
-              labelledby="{uid}-quality"
-            />
-            <span class="value tabular">
+        <span class="label" id="{uid}-format">{t('export.format')}</span>
+        <SegmentedControl
+          value={format}
+          options={formats}
+          onValueChange={(value) => (format = value as ExportFormat)}
+          labelledby="{uid}-format"
+        />
+      </div>
+
+      {#if format === 'jpeg'}
+        <div class="divider"></div>
+        <div class="field">
+          <span class="label" id="{uid}-quality">{t('export.quality')}</span>
+          {#if lossless}
+            <span class="picos-pill-badge success">{t('export.lossless')}</span>
+          {:else}
+            <div class="quality">
+              <Slider
+                value={quality}
+                min={1}
+                max={100}
+                onValueChange={(value) => (quality = value)}
+                labelledby="{uid}-quality"
+              />
               <SliderValue
                 text={String(quality)}
                 value={quality}
@@ -118,26 +119,28 @@
                 label={t('export.quality')}
                 onValueChange={(value) => (quality = value)}
               />
-            </span>
-          </div>
-        {/if}
-      </div>
-    {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
 
-    <div class="field">
-      <div class="text">
-        <span class="label" id="{uid}-metadata">{t('export.metadata')}</span>
-        <p class="detail" id="{uid}-metadata-detail">
-          {carriesMetadata ? t('export.metadataDetail') : t('export.metadataTiff')}
-        </p>
+    <div class="picos-card">
+      <div class="field">
+        <div class="text">
+          <span class="label" id="{uid}-metadata">{t('export.metadata')}</span>
+          <p class="detail" id="{uid}-metadata-detail">
+            {carriesMetadata ? t('export.metadataDetail') : t('export.metadataTiff')}
+          </p>
+        </div>
+        <Switch
+          checked={keepMetadata && carriesMetadata}
+          disabled={!carriesMetadata}
+          onCheckedChange={(checked) => (keepMetadata = checked)}
+          labelledby="{uid}-metadata"
+          describedby="{uid}-metadata-detail"
+        />
       </div>
-      <Switch
-        checked={keepMetadata && carriesMetadata}
-        disabled={!carriesMetadata}
-        onCheckedChange={(checked) => (keepMetadata = checked)}
-        labelledby="{uid}-metadata"
-        describedby="{uid}-metadata-detail"
-      />
     </div>
   </div>
 
@@ -153,28 +156,35 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
-    padding: 0 var(--space-5) var(--space-4);
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+  }
+
+  .divider {
+    height: 1px;
+    background: var(--border-subtle);
   }
 
   .field {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-4);
+    gap: var(--space-3);
     min-height: var(--control-height);
   }
 
   .text {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 2px;
+    min-width: 0;
   }
 
   .label {
     flex: none;
     color: var(--text);
     font: var(--text-body);
+    font-weight: 500;
   }
 
   .detail {
@@ -185,22 +195,23 @@
 
   .quality {
     display: flex;
+    flex: 1;
     align-items: center;
-    gap: var(--space-3);
+    justify-content: flex-end;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
-  .value {
-    min-width: calc(28px * var(--ui-scale));
-    color: var(--text-secondary);
-    font: var(--text-body);
-    text-align: right;
+  .quality :global(.picos-slider) {
+    --slider-width: min(100%, calc(170px * var(--ui-scale)));
   }
 
   footer {
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 </style>

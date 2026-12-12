@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LayoutGrid } from '@lucide/svelte';
+  import { ArrowLeft, LayoutGrid } from '@lucide/svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import { RadioGroup } from 'bits-ui';
 
@@ -130,93 +130,98 @@
      A form, so Enter in the text field applies. -->
 <form class="form" {onsubmit}>
   <header>
-    <h2 id={titleId}>{t('watermark.title')}</h2>
+    <div class="crumb">
+      <button type="button" class="crumb-back" aria-label={t('edit.cancel')} onclick={oncancel}>
+        <ArrowLeft size={15} strokeWidth={1.5} />
+      </button>
+      <h2 id={titleId}>{t('watermark.title')}</h2>
+    </div>
+    <SegmentedControl
+      value={settings.content}
+      options={contents}
+      onValueChange={(value) => tool.set({ content: value as 'text' | 'image' })}
+      labelledby={titleId}
+    />
   </header>
 
-  <section aria-labelledby="{uid}-mark">
-    <div class="row">
-      <h3 id="{uid}-mark">{t('watermark.mark')}</h3>
-      <SegmentedControl
-        value={settings.content}
-        options={contents}
-        onValueChange={(value) => tool.set({ content: value as 'text' | 'image' })}
-        labelledby="{uid}-mark"
-      />
-    </div>
+  <div class="panel-body">
+    <section class="picos-card" aria-labelledby="{uid}-mark">
+      <h3 id="{uid}-mark" class="picos-section-title">{t('watermark.mark')}</h3>
 
-    {#if settings.content === 'text'}
-      <input
-        class="text option"
-        type="text"
-        value={settings.text}
-        maxlength={MAX_TEXT}
-        spellcheck="false"
-        aria-label={t('watermark.textField')}
-        oninput={(event) => tool.set({ text: event.currentTarget.value })}
-      />
-      <div class="row option">
-        <span id="{uid}-weight" class="name">{t('watermark.weight')}</span>
-        <SegmentedControl
-          value={settings.weight}
-          options={weights}
-          onValueChange={(value) => tool.set({ weight: value as 'regular' | 'bold' })}
-          labelledby="{uid}-weight"
+      {#if settings.content === 'text'}
+        <input
+          class="picos-input"
+          type="text"
+          value={settings.text}
+          maxlength={MAX_TEXT}
+          spellcheck="false"
+          aria-label={t('watermark.textField')}
+          oninput={(event) => tool.set({ text: event.currentTarget.value })}
         />
-      </div>
-      <div class="row option">
-        <span id="{uid}-color" class="name">{t('watermark.color')}</span>
-        <ColorChoice value={settings.color} presets={swatches} labelledby="{uid}-color" onchange={(color) => tool.set({ color })} />
-      </div>
-      <div class="row option">
-        <span id="{uid}-shadow" class="name">{t('watermark.shadow')}</span>
-        <Switch checked={settings.shadow} onCheckedChange={(shadow) => tool.set({ shadow })} labelledby="{uid}-shadow" />
-      </div>
-    {:else}
-      <div class="row option">
-        <span class="name file" class:missing={!settings.image}>{settings.image?.name ?? t('watermark.noImage')}</span>
-        <Button onclick={() => void chooseImage()}>{t('watermark.chooseImage')}</Button>
-      </div>
-    {/if}
+        <div class="row color-row">
+          <span id="{uid}-color" class="name">{t('watermark.color')}</span>
+          <ColorChoice value={settings.color} presets={swatches} labelledby="{uid}-color" onchange={(color) => tool.set({ color })} />
+        </div>
+        <div class="row">
+          <span id="{uid}-weight" class="name">{t('watermark.weight')}</span>
+          <SegmentedControl
+            value={settings.weight}
+            options={weights}
+            onValueChange={(value) => tool.set({ weight: value as 'regular' | 'bold' })}
+            labelledby="{uid}-weight"
+          />
+        </div>
+        <div class="row">
+          <span id="{uid}-shadow" class="name">{t('watermark.shadow')}</span>
+          <Switch checked={settings.shadow} onCheckedChange={(shadow) => tool.set({ shadow })} labelledby="{uid}-shadow" />
+        </div>
+      {:else}
+        <div class="row">
+          <span class="name file" class:missing={!settings.image}>{settings.image?.name ?? t('watermark.noImage')}</span>
+          <Button size="sm" onclick={() => void chooseImage()}>{t('watermark.chooseImage')}</Button>
+        </div>
+      {/if}
 
-    <div class="option">{@render slider('opacity')}</div>
+      {@render slider('opacity')}
 
-    {#if tool.problem}
-      <p class="note">{t(tool.problem === 'emptyText' ? 'watermark.emptyText' : 'watermark.imageHint')}</p>
-    {/if}
-  </section>
+      {#if tool.problem}
+        <p class="note">{t(tool.problem === 'emptyText' ? 'watermark.emptyText' : 'watermark.imageHint')}</p>
+      {/if}
+    </section>
 
-  <section aria-labelledby="{uid}-position">
-    <div class="row">
-      <h3 id="{uid}-position">{t('watermark.position')}</h3>
-      <span class="value">{t(`watermark.position.${settings.position}`)}</span>
-    </div>
-    <!-- After a drag no spot is current for a single mark; choosing a spot, or Tiled again, undoes it. -->
-    <RadioGroup.Root
-      value={settings.position}
-      onValueChange={(value) => tool.place(value as PickerPosition)}
-      aria-labelledby="{uid}-position"
-      class="positions"
-    >
-      <!-- The image, with a spot at each corner and at its center. -->
-      <div class="frame">
-        {#each SPOTS as spot (spot)}
-          <RadioGroup.Item value={spot} aria-label={t(`watermark.position.${spot}`)} class="spot {spot}">
-            <span class="dot"></span>
-          </RadioGroup.Item>
-        {/each}
+    <section class="picos-card" aria-labelledby="{uid}-position">
+      <div class="row">
+        <h3 id="{uid}-position" class="picos-section-title">{t('watermark.position')}</h3>
+        <span class="picos-pill-badge accent">{t(`watermark.position.${settings.position}`)}</span>
       </div>
-      <!-- Tiled is still current after its pattern is dragged, so a click on it centers the pattern again. -->
-      <RadioGroup.Item value="tiled" class="tiled" onclick={() => tool.place('tiled')}>
-        <LayoutGrid {...icon} />
-        {t('watermark.position.tiled')}
-      </RadioGroup.Item>
-    </RadioGroup.Root>
+      <!-- After a drag no spot is current for a single mark; choosing a spot, or Tiled again, undoes it. -->
+      <RadioGroup.Root
+        value={settings.position}
+        onValueChange={(value) => tool.place(value as PickerPosition)}
+        aria-labelledby="{uid}-position"
+        class="positions"
+      >
+        <!-- The image, with a spot at each corner and at its center. -->
+        <div class="frame">
+          {#each SPOTS as spot (spot)}
+            <RadioGroup.Item value={spot} aria-label={t(`watermark.position.${spot}`)} class="spot {spot}">
+              <span class="dot"></span>
+            </RadioGroup.Item>
+          {/each}
+        </div>
+        <!-- Tiled is still current after its pattern is dragged, so a click on it centers the pattern again. -->
+        <RadioGroup.Item value="tiled" class="tiled" onclick={() => tool.place('tiled')}>
+          <LayoutGrid {...icon} />
+          <span>{t('watermark.position.tiled')}</span>
+        </RadioGroup.Item>
+      </RadioGroup.Root>
 
-    <div class="option">{@render slider('size')}</div>
-    {#each placementSettings as setting (setting)}
-      {@render slider(setting)}
-    {/each}
-  </section>
+      {@render slider('size')}
+      {#each placementSettings as setting (setting)}
+        {@render slider(setting)}
+      {/each}
+    </section>
+  </div>
 
   <footer>
     <span class="spacer"></span>
@@ -230,22 +235,22 @@
     display: contents;
   }
 
-  .option {
-    margin-top: var(--space-3);
-  }
-
-  .setting + .setting {
-    margin-top: var(--space-3);
+  .setting {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .name {
     color: var(--text);
-    font: var(--text-body);
+    font: var(--text-footnote);
+    font-weight: 500;
   }
 
-  .value {
-    color: var(--text-secondary);
-    font: var(--text-body);
+  /* Tighter gap so all 5 presets + color wheel stay on one clean row. */
+  .color-row :global(.choice),
+  .color-row :global(.picos-color-presets) {
+    gap: calc(6px * var(--ui-scale));
   }
 
   .file {
@@ -263,28 +268,11 @@
     display: flex;
   }
 
-  .text {
-    box-sizing: border-box;
-    width: 100%;
-    height: var(--control-height);
-    padding: 0 var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--bg);
-    color: var(--text);
-    font: var(--text-body);
-  }
-
-  .text:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-
   .form :global(.positions) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    margin-top: var(--space-2);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: stretch;
+    gap: var(--space-2);
   }
 
   /* A small picture of the image: three rows of three cells, spots in five. */
@@ -292,24 +280,32 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(3, 1fr);
-    width: calc(96px * var(--ui-scale));
-    height: calc(66px * var(--ui-scale));
+    height: calc(68px * var(--ui-scale));
+    padding: calc(4px * var(--ui-scale));
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
-    background: var(--fill-hover);
+    background: var(--surface);
   }
 
   .form :global(.spot) {
     display: grid;
     place-items: center;
+    width: calc(20px * var(--ui-scale));
+    height: calc(20px * var(--ui-scale));
+    margin: auto;
     padding: 0;
     border: 0;
-    border-radius: var(--radius-control);
+    border-radius: 50%;
     background: transparent;
+    transition: background-color var(--duration-fast) var(--ease);
   }
 
   .form :global(.spot:hover) {
     background: var(--fill-hover);
+  }
+
+  .form :global(.spot[data-state='checked']) {
+    background: var(--accent-soft);
   }
 
   .form :global(.spot.topLeft) {
@@ -333,36 +329,50 @@
   }
 
   .dot {
-    width: calc(8px * var(--ui-scale));
-    height: calc(8px * var(--ui-scale));
-    border: 1px solid var(--text-secondary);
+    width: calc(7px * var(--ui-scale));
+    height: calc(7px * var(--ui-scale));
     border-radius: 50%;
+    background: var(--text-tertiary);
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      transform var(--duration-fast) var(--ease);
   }
 
   .form :global(.spot[data-state='checked'] .dot) {
-    border-color: var(--accent);
     background: var(--accent);
+    transform: scale(1.15);
   }
 
   .form :global(.tiled) {
-    display: inline-flex;
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: var(--space-2);
-    height: var(--control-height);
-    padding: 0 var(--space-3);
+    justify-content: center;
+    gap: var(--space-1);
+    min-width: calc(68px * var(--ui-scale));
+    padding: var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text);
-    font: var(--text-body);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font: var(--text-caption);
+    font-weight: 500;
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      border-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease);
   }
 
   .form :global(.tiled:hover:not([data-state='checked'])) {
+    border-color: var(--border-strong);
     background: var(--fill-hover);
+    color: var(--text);
   }
 
   .form :global(.tiled[data-state='checked']) {
-    border-color: var(--accent-text);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--accent-soft);
     color: var(--accent-text);
+    font-weight: 600;
   }
 </style>

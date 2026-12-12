@@ -2,7 +2,9 @@
   import { Search } from '@lucide/svelte';
   import { Command, Dialog } from 'bits-ui';
 
+  import { TOOL_ICONS } from '../../lib/chrome/tool-icons';
   import { t } from '../../lib/i18n/index.svelte';
+  import type { ActionId } from '../../lib/shortcuts';
   import type { PaletteItem } from './types';
 
   interface Props {
@@ -70,6 +72,7 @@
                 <Command.GroupHeading class="palette-heading">{group}</Command.GroupHeading>
                 <Command.GroupItems>
                   {#each entries as item (item.id)}
+                    {@const Icon = TOOL_ICONS[item.id as ActionId]}
                     <Command.Item
                       value={item.id}
                       keywords={[item.label, ...(item.keywords ?? [])]}
@@ -77,6 +80,9 @@
                       onSelect={() => select(item)}
                       class="palette-item"
                     >
+                      {#if Icon}
+                        <span class="palette-icon"><Icon size={15} strokeWidth={1.5} /></span>
+                      {/if}
                       <span class="palette-label">{item.label}</span>
                       {#if item.detail}<span class="palette-detail">{item.detail}</span>{/if}
                       {#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
@@ -170,17 +176,32 @@
     padding: var(--space-3) var(--space-2) var(--space-1);
     color: var(--text-secondary);
     font: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   :global(.palette-item) {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: var(--control-height);
+    min-height: calc(var(--control-height) + 2px);
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-control);
     color: var(--text);
     font: var(--text-body);
+  }
+
+  .palette-icon {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: calc(18px * var(--ui-scale));
+    color: var(--text-secondary);
+  }
+
+  :global(.palette-item[data-selected]) .palette-icon {
+    color: inherit;
   }
 
   :global(.palette-item[data-selected]) {
@@ -212,8 +233,16 @@
 
   kbd {
     margin-left: auto;
-    padding-left: var(--space-3);
+    padding: 2px calc(6px * var(--ui-scale));
+    border: 1px solid var(--border);
+    border-radius: calc(4px * var(--ui-scale));
+    background: var(--surface-well);
     color: var(--text-secondary);
+  }
+
+  :global(.palette-item[data-selected]) kbd {
+    border-color: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.16);
   }
 
   :global(.palette-empty) {

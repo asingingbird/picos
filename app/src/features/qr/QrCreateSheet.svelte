@@ -100,132 +100,138 @@
 {/snippet}
 
 <!-- The QR generator (DESIGN.md §6.6): a code for a link, text, network, contact, email, or number. -->
-<Sheet bind:open title={t('qr.createTitle')} closeLabel={t('qr.close')} width="calc(640px * var(--ui-scale))">
+<Sheet bind:open title={t('qr.createTitle')} closeLabel={t('qr.close')} width="calc(680px * var(--ui-scale))">
   <div class="layout">
     <div class="form">
-      <div class="row">
-        <span id="{uid}-kind">{t('qr.type')}</span>
-        <Select
-          value={content.kind}
-          options={kinds}
-          onValueChange={(value) => (content = blank(value as QrKind))}
-          labelledby="{uid}-kind"
-        />
-      </div>
-
-      {#if content.kind === 'text'}
-        {@const current = content}
-        <label class="field">
-          <span>{t('qr.kind.text')}</span>
-          <textarea class="text" rows="3" value={current.text} oninput={(event) => (content = { ...current, text: event.currentTarget.value })}></textarea>
-        </label>
-      {:else if content.kind === 'url'}
-        {@const current = content}
-        {@render field(t('qr.field.url'), current.url, (url) => (content = { ...current, url }), 'url')}
-      {:else if content.kind === 'wifi'}
-        {@const current = content}
-        {@render field(t('qr.field.ssid'), current.ssid, (ssid) => (content = { ...current, ssid }))}
+      <section class="picos-card">
         <div class="row">
-          <span id="{uid}-security">{t('qr.field.security')}</span>
-          <SegmentedControl
-            value={current.security}
-            options={securities}
-            onValueChange={(value) => (content = { ...current, security: value as typeof current.security })}
-            labelledby="{uid}-security"
-          />
-        </div>
-        {#if current.security !== 'open'}
-          {@render field(t('qr.field.password'), current.password, (password) => (content = { ...current, password }))}
-        {/if}
-        <div class="row">
-          <span id="{uid}-hidden">{t('qr.hidden')}</span>
-          <Switch checked={current.hidden} onCheckedChange={(hidden) => (content = { ...current, hidden })} labelledby="{uid}-hidden" />
-        </div>
-      {:else if content.kind === 'vcard'}
-        {@const current = content}
-        {@render field(t('qr.field.name'), current.name, (name) => (content = { ...current, name }))}
-        {@render field(t('qr.field.phone'), current.phone ?? '', (phone) => (content = { ...current, phone: optional(phone) }), 'tel')}
-        {@render field(t('qr.field.email'), current.email ?? '', (email) => (content = { ...current, email: optional(email) }), 'email')}
-        {@render field(t('qr.field.organization'), current.organization ?? '', (organization) => (content = { ...current, organization: optional(organization) }))}
-        {@render field(t('qr.field.url'), current.url ?? '', (url) => (content = { ...current, url: optional(url) }), 'url')}
-      {:else if content.kind === 'email'}
-        {@const current = content}
-        {@render field(t('qr.field.email'), current.address, (address) => (content = { ...current, address }), 'email')}
-        {@render field(t('qr.field.subject'), current.subject ?? '', (subject) => (content = { ...current, subject: optional(subject) }))}
-        {@render field(t('qr.field.body'), current.body ?? '', (body) => (content = { ...current, body: optional(body) }))}
-      {:else}
-        {@const current = content}
-        {@render field(t('qr.field.phone'), current.number, (number) => (content = { ...current, number }), 'tel')}
-      {/if}
-
-      <h3>{t('qr.style')}</h3>
-      <div class="row">
-        <span id="{uid}-ecc">{t('qr.ecc')}</span>
-        <SegmentedControl value={options.ecc} options={levels} onValueChange={(value) => (ecc = value as QrOptions['ecc'])} labelledby="{uid}-ecc" />
-      </div>
-      <div class="row">
-        <span class="color">
-          <span id="{uid}-dark">{t('qr.dark')}</span>
-          <ColorWell value={dark} labelledby="{uid}-dark" oninput={(color) => (dark = color)} />
-        </span>
-        <span class="color">
-          <span id="{uid}-light">{t('qr.light')}</span>
-          <ColorWell value={light} labelledby="{uid}-light" disabled={transparent} oninput={(color) => (light = color)} />
-        </span>
-      </div>
-      <div class="row">
-        <span id="{uid}-transparent">{t('qr.transparent')}</span>
-        <Switch checked={transparent} onCheckedChange={(value) => (transparent = value)} labelledby="{uid}-transparent" />
-      </div>
-      <div class="row">
-        <label class="field inline">
-          <span>{t('qr.quietZone')}</span>
-          <NumberField value={quietZone} min={0} max={16} label={t('qr.quietZone')} onValueChange={(value) => (quietZone = value)} />
-        </label>
-        <label class="field inline">
-          <span>{t('qr.module')}</span>
-          <NumberField value={moduleSize} min={1} max={64} unit="px" label={t('qr.module')} onValueChange={(value) => (moduleSize = value)} />
-        </label>
-      </div>
-      {#if imageId !== null}
-        <div class="row">
-          <span id="{uid}-logo">{t('qr.logo')}</span>
-          <Switch checked={withLogo} onCheckedChange={(value) => (withLogo = value)} labelledby="{uid}-logo" />
-        </div>
-        {#if withLogo}
-          <div class="row">
-            <span id="{uid}-area">{t('qr.logoArea')}</span>
-            <Slider
-              value={logoArea * 100}
-              min={5}
-              max={20}
-              step={1}
-              onValueChange={(percent) => (logoArea = percent / 100)}
-              labelledby="{uid}-area"
-              valuetext="{Math.round(logoArea * 100)}%"
+          <span id="{uid}-kind" class="row-label">{t('qr.type')}</span>
+          <div class="select-wrap">
+            <Select
+              value={content.kind}
+              options={kinds}
+              onValueChange={(value) => (content = blank(value as QrKind))}
+              labelledby="{uid}-kind"
             />
-            <span class="value tabular">
-              <SliderValue
-                text="{Math.round(logoArea * 100)}%"
-                value={Math.round(logoArea * 100)}
-                min={5}
-                max={20}
-                label={t('qr.logoArea')}
-                onValueChange={(percent) => (logoArea = percent / 100)}
-              />
-            </span>
           </div>
+        </div>
+
+        {#if content.kind === 'text'}
+          {@const current = content}
+          <label class="field">
+            <span>{t('qr.kind.text')}</span>
+            <textarea class="text" rows="3" value={current.text} oninput={(event) => (content = { ...current, text: event.currentTarget.value })}></textarea>
+          </label>
+        {:else if content.kind === 'url'}
+          {@const current = content}
+          {@render field(t('qr.field.url'), current.url, (url) => (content = { ...current, url }), 'url')}
+        {:else if content.kind === 'wifi'}
+          {@const current = content}
+          {@render field(t('qr.field.ssid'), current.ssid, (ssid) => (content = { ...current, ssid }))}
+          <div class="row">
+            <span id="{uid}-security" class="row-label">{t('qr.field.security')}</span>
+            <SegmentedControl
+              value={current.security}
+              options={securities}
+              onValueChange={(value) => (content = { ...current, security: value as typeof current.security })}
+              labelledby="{uid}-security"
+            />
+          </div>
+          {#if current.security !== 'open'}
+            {@render field(t('qr.field.password'), current.password, (password) => (content = { ...current, password }))}
+          {/if}
+          <div class="row">
+            <span id="{uid}-hidden" class="row-label">{t('qr.hidden')}</span>
+            <Switch checked={current.hidden} onCheckedChange={(hidden) => (content = { ...current, hidden })} labelledby="{uid}-hidden" />
+          </div>
+        {:else if content.kind === 'vcard'}
+          {@const current = content}
+          {@render field(t('qr.field.name'), current.name, (name) => (content = { ...current, name }))}
+          {@render field(t('qr.field.phone'), current.phone ?? '', (phone) => (content = { ...current, phone: optional(phone) }), 'tel')}
+          {@render field(t('qr.field.email'), current.email ?? '', (email) => (content = { ...current, email: optional(email) }), 'email')}
+          {@render field(t('qr.field.organization'), current.organization ?? '', (organization) => (content = { ...current, organization: optional(organization) }))}
+          {@render field(t('qr.field.url'), current.url ?? '', (url) => (content = { ...current, url: optional(url) }), 'url')}
+        {:else if content.kind === 'email'}
+          {@const current = content}
+          {@render field(t('qr.field.email'), current.address, (address) => (content = { ...current, address }), 'email')}
+          {@render field(t('qr.field.subject'), current.subject ?? '', (subject) => (content = { ...current, subject: optional(subject) }))}
+          {@render field(t('qr.field.body'), current.body ?? '', (body) => (content = { ...current, body: optional(body) }))}
+        {:else}
+          {@const current = content}
+          {@render field(t('qr.field.phone'), current.number, (number) => (content = { ...current, number }), 'tel')}
         {/if}
-      {/if}
+      </section>
+
+      <section class="picos-card">
+        <h3 class="picos-section-title">{t('qr.style')}</h3>
+        <div class="row">
+          <span id="{uid}-ecc" class="row-label">{t('qr.ecc')}</span>
+          <SegmentedControl value={options.ecc} options={levels} onValueChange={(value) => (ecc = value as QrOptions['ecc'])} labelledby="{uid}-ecc" />
+        </div>
+        <div class="row">
+          <span class="color">
+            <span id="{uid}-dark" class="row-label">{t('qr.dark')}</span>
+            <ColorWell value={dark} labelledby="{uid}-dark" oninput={(color) => (dark = color)} />
+          </span>
+          <span class="color">
+            <span id="{uid}-light" class="row-label">{t('qr.light')}</span>
+            <ColorWell value={light} labelledby="{uid}-light" disabled={transparent} oninput={(color) => (light = color)} />
+          </span>
+        </div>
+        <div class="row">
+          <span id="{uid}-transparent" class="row-label">{t('qr.transparent')}</span>
+          <Switch checked={transparent} onCheckedChange={(value) => (transparent = value)} labelledby="{uid}-transparent" />
+        </div>
+        <div class="pair-grid">
+          <label class="field">
+            <span>{t('qr.quietZone')}</span>
+            <NumberField value={quietZone} min={0} max={16} label={t('qr.quietZone')} onValueChange={(value) => (quietZone = value)} />
+          </label>
+          <label class="field">
+            <span>{t('qr.module')}</span>
+            <NumberField value={moduleSize} min={1} max={64} unit="px" label={t('qr.module')} onValueChange={(value) => (moduleSize = value)} />
+          </label>
+        </div>
+        {#if imageId !== null}
+          <div class="row">
+            <span id="{uid}-logo" class="row-label">{t('qr.logo')}</span>
+            <Switch checked={withLogo} onCheckedChange={(value) => (withLogo = value)} labelledby="{uid}-logo" />
+          </div>
+          {#if withLogo}
+            <div class="row">
+              <span id="{uid}-area" class="row-label">{t('qr.logoArea')}</span>
+              <div class="area-slider">
+                <Slider
+                  value={logoArea * 100}
+                  min={5}
+                  max={20}
+                  step={1}
+                  onValueChange={(percent) => (logoArea = percent / 100)}
+                  labelledby="{uid}-area"
+                  valuetext="{Math.round(logoArea * 100)}%"
+                />
+                <SliderValue
+                  text="{Math.round(logoArea * 100)}%"
+                  value={Math.round(logoArea * 100)}
+                  min={5}
+                  max={20}
+                  label={t('qr.logoArea')}
+                  onValueChange={(percent) => (logoArea = percent / 100)}
+                />
+              </div>
+            </div>
+          {/if}
+        {/if}
+      </section>
     </div>
 
-    <div class="preview">
+    <div class="preview picos-card">
       {#if preview}
         <div class="code" class:transparent>
           <!-- Built by `picos_core::qr::encode_svg` from the fields above. -->
           {@html preview.svg}
         </div>
-        <p class="note tabular">{t('qr.size', { size: preview.width, modules: preview.modules })}</p>
+        <span class="picos-pill-badge tabular">{t('qr.size', { size: preview.width, modules: preview.modules })}</span>
         {#if preview.warn}<p class="note warning">{t('qr.logoWarning')}</p>{/if}
       {:else}
         <p class="note">{t('qr.empty')}</p>
@@ -243,24 +249,54 @@
 <style>
   .layout {
     display: grid;
-    grid-template-columns: 1fr calc(220px * var(--ui-scale));
-    gap: var(--space-5);
+    grid-template-columns: minmax(0, 1fr) calc(230px * var(--ui-scale));
+    align-items: start;
+    gap: var(--space-4);
     min-height: 0;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+  }
+
+  @container picos-sheet (max-width: 620px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
   }
 
   .form {
     display: flex;
     flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .select-wrap {
+    min-width: calc(160px * var(--ui-scale));
+  }
+
+  .row-label {
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 500;
+  }
+
+  .pair-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .area-slider {
+    display: flex;
+    flex: 1;
+    align-items: center;
     gap: var(--space-2);
     min-width: 0;
   }
 
-  h3 {
-    margin: var(--space-3) 0 0;
-    color: var(--text);
-    font: var(--text-headline);
+  .area-slider :global(.picos-slider) {
+    --slider-width: 100%;
+    flex: 1;
   }
 
   .row {
@@ -277,23 +313,12 @@
     flex: none;
   }
 
-  .value {
-    min-width: 3ch;
-    color: var(--text-secondary);
-    text-align: right;
-  }
-
   .field {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
     color: var(--text);
     font: var(--text-footnote);
-  }
-
-  .field.inline {
-    flex-direction: row;
-    align-items: center;
   }
 
   .text {
@@ -309,8 +334,8 @@
   }
 
   .text:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 
   .color {
@@ -320,8 +345,8 @@
   }
 
   .preview {
-    display: flex;
-    flex-direction: column;
+    position: sticky;
+    top: 0;
     align-items: center;
   }
 
@@ -330,17 +355,18 @@
     place-items: center;
     width: 100%;
     aspect-ratio: 1;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
     background: var(--canvas);
   }
 
   .code :global(svg) {
-    width: 90%;
+    width: 88%;
     height: auto;
   }
 
   .code.transparent {
-    background: repeating-conic-gradient(#d1d1d6 0% 25%, #ffffff 0% 50%) 50% / 12px 12px;
+    background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 50% / 12px 12px;
   }
 
   .note {
@@ -358,8 +384,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .status {

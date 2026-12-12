@@ -55,8 +55,13 @@
   :global(.picos-color-well) {
     flex: none;
     padding: 0;
-    border: 1px solid rgba(0, 0, 0, 0.12);
+    border: 1px solid var(--border-strong);
     cursor: pointer;
+    transition: transform var(--duration-fast) var(--ease);
+  }
+
+  :global(.picos-color-well:hover:not(:disabled)) {
+    transform: scale(1.06);
   }
 
   :global(.picos-color-well:disabled) {
@@ -74,8 +79,8 @@
   /* A color wheel, as Apple's apps offer more colors after their presets. */
   :global(.picos-color-well.other) {
     --wheel: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #5ac8fa, #007aff, #af52de, #ff2d55, #ff3b30);
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
+    width: calc(21px * var(--ui-scale));
+    height: calc(21px * var(--ui-scale));
     border-radius: 50%;
     background: var(--wheel);
   }
@@ -86,7 +91,7 @@
       radial-gradient(closest-side, var(--well) 60%, #ffffff 61% 74%, transparent 75%),
       var(--wheel);
     box-shadow:
-      0 0 0 2px var(--swatch-gap, var(--surface)),
+      0 0 0 2px var(--swatch-gap, var(--surface-card)),
       0 0 0 4px var(--accent);
   }
 

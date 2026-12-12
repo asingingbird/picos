@@ -101,7 +101,7 @@
   );
 </script>
 
-<Group>
+<Group title={t('settings.group.app')}>
   <Row id="settings-language" label={t('settings.language')}>
     <div class="language">
       <Select
@@ -146,7 +146,7 @@
   </Row>
 </Group>
 
-<Group>
+<Group title={t('settings.group.capture')}>
   <Row id="settings-tray" label={t(`settings.trayIcon.${platform}`)} detail={t('settings.trayIcon.detail')}>
     <Switch
       checked={settings.value.trayIcon}
@@ -175,7 +175,7 @@
 </Group>
 
 {#if offersOcr}
-  <Group>
+  <Group title={t('settings.group.ai')}>
     <Row id="settings-ocr" label={t('settings.ocr')} detail={ocrDetail}>
       {#if ocrModels.progress}
         <Button onclick={() => ocrModels.cancel()}>{t('ocr.cancel')}</Button>

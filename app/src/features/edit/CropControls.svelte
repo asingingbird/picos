@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowLeft } from '@lucide/svelte';
   import { RadioGroup } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
@@ -41,38 +42,43 @@
 
 <!-- The edit panel while the crop tool is open (DESIGN.md §6.2). -->
 <header>
-  <h2 id={titleId}>{t('edit.crop')}</h2>
+  <div class="crumb">
+    <button type="button" class="crumb-back" aria-label={t('edit.cancel')} onclick={oncancel}>
+      <ArrowLeft size={15} strokeWidth={1.5} />
+    </button>
+    <h2 id={titleId}>{t('edit.crop')}</h2>
+  </div>
+  <Button variant="plain" size="sm" onclick={() => tool.reset()}>{t('edit.reset')}</Button>
 </header>
 
-<section aria-labelledby="{uid}-aspect">
-  <h3 id="{uid}-aspect">{t('edit.aspect')}</h3>
-  <RadioGroup.Root
-    value={tool.preset}
-    onValueChange={(value) => tool.choose(value as PresetId)}
-    orientation="horizontal"
-    aria-labelledby="{uid}-aspect"
-    class="presets"
-  >
-    {#each PRESETS as preset (preset)}
-      <RadioGroup.Item value={preset} class="preset">{presetLabel(preset)}</RadioGroup.Item>
-    {/each}
-  </RadioGroup.Root>
-  {#if tool.preset !== 'free' && tool.preset !== 'square'}
-    <div class="orientation">
+<div class="panel-body">
+  <section class="picos-card" aria-labelledby="{uid}-aspect">
+    <h3 id="{uid}-aspect" class="picos-section-title">{t('edit.aspect')}</h3>
+    <RadioGroup.Root
+      value={tool.preset}
+      onValueChange={(value) => tool.choose(value as PresetId)}
+      orientation="horizontal"
+      aria-labelledby="{uid}-aspect"
+      class="presets"
+    >
+      {#each PRESETS as preset (preset)}
+        <RadioGroup.Item value={preset} class="preset">{presetLabel(preset)}</RadioGroup.Item>
+      {/each}
+    </RadioGroup.Root>
+    {#if tool.preset !== 'free' && tool.preset !== 'square'}
       <SegmentedControl
         value={tool.portrait ? 'portrait' : 'landscape'}
         options={orientations}
         onValueChange={(value) => tool.setPortrait(value === 'portrait')}
         labelledby="{uid}-aspect"
+        fullWidth
       />
-    </div>
-  {/if}
-</section>
+    {/if}
+  </section>
 
-<section aria-labelledby="{uid}-straighten">
-  <div class="row">
-    <h3 id="{uid}-straighten">{t('edit.straighten')}</h3>
-    <span class="value tabular">
+  <section class="picos-card" aria-labelledby="{uid}-straighten">
+    <div class="row">
+      <h3 id="{uid}-straighten" class="picos-section-title">{t('edit.straighten')}</h3>
       <SliderValue
         text={formatDegrees(tool.tenths)}
         value={tool.tenths / 10}
@@ -82,24 +88,35 @@
         label={t('edit.straighten')}
         onValueChange={(degrees) => (tool.tenths = Math.round(degrees * 10))}
       />
-    </span>
+    </div>
+    <div class="slider">
+      <Slider
+        value={tool.tenths / 10}
+        min={-MAX_DEGREES}
+        max={MAX_DEGREES}
+        step={0.1}
+        centerZero
+        onReset={() => (tool.tenths = 0)}
+        onValueChange={(degrees) => (tool.tenths = Math.round(degrees * 10))}
+        labelledby="{uid}-straighten"
+        valuetext={formatDegrees(tool.tenths)}
+      />
+    </div>
+    <div class="ruler tabular" aria-hidden="true">
+      <span>−45°</span>
+      <span>−15°</span>
+      <span>0°</span>
+      <span>+15°</span>
+      <span>+45°</span>
+    </div>
+  </section>
+
+  <div class="result-bar tabular">
+    <span class="result-text">{t('edit.result', { ...tool.outputSize })}</span>
   </div>
-  <div class="slider">
-    <Slider
-      value={tool.tenths / 10}
-      min={-MAX_DEGREES}
-      max={MAX_DEGREES}
-      step={0.1}
-      onValueChange={(degrees) => (tool.tenths = Math.round(degrees * 10))}
-      labelledby="{uid}-straighten"
-      valuetext={formatDegrees(tool.tenths)}
-    />
-  </div>
-  <p class="note tabular">{t('edit.result', { ...tool.outputSize })}</p>
-</section>
+</div>
 
 <footer>
-  <Button onclick={() => tool.reset()}>{t('edit.reset')}</Button>
   <span class="spacer"></span>
   <Button onclick={oncancel}>{t('edit.cancel')}</Button>
   <Button variant="primary" onclick={onapply}>{t('edit.apply')}</Button>
@@ -107,23 +124,33 @@
 
 <style>
   :global(.presets) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: calc(5px * var(--ui-scale));
   }
 
   :global(.presets .preset) {
-    height: calc(var(--control-height) - 4px);
-    padding: 0 var(--space-3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: calc(26px * var(--ui-scale));
+    padding: 0 var(--space-1);
     border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    background: transparent;
+    border-radius: var(--radius-control);
+    background: var(--surface);
     color: var(--text);
-    font: var(--text-footnote);
-    transition: background-color var(--duration-fast) var(--ease);
+    font: var(--text-caption);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      border-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease);
   }
 
   :global(.presets .preset:hover:not([data-state='checked'])) {
+    border-color: var(--border-strong);
     background: var(--fill-hover);
   }
 
@@ -131,21 +158,32 @@
     border-color: var(--accent-fill);
     background: var(--accent-fill);
     color: var(--on-accent);
-  }
-
-  .orientation {
-    display: flex;
-    margin-top: var(--space-3);
+    font-weight: 600;
   }
 
   .slider {
     --slider-width: 100%;
     display: flex;
-    margin-top: var(--space-1);
   }
 
-  .value {
+  .ruler {
+    display: flex;
+    justify-content: space-between;
+    margin-top: calc(-4px * var(--ui-scale));
+    color: var(--text-tertiary);
+    font: var(--text-caption);
+  }
+
+  .result-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(7px * var(--ui-scale)) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface-card);
     color: var(--text-secondary);
-    font: var(--text-body);
+    font: var(--text-footnote);
+    font-weight: 500;
   }
 </style>

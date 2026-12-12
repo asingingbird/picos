@@ -209,9 +209,10 @@
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.7);
+    padding: 2px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: var(--radius-pill);
+    background: rgba(18, 18, 22, 0.78);
     color: #ffffff;
     font: var(--text-caption);
     white-space: nowrap;
@@ -229,12 +230,16 @@
     top: 24px;
     left: 50%;
     margin: 0;
-    padding: 8px 14px;
+    padding: 8px 16px;
     transform: translateX(-50%);
-    border-radius: var(--radius-popover);
-    background: rgba(0, 0, 0, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--radius-pill);
+    background: rgba(18, 18, 22, 0.8);
+    box-shadow: var(--shadow-floating);
     color: #ffffff;
-    font: var(--text-body);
+    font: var(--text-footnote);
+    font-weight: 500;
+    white-space: nowrap;
     pointer-events: none;
   }
 </style>

@@ -117,8 +117,8 @@
       <p class="note">{t('scrub.unsupported', { format: image.info.format.toUpperCase() })}</p>
     {:else}
       {#if rows.length > 0}
-        <section aria-labelledby="{uid}-holds">
-          <h3 id="{uid}-holds">{t('scrub.holds')}</h3>
+        <section class="picos-card" aria-labelledby="{uid}-holds">
+          <h3 id="{uid}-holds" class="picos-section-title">{t('scrub.holds')}</h3>
           <dl class="rows">
             {#each rows as row (row.id)}
               <div class="row" class:location={row.location}>
@@ -127,8 +127,10 @@
                   {row.label}
                 </dt>
                 <dd class="value" title={row.value ?? undefined}>{row.value ?? ''}</dd>
-                <dd class="status" class:kept={!row.removed}>
-                  {row.removed ? t('scrub.removed') : t('scrub.kept')}
+                <dd class="status">
+                  <span class="picos-pill-badge" class:warning={row.removed} class:success={!row.removed}>
+                    {row.removed ? t('scrub.removed') : t('scrub.kept')}
+                  </span>
                 </dd>
               </div>
             {/each}
@@ -139,7 +141,7 @@
         <p class="note">{t('scrub.nothing')}</p>
       {/if}
       {#if report.colorProfile || report.orientation !== null}
-        <section class="keep">
+        <section class="keep picos-card">
           <div class="field">
             <div class="text">
               <span class="label" id="{uid}-profile">{t('scrub.keepProfile')}</span>
@@ -153,6 +155,7 @@
               describedby="{uid}-profile-detail"
             />
           </div>
+          <div class="divider"></div>
           <div class="field">
             <div class="text">
               <span class="label" id="{uid}-orientation">{t('scrub.keepOrientation')}</span>
@@ -173,7 +176,7 @@
 
   <footer>
     {#if removable}
-      <Button disabled={busy} onclick={() => (confirming = true)}>{t('scrub.removeOriginal')}</Button>
+      <Button variant="destructive" disabled={busy} onclick={() => (confirming = true)}>{t('scrub.removeOriginal')}</Button>
       <span class="spacer"></span>
       <Button onclick={() => (open = false)}>{t('scrub.cancel')}</Button>
       <Button variant="primary" disabled={busy} onclick={() => void saveCopy()}>{t('scrub.saveCopy')}</Button>
@@ -198,10 +201,15 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: var(--space-3);
     min-height: 0;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+  }
+
+  .divider {
+    height: 1px;
+    background: var(--border-subtle);
   }
 
   /* Focused only so the sheet starts with nothing selected. */
@@ -267,11 +275,8 @@
   }
 
   .status {
-    color: var(--text-secondary);
-  }
-
-  .status.kept {
-    color: var(--success-text);
+    display: flex;
+    justify-content: flex-end;
   }
 
   .note {
@@ -281,11 +286,7 @@
   }
 
   .keep {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
+    gap: var(--space-2);
   }
 
   .field {
@@ -314,10 +315,12 @@
 
   footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .spacer {

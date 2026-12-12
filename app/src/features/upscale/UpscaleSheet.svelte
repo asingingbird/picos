@@ -121,32 +121,40 @@
 <!-- AI upscale (DESIGN.md §6.8): a new, larger PNG beside the original, never an edit step. -->
 <Sheet bind:open title={t('upscale.title')} closeLabel={t('upscale.close')} width="calc(460px * var(--ui-scale))">
   <div class="body">
-    <div class="row">
-      <span id="{uid}-model">{t('upscale.model')}</span>
-      <SegmentedControl
-        value={model}
-        options={models}
-        onValueChange={(value) => (model = value as UpscaleModel)}
-        labelledby="{uid}-model"
-      />
+    <div class="picos-card">
+      <div class="row">
+        <span id="{uid}-model" class="label">{t('upscale.model')}</span>
+        <SegmentedControl
+          value={model}
+          options={models}
+          onValueChange={(value) => (model = value as UpscaleModel)}
+          labelledby="{uid}-model"
+        />
+      </div>
+      <p class="note">{t(`upscale.model.${model}.detail`)}</p>
+      <div class="divider"></div>
+      <div class="row">
+        <span id="{uid}-scale" class="label">{t('upscale.scale')}</span>
+        <SegmentedControl
+          value={String(scale)}
+          options={scales}
+          onValueChange={(value) => (scale = Number(value) as UpscaleScale)}
+          labelledby="{uid}-scale"
+        />
+      </div>
+      {#if target}
+        <div class="result-pill tabular">
+          {t('upscale.size', { width: target.width, height: target.height })}
+        </div>
+      {:else}
+        <p class="note failure" role="alert">{t('upscale.tooLarge')}</p>
+      {/if}
     </div>
-    <p class="note">{t(`upscale.model.${model}.detail`)}</p>
-    <div class="row">
-      <span id="{uid}-scale">{t('upscale.scale')}</span>
-      <SegmentedControl
-        value={String(scale)}
-        options={scales}
-        onValueChange={(value) => (scale = Number(value) as UpscaleScale)}
-        labelledby="{uid}-scale"
-      />
-    </div>
-    {#if target}
-      <p class="note tabular">{t('upscale.size', { width: target.width, height: target.height })}</p>
-    {:else}
-      <p class="note failure" role="alert">{t('upscale.tooLarge')}</p>
-    {/if}
+
     {#if missing}
-      <p class="note">{t('upscale.downloadNote', { size: size(upscaleModels.remaining(model)) })}</p>
+      <div class="picos-callout accent">
+        <span>{t('upscale.downloadNote', { size: size(upscaleModels.remaining(model)) })}</span>
+      </div>
     {/if}
     {#if failure}
       <p class="note failure" role="alert">{t(failureMessage(failure))}</p>
@@ -156,14 +164,14 @@
   <footer>
     {#if progress}
       <div
-        class="track"
+        class="picos-progress track"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(progress.share * 100)}
         aria-valuetext={progress.text}
       >
-        <div class="fill" style:width="{progress.share * 100}%"></div>
+        <div class="picos-progress-fill" style:width="{progress.share * 100}%"></div>
       </div>
       <span class="status tabular" role="status">{progress.text}</span>
       <span class="spacer"></span>
@@ -184,7 +192,15 @@
 
 <style>
   .body {
-    padding: 0 var(--space-5) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+  }
+
+  .divider {
+    height: 1px;
+    background: var(--border-subtle);
   }
 
   .row {
@@ -192,17 +208,29 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    margin-top: var(--space-3);
-    color: var(--text);
-    font: var(--text-footnote);
   }
 
-  .row:first-child {
-    margin-top: 0;
+  .label {
+    color: var(--text);
+    font: var(--text-body);
+    font-weight: 500;
+  }
+
+  .result-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(7px * var(--ui-scale)) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 500;
   }
 
   .note {
-    margin: var(--space-1) 0 0;
+    margin: 0;
     color: var(--text-secondary);
     font: var(--text-footnote);
   }
@@ -215,23 +243,14 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .track {
     flex: none;
-    width: calc(140px * var(--ui-scale));
-    height: 4px;
-    overflow: hidden;
-    border-radius: var(--radius-pill);
-    background: var(--fill-pressed);
-  }
-
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--duration-medium) var(--ease);
+    width: calc(150px * var(--ui-scale));
   }
 
   .status {

@@ -83,23 +83,29 @@
   :global(.picos-color-preset) {
     display: grid;
     place-items: center;
-    width: calc(20px * var(--ui-scale));
-    height: calc(20px * var(--ui-scale));
+    width: calc(21px * var(--ui-scale));
+    height: calc(21px * var(--ui-scale));
     padding: 0;
-    border: 1px solid rgba(0, 0, 0, 0.12);
+    border: 1px solid var(--border-strong);
     border-radius: 50%;
     background: var(--swatch);
     color: var(--on-swatch);
+    transition: transform var(--duration-fast) var(--ease);
   }
 
-  /* Transparency as a checkerboard. */
+  :global(.picos-color-preset:hover) {
+    transform: scale(1.08);
+  }
+
+  /* Dark-mode-safe transparency checkerboard. */
   :global(.picos-color-preset[data-transparent]) {
-    background: repeating-conic-gradient(#d1d1d6 0% 25%, #ffffff 0% 50%) 50% / 10px 10px;
+    background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 50% / 10px 10px;
   }
 
   :global(.picos-color-preset[data-state='checked']) {
+    border-color: transparent;
     box-shadow:
-      0 0 0 2px var(--swatch-gap, var(--surface)),
+      0 0 0 2px var(--swatch-gap, var(--surface-card)),
       0 0 0 4px var(--accent);
   }
 

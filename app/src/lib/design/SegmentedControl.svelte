@@ -12,9 +12,11 @@
     onValueChange?: (value: string) => void;
     /** The ID of the element that names the control. */
     labelledby?: string;
+    /** Stretch across the container width with equal-share segments. */
+    fullWidth?: boolean;
   }
 
-  let { value = $bindable(), options, onValueChange, labelledby }: Props = $props();
+  let { value = $bindable(), options, onValueChange, labelledby, fullWidth = false }: Props = $props();
 </script>
 
 <!-- One choice of a few, so it is a radio group (arrow keys move the choice). -->
@@ -23,7 +25,7 @@
   {onValueChange}
   orientation="horizontal"
   aria-labelledby={labelledby}
-  class="picos-segmented"
+  class={fullWidth ? 'picos-segmented full-width' : 'picos-segmented'}
 >
   {#each options as option (option.value)}
     <RadioGroup.Item value={option.value} class="picos-segment">{option.label}</RadioGroup.Item>
@@ -31,38 +33,59 @@
 </RadioGroup.Root>
 
 <style>
-  /* Equal columns as wide as the widest label. */
+  /* Soft recessed well with non-overlapping flex segments (Option A). */
   :global(.picos-segmented) {
-    display: inline-grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
+    display: inline-flex;
+    align-items: center;
     flex-shrink: 0;
     gap: 2px;
-    padding: 2px;
+    padding: 3px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
-    background: var(--fill-hover);
+    background: var(--surface-well);
+  }
+
+  :global(.picos-segmented.full-width) {
+    display: flex;
+    width: 100%;
   }
 
   :global(.picos-segment) {
-    min-width: calc(var(--control-height) * 1.6);
-    height: calc(var(--control-height) - 4px);
-    padding: 0 var(--space-3);
-    border: 1px solid transparent;
+    display: inline-flex;
+    flex: 1 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    height: calc(var(--control-height) - 6px);
+    padding: 0 calc(10px * var(--ui-scale));
+    border: 0;
     border-radius: calc(var(--radius-control) - 2px);
     background: transparent;
-    color: var(--text);
-    font: var(--text-body);
+    color: var(--text-secondary);
+    font: var(--text-footnote);
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
-    transition: background-color var(--duration-fast) var(--ease);
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease),
+      box-shadow var(--duration-fast) var(--ease);
+  }
+
+  :global(.picos-segmented.full-width .picos-segment) {
+    flex: 1 1 0;
+    min-width: max-content;
+    padding: 0 var(--space-2);
   }
 
   :global(.picos-segment:hover:not([data-state='checked'])) {
-    background: var(--fill-hover);
+    color: var(--text);
   }
 
-  /* The outline marks the chosen segment at 3:1 (WCAG 1.4.11); the raised fill alone would not. */
   :global(.picos-segment[data-state='checked']) {
-    border-color: var(--border-control);
     background: var(--surface-raised);
+    box-shadow: var(--shadow-pill);
+    color: var(--text);
+    font-weight: 600;
   }
 </style>

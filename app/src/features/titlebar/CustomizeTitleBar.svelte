@@ -356,7 +356,7 @@
     gap: var(--space-3);
     min-height: 0;
     overflow: hidden;
-    padding: 0 var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-5);
     user-select: none;
   }
 
@@ -507,7 +507,8 @@
     height: calc(36px * var(--ui-scale));
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
-    background: var(--surface);
+    background: var(--surface-card);
+    box-shadow: var(--shadow-pill);
   }
 
   .shelf-label {
@@ -549,8 +550,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg);
   }
 
   .spacer {

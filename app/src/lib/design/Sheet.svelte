@@ -8,6 +8,10 @@
   interface Props {
     open: boolean;
     title: string;
+    /** Optional short subtitle shown below the title. */
+    subtitle?: string;
+    /** Optional inline badge or control beside the title. */
+    headerExtra?: Snippet;
     /** Accessible name of the close button. */
     closeLabel: string;
     /** CSS width; the sheet never grows past the window. */
@@ -22,6 +26,8 @@
   let {
     open = $bindable(),
     title,
+    subtitle,
+    headerExtra,
     closeLabel,
     width = 'calc(520px * var(--ui-scale))',
     height,
@@ -57,7 +63,13 @@
     <Dialog.Overlay class="picos-sheet-overlay" />
     <Dialog.Content class="picos-sheet" style={size} bind:ref={content} onOpenAutoFocus={autofocus}>
       <div class="header">
-        <Dialog.Title level={2} class="picos-sheet-title">{title}</Dialog.Title>
+        <div class="title-block">
+          <div class="title-row">
+            <Dialog.Title level={2} class="picos-sheet-title">{title}</Dialog.Title>
+            {#if headerExtra}{@render headerExtra()}{/if}
+          </div>
+          {#if subtitle}<p class="subtitle">{subtitle}</p>{/if}
+        </div>
         <span class="close">
           <IconButton label={closeLabel} onclick={() => (open = false)}>
             <X size={16} strokeWidth={1.5} />
@@ -85,13 +97,15 @@
     z-index: 51;
     display: flex;
     flex-direction: column;
+    container-type: inline-size;
+    container-name: picos-sheet;
     width: min(var(--sheet-width), 100vw - 2 * var(--sheet-margin));
     height: var(--sheet-height, auto);
     max-height: calc(100vh - var(--titlebar-height) - 2 * var(--sheet-margin));
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-sheet);
-    background: var(--bg);
+    background: var(--surface);
     box-shadow: var(--shadow-modal);
     transform: translateX(-50%);
     outline: none;
@@ -115,24 +129,48 @@
   }
 
   .header {
-    position: relative;
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    justify-content: center;
-    padding: var(--space-4) calc(var(--control-height) + 2 * var(--space-3)) var(--space-2);
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: calc(14px * var(--ui-scale)) var(--space-5);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg);
+  }
+
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   :global(.picos-sheet-title) {
-    font: var(--text-title3);
-    text-align: center;
+    margin: 0;
+    overflow: hidden;
+    font: var(--text-callout);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--text-secondary);
+    font: var(--text-footnote);
   }
 
   .close {
-    position: absolute;
-    top: var(--space-3);
-    right: var(--space-3);
     display: flex;
+    flex-shrink: 0;
   }
 
   @keyframes picos-fade-in {

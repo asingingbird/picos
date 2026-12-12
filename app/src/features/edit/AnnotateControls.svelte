@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowLeft,
     Circle,
     EyeOff,
     Hash,
@@ -10,6 +11,8 @@
     Pencil,
     Redo2,
     Square,
+    Trash2,
+    TriangleAlert,
     Type,
     Undo2,
     ZoomIn,
@@ -122,7 +125,12 @@
 <!-- The edit panel while the annotate tool is open (DESIGN.md §6.4): what
      to draw, how it looks, and the way out. -->
 <header>
-  <h2 id={titleId}>{t('annotate.title')}</h2>
+  <div class="crumb">
+    <button type="button" class="crumb-back" aria-label={t('edit.cancel')} onclick={oncancel}>
+      <ArrowLeft size={15} strokeWidth={1.5} />
+    </button>
+    <h2 id={titleId}>{t('annotate.title')}</h2>
+  </div>
   <div class="tools">
     <IconButton
       label={t('action.undo')}
@@ -143,92 +151,106 @@
   </div>
 </header>
 
-<section aria-labelledby="{uid}-kinds">
-  <h3 id="{uid}-kinds">{t('edit.tools')}</h3>
-  <div class="kinds" role="group" aria-labelledby="{uid}-kinds">
-    {#each KINDS as entry (entry.kind)}
-      {@const Icon = ICONS[entry.kind]}
-      <IconButton
-        label={t(`annotate.kind.${entry.kind}`)}
-        shortcut={entry.key}
-        pressed={tool.kind === entry.kind}
-        tooltipSide="top"
-        onclick={() => tool.choose(entry.kind)}
-      >
-        <Icon {...icon} />
-      </IconButton>
-    {/each}
-  </div>
-</section>
-
-<section aria-labelledby="{uid}-style">
-  <h3 id="{uid}-style">{t('annotate.style')}</h3>
-  {#if kind === 'select'}
-    <p class="note">{t('annotate.selectHint')}</p>
-  {/if}
-
-  {#if hasColor}
-    <ColorChoice
-      value={tool.color}
-      presets={colors}
-      label={t('annotate.color')}
-      onchange={(color, live) => tool.setStyle({ color }, live)}
-    />
-  {/if}
-
-  {#if hasWidth}
-    {@render slider(
-      t('annotate.width'),
-      'width',
-      tool.shownWidth,
-      tool.widths,
-      widthText,
-      (width, live) => tool.setStyle({ width }, live),
-      widthFactor,
-    )}
-  {/if}
-
-  {#if kind === 'magnifier'}
-    {@render slider(t('annotate.zoom'), 'zoom', tool.shownZoom, MAGNIFIER_ZOOMS, zoomText, (zoom, live) =>
-      tool.setStyle({ zoom }, live),
-    )}
-  {/if}
-
-  {#if hasTextSize}
-    {@render slider(t('annotate.size'), 'size', tool.shownTextSize, tool.textSizes, textSizeText, (textSize, live) =>
-      tool.setStyle({ textSize }, live),
-    )}
-  {/if}
-
-  {#if hasFill}
-    <div class="row option">
-      <span id="{uid}-fill">{t('annotate.fill')}</span>
-      <Switch
-        checked={tool.fill}
-        onCheckedChange={(fill) => tool.setStyle({ fill })}
-        labelledby="{uid}-fill"
-      />
+<div class="panel-body">
+  <section class="picos-card" aria-labelledby="{uid}-kinds">
+    <div class="row">
+      <h3 id="{uid}-kinds" class="picos-section-title">{t('edit.tools')}</h3>
+      <span class="picos-pill-badge accent">{t(`annotate.kind.${tool.kind}`)}</span>
     </div>
-  {/if}
+    <div class="kinds" role="group" aria-labelledby="{uid}-kinds">
+      {#each KINDS as entry (entry.kind)}
+        {@const Icon = ICONS[entry.kind]}
+        <IconButton
+          label={t(`annotate.kind.${entry.kind}`)}
+          shortcut={entry.key}
+          pressed={tool.kind === entry.kind}
+          tooltipSide="top"
+          onclick={() => tool.choose(entry.kind)}
+        >
+          <Icon {...icon} />
+        </IconButton>
+      {/each}
+    </div>
+  </section>
 
-  {#if kind === 'redact'}
-    <div class="option">
+  <section class="picos-card" aria-labelledby="{uid}-style">
+    <h3 id="{uid}-style" class="picos-section-title">{t('annotate.style')}</h3>
+    {#if kind === 'select'}
+      <p class="note">{t('annotate.selectHint')}</p>
+    {/if}
+
+    {#if hasColor}
+      <ColorChoice
+        value={tool.color}
+        presets={colors}
+        label={t('annotate.color')}
+        onchange={(color, live) => tool.setStyle({ color }, live)}
+      />
+    {/if}
+
+    {#if hasWidth}
+      {@render slider(
+        t('annotate.width'),
+        'width',
+        tool.shownWidth,
+        tool.widths,
+        widthText,
+        (width, live) => tool.setStyle({ width }, live),
+        widthFactor,
+      )}
+    {/if}
+
+    {#if kind === 'magnifier'}
+      {@render slider(t('annotate.zoom'), 'zoom', tool.shownZoom, MAGNIFIER_ZOOMS, zoomText, (zoom, live) =>
+        tool.setStyle({ zoom }, live),
+      )}
+    {/if}
+
+    {#if hasTextSize}
+      {@render slider(t('annotate.size'), 'size', tool.shownTextSize, tool.textSizes, textSizeText, (textSize, live) =>
+        tool.setStyle({ textSize }, live),
+      )}
+    {/if}
+
+    {#if hasFill}
+      <div class="row">
+        <span id="{uid}-fill" class="field-label">{t('annotate.fill')}</span>
+        <Switch
+          checked={tool.fill}
+          onCheckedChange={(fill) => tool.setStyle({ fill })}
+          labelledby="{uid}-fill"
+        />
+      </div>
+    {/if}
+
+    {#if kind === 'redact'}
       <SegmentedControl
         value={tool.redactMode}
         options={modes}
         onValueChange={(value) => tool.setStyle({ redactMode: value as RedactMode })}
         labelledby="{uid}-style"
+        fullWidth
       />
-    </div>
-    <p class="note">{t(tool.redactMode === 'solid' ? 'annotate.redact.solidNote' : 'annotate.redact.warning')}</p>
-  {/if}
+      {#if tool.redactMode === 'solid'}
+        <p class="note">{t('annotate.redact.solidNote')}</p>
+      {:else}
+        <div class="picos-callout warning">
+          <TriangleAlert size={15} strokeWidth={1.5} />
+          <span>{t('annotate.redact.warning')}</span>
+        </div>
+      {/if}
+    {/if}
 
-  {#if tool.selected !== null}
-    <div class="option">
-      <Button onclick={() => tool.selected !== null && tool.remove(tool.selected)}>{t('annotate.delete')}</Button>
-    </div>
-  {/if}
-</section>
+    {#if tool.selected !== null}
+      <div class="delete-row">
+        <Button variant="destructive" size="sm" onclick={() => tool.selected !== null && tool.remove(tool.selected)}>
+          <Trash2 size={14} strokeWidth={1.5} />
+          {t('annotate.delete')}
+        </Button>
+      </div>
+    {/if}
+  </section>
+</div>
 
 <footer>
   <span class="spacer"></span>
@@ -239,26 +261,51 @@
 <style>
   .kinds {
     display: grid;
-    grid-template-columns: repeat(6, max-content);
-    gap: var(--space-1);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: calc(5px * var(--ui-scale));
+  }
+
+  .kinds :global(.icon-button) {
+    width: 100%;
+    height: calc(32px * var(--ui-scale));
+    border: 1px solid var(--border-subtle);
+    background: var(--surface);
+  }
+
+  .kinds :global(.icon-button:hover:not(:disabled)) {
+    border-color: var(--border-strong);
+  }
+
+  .kinds :global(.icon-button.pressed) {
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+    background: var(--accent-soft);
   }
 
   .option {
-    margin-top: var(--space-3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  .row.option span,
-  .option .row span {
+  .field-label,
+  .option .row span:first-child {
     color: var(--text);
     font: var(--text-footnote);
-  }
-
-  .option .row .value {
-    color: var(--text-secondary);
+    font-weight: 500;
   }
 
   .slider {
     --slider-width: 100%;
     display: flex;
+  }
+
+  .delete-row {
+    display: flex;
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .delete-row :global(.button) {
+    flex: 1;
   }
 </style>
