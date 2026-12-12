@@ -10,9 +10,7 @@
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import type { Language, UpscaleModel } from '../../lib/ipc/api';
   import { offersOcr, offersUpscale, platform } from '../../lib/platform';
-  import { settings } from '../../lib/settings.svelte';
-  import { bindings, chordLabel } from '../../lib/shortcuts';
-  import { screenshotShortcut } from '../capture/screenshot-shortcut.svelte';
+  import { DEFAULT_SETTINGS, settings } from '../../lib/settings.svelte';
   import { formatFileSize } from '../inspector/format';
   import { failureMessage, ocrModels } from '../ocr/ocr-models.svelte';
   import { UPSCALE_MODELS } from '../upscale/upscale';
@@ -74,23 +72,6 @@
     ),
   );
 
-  /** Take Screenshot's chord, which the system-wide shortcut uses. */
-  const screenshotChord = $derived(bindings('screenshot', settings.value.shortcuts)[0]);
-  /** Wayland gives apps no shortcuts that work in other apps. */
-  const globalUnavailable = $derived(screenshotShortcut.status === 'unavailable');
-  /** What the system-wide shortcut's row says: what it does, or why it does not. */
-  const globalDetail = $derived.by(() => {
-    if (globalUnavailable) return t('settings.globalScreenshot.unavailable');
-    if (!screenshotChord) return t('settings.globalScreenshot.none');
-    const shortcut = chordLabel(screenshotChord);
-    if (settings.value.globalScreenshotShortcut && screenshotShortcut.status === 'taken') {
-      return t('settings.globalScreenshot.taken', { shortcut });
-    }
-    if (settings.value.globalScreenshotShortcut && screenshotShortcut.status === 'unsuitable') {
-      return t('settings.globalScreenshot.unsuitable', { shortcut });
-    }
-    return t('settings.globalScreenshot.detail', { shortcut });
-  });
 
   /** The screenshot delays offered, in seconds; 0 is none. */
   const delays = $derived(
@@ -126,6 +107,7 @@
   <Row id="settings-slideshow" label={t('settings.slideshow')} detail={t('settings.slideshow.detail')}>
     <Slider
       value={stop}
+      onReset={() => settings.update({ slideshowSeconds: DEFAULT_SETTINGS.slideshowSeconds })}
       onValueChange={(index) => settings.update({ slideshowSeconds: SLIDESHOW_STEPS[index]! })}
       min={0}
       max={SLIDESHOW_STEPS.length - 1}
@@ -155,15 +137,6 @@
       describedby="settings-tray-detail"
     />
   </Row>
-  <Row id="settings-global-screenshot" label={t('settings.globalScreenshot')} detail={globalDetail}>
-    <Switch
-      checked={settings.value.globalScreenshotShortcut && !globalUnavailable}
-      disabled={globalUnavailable}
-      onCheckedChange={(globalScreenshotShortcut) => settings.update({ globalScreenshotShortcut })}
-      labelledby="settings-global-screenshot"
-      describedby="settings-global-screenshot-detail"
-    />
-  </Row>
   <Row id="settings-screenshot-delay" label={t('settings.screenshotDelay')} detail={t('settings.screenshotDelay.detail')}>
     <SegmentedControl
       value={String(settings.value.screenshotDelay)}
@@ -174,50 +147,63 @@
   </Row>
 </Group>
 
-{#if offersOcr}
+{#if offersOcr || offersUpscale}
   <Group title={t('settings.group.ai')}>
-    <Row id="settings-ocr" label={t('settings.ocr')} detail={ocrDetail}>
-      {#if ocrModels.progress}
-        <Button onclick={() => ocrModels.cancel()}>{t('ocr.cancel')}</Button>
-      {:else if ocrModels.installed}
-        <Button disabled={ocrModels.deleting} onclick={() => void ocrModels.remove()}>
-          {t('settings.ocr.delete')}
-        </Button>
-      {:else}
-        <Button disabled={ocrModels.status === null} onclick={() => void ocrModels.download()}>
-          {t('settings.ocr.download')}
-        </Button>
-      {/if}
-    </Row>
-  </Group>
-{/if}
-
-{#if offersUpscale}
-  <Group>
-    {#each UPSCALE_MODELS as model (model)}
-      <Row id="settings-upscale-{model}" label={t(`upscale.settings.${model}`)} detail={upscaleDetail(model)}>
-        {#if upscaleModels.downloading?.model === model}
-          <Button onclick={() => upscaleModels.cancel()}>{t('upscale.cancel')}</Button>
-        {:else if upscaleModels.installed(model)}
-          <Button disabled={upscaleModels.deleting !== null} onclick={() => void upscaleModels.remove(model)}>
-            {t('upscale.settings.delete')}
-          </Button>
-        {:else}
-          <Button
-            disabled={upscaleModels.statuses.length === 0 || upscaleModels.downloading !== null}
-            onclick={() => void upscaleModels.download(model)}
-          >
-            {t('upscale.settings.download')}
-          </Button>
-        {/if}
+    {#if offersOcr}
+      <Row id="settings-ocr" label={t('settings.ocr')} detail={ocrDetail}>
+        <div class="ai-action">
+          {#if ocrModels.progress}
+            <Button onclick={() => ocrModels.cancel()}>{t('ocr.cancel')}</Button>
+          {:else if ocrModels.installed}
+            <Button disabled={ocrModels.deleting} onclick={() => void ocrModels.remove()}>
+              {t('settings.ocr.delete')}
+            </Button>
+          {:else}
+            <Button disabled={ocrModels.status === null} onclick={() => void ocrModels.download()}>
+              {t('settings.ocr.download')}
+            </Button>
+          {/if}
+        </div>
       </Row>
-    {/each}
+    {/if}
+    {#if offersUpscale}
+      {#each UPSCALE_MODELS as model (model)}
+        <Row id="settings-upscale-{model}" label={t(`upscale.settings.${model}`)} detail={upscaleDetail(model)}>
+          <div class="ai-action">
+            {#if upscaleModels.downloading?.model === model}
+              <Button onclick={() => upscaleModels.cancel()}>{t('upscale.cancel')}</Button>
+            {:else if upscaleModels.installed(model)}
+              <Button disabled={upscaleModels.deleting !== null} onclick={() => void upscaleModels.remove(model)}>
+                {t('upscale.settings.delete')}
+              </Button>
+            {:else}
+              <Button
+                disabled={upscaleModels.statuses.length === 0 || upscaleModels.downloading !== null}
+                onclick={() => void upscaleModels.download(model)}
+              >
+                {t('upscale.settings.download')}
+              </Button>
+            {/if}
+          </div>
+        </Row>
+      {/each}
+    {/if}
   </Group>
 {/if}
 
 <style>
   .language {
     width: calc(160px * var(--ui-scale));
+  }
+
+  .ai-action {
+    display: flex;
+    justify-content: flex-end;
+    min-width: calc(96px * var(--ui-scale));
+  }
+
+  .ai-action :global(button) {
+    width: 100%;
   }
 
   .value {

@@ -48,3 +48,28 @@ pub async fn watermark_area(
     })
     .await?
 }
+
+/// Pre-renders just the mark of `watermark` into a small transparent PNG stamp
+/// for silky 60 fps interactive dragging in lockstep with its box.
+#[tauri::command]
+pub async fn watermark_stamp(
+    watermark: Watermark,
+    width: u32,
+    height: u32,
+) -> Result<picos_core::watermark::Stamp, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(picos_core::watermark::preview_stamp(
+            &watermark,
+            (width, height),
+        )?)
+    })
+    .await?
+}
+
+/// Lists Inter and readable installed system font families for text tools.
+#[tauri::command]
+pub async fn list_fonts() -> Result<Vec<String>, CommandError> {
+    tauri::async_runtime::spawn_blocking(picos_core::annotate::font_families)
+        .await
+        .map_err(Into::into)
+}

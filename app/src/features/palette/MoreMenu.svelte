@@ -93,8 +93,9 @@
     min-width: 220px;
     max-height: var(--bits-dropdown-menu-content-available-height);
     overflow-y: auto;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
-    padding: var(--space-1);
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
     border: 1px solid var(--border);
     border-radius: var(--radius-popover);
     background: var(--surface-raised);

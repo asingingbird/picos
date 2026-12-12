@@ -36,8 +36,96 @@
   let moving = $state(false);
   /** The last press moved the mark, so it is no click toward the viewer's double-click zoom. */
   let dragged = false;
+  let tileCanvas = $state<HTMLCanvasElement>();
+  let stampImage = $state<HTMLImageElement | null>(null);
 
   const tiled = $derived(tool.settings.position === 'tiled');
+
+  // Keep a decoded HTMLImageElement of the transparent stamp ready for 60 fps tiled dragging.
+  $effect(() => {
+    const url = tool.stamp?.dataUrl;
+    if (!url) {
+      stampImage = null;
+      return;
+    }
+    let live = true;
+    const img = new Image();
+    img.onload = () => {
+      if (live) stampImage = img;
+    };
+    img.src = url;
+    return () => {
+      live = false;
+    };
+  });
+
+  /** Exact CSS pixel placement of the single transparent stamp inside `.grab` so box and mark move as one. */
+  const singleStamp = $derived.by(() => {
+    if (tiled || !tool.dragging || !tool.stamp || !box) return null;
+    const area = tool.area;
+    if (!area) return null;
+    const { position, x, y } = tool.settings;
+    const cx = position === 'free' ? x / 1000 : area.x + area.width / 2;
+    const cy = position === 'free' ? y / 1000 : area.y + area.height / 2;
+    const { inkWidth, inkHeight, padLeft, padTop, padRight, padBottom } = tool.stamp;
+    const rect = onScreen({
+      x: cx - inkWidth / 2 - padLeft,
+      y: cy - inkHeight / 2 - padTop,
+      width: inkWidth + padLeft + padRight,
+      height: inkHeight + padTop + padBottom,
+    });
+    return {
+      left: rect.left - box.left,
+      top: rect.top - box.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  });
+
+  // Paint tiled stamp at 60 fps while dragging a tiled watermark.
+  $effect(() => {
+    if (!tiled || !tool.dragging || !tileCanvas || !stampImage || !tool.stamp || !box) return;
+    const dpr = window.devicePixelRatio || 1;
+    const bw = Math.max(1, Math.round(box.width * dpr));
+    const bh = Math.max(1, Math.round(box.height * dpr));
+    if (tileCanvas.width !== bw || tileCanvas.height !== bh) {
+      tileCanvas.width = bw;
+      tileCanvas.height = bh;
+    }
+    const ctx = tileCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, box.width, box.height);
+    const { angle, spacing, offsetX, offsetY } = tool.settings;
+    const { inkWidth, inkHeight, padLeft, padTop, padRight, padBottom } = tool.stamp;
+    const markW = inkWidth * box.width;
+    const markH = inkHeight * box.height;
+    const drawW = (inkWidth + padLeft + padRight) * box.width;
+    const drawH = (inkHeight + padTop + padBottom) * box.height;
+    const drawOffX = -((inkWidth / 2 + padLeft) * box.width);
+    const drawOffY = -((inkHeight / 2 + padTop) * box.height);
+    const gap = Math.min(box.width, box.height) * (spacing / 1000);
+    const stepX = Math.max(4, markW + gap);
+    const stepY = Math.max(4, markH + gap);
+    const ox = box.width / 2 + (offsetX / 1000) * box.width;
+    const oy = box.height / 2 + (offsetY / 1000) * box.height;
+    const rad = (-angle * Math.PI) / 180;
+    const diag = Math.hypot(box.width, box.height) + Math.hypot(drawW, drawH);
+    const cols = Math.min(60, Math.ceil(diag / stepX) + 1);
+    const rows = Math.min(60, Math.ceil(diag / stepY) + 1);
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(rad);
+    for (let r = -rows; r <= rows; r++) {
+      const shift = Math.abs(r) % 2 === 1 ? stepX / 2 : 0;
+      const py = r * stepY;
+      for (let c = -cols; c <= cols; c++) {
+        const px = c * stepX + shift;
+        ctx.drawImage(stampImage, px + drawOffX, py + drawOffY, drawW, drawH);
+      }
+    }
+    ctx.restore();
+  });
 
   /**
    * What a press takes, in the canvas's CSS pixels: when tiled, the whole image; else the mark's
@@ -103,30 +191,41 @@
     };
   }
 
-  /** Each move changes the placement and asks for its preview; the tool drops the stale ones. */
+  /** Each move updates the live stamp placement locally at 60 fps; Rust renders once on release. */
   function onpointermove(event: PointerEvent): void {
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.from.x, event.clientY - drag.from.y) < LEAST) return;
     drag.moved = moving = true;
     const at = fractionAt(event);
-    void tool.set(dragPlacement(drag.start, drag.area, at.x - drag.at.x, at.y - drag.at.y));
+    const next = dragPlacement(drag.start, drag.area, at.x - drag.at.x, at.y - drag.at.y);
+    if (tool.stamp) tool.dragTo(next);
+    else void tool.set(next);
   }
 
   function onpointerup(event: PointerEvent): void {
     if (drag?.pointerId !== event.pointerId) return;
-    dragged = drag.moved;
+    const moved = drag.moved;
+    dragged = moved;
     drag = null;
     moving = false;
+    if (moved && tool.dragging) void tool.endDrag();
   }
 
   /** A drag the system interrupts puts the mark back where it began. */
   function onpointercancel(event: PointerEvent): void {
     if (drag?.pointerId !== event.pointerId) return;
     const { start, moved } = drag;
-    onpointerup(event);
+    dragged = moved;
+    drag = null;
+    moving = false;
     if (!moved) return;
     const { position, x, y, offsetX, offsetY } = start;
-    void tool.set({ position, x, y, offsetX, offsetY });
+    if (tool.dragging) {
+      tool.dragTo({ position, x, y, offsetX, offsetY });
+      void tool.endDrag();
+    } else {
+      void tool.set({ position, x, y, offsetX, offsetY });
+    }
   }
 </script>
 
@@ -151,7 +250,22 @@
       ondblclick={(event) => {
         if (dragged) event.stopPropagation();
       }}
-    ></div>
+    >
+      {#if singleStamp && tool.stamp}
+        <img
+          class="live-stamp"
+          src={tool.stamp.dataUrl}
+          alt=""
+          draggable="false"
+          style:left="{singleStamp.left}px"
+          style:top="{singleStamp.top}px"
+          style:width="{singleStamp.width}px"
+          style:height="{singleStamp.height}px"
+        />
+      {:else if tiled && tool.dragging && tool.stamp}
+        <canvas bind:this={tileCanvas} class="live-tiles"></canvas>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -184,6 +298,20 @@
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
     content: '';
     opacity: 0;
+  }
+
+  .live-stamp {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .live-tiles {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
   }
 
   .grab.moving::after {

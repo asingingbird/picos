@@ -15,6 +15,7 @@
     type UpscaleProgress,
     type UpscaleScale,
   } from '../../lib/ipc/api';
+  import { defaultSavePath, rememberSavePath } from '../../lib/last-dirs';
   import { formatFileSize } from '../inspector/format';
   import { failureMessage, upscaleModels } from './upscale-models.svelte';
   import { UPSCALE_MODELS, UPSCALE_SCALES, upscaledPath, upscaledSize } from './upscale';
@@ -78,10 +79,11 @@
     if (!target || phase !== 'idle') return;
     const chosen = { model, scale };
     const path = await save({
-      defaultPath: upscaledPath(source.path, chosen.scale),
+      defaultPath: defaultSavePath(upscaledPath(source.path, chosen.scale)),
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     if (!upscaleModels.installed(chosen.model)) {
       phase = 'download';
       const installed = await upscaleModels.download(chosen.model);

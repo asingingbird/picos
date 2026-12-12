@@ -11,6 +11,7 @@
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type OpenedImage, type PaletteSwatch } from '../../lib/ipc/api';
+  import { defaultSavePath, rememberSavePath } from '../../lib/last-dirs';
   import { suggestedPath } from '../edit/export';
   import { paletteText, sharePercent, swatchColor } from './color';
 
@@ -73,10 +74,11 @@
     const colors = swatches;
     if (!colors || colors.length === 0) return;
     const path = await save({
-      defaultPath: suggestedPath(image.path, 'png', (stem) => t('color.stripName', { stem })),
+      defaultPath: defaultSavePath(suggestedPath(image.path, 'png', (stem) => t('color.stripName', { stem }))),
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.colorExportStrip(
@@ -114,7 +116,12 @@
             <span style:flex={Math.max(swatch.share, 0.02)} style:background-color={swatchColor(swatch.rgb)}></span>
           {/each}
         </div>
-        <ul class="swatches" aria-label={t('color.paletteTitle')}>
+        <ul
+          class="swatches"
+          class:two-row={swatches.length > 6}
+          style:--cols={swatches.length > 6 ? Math.ceil(swatches.length / 2) : swatches.length}
+          aria-label={t('color.paletteTitle')}
+        >
           <!-- Two boxes can average to the same color, so the place is the key. -->
           {#each swatches as swatch, index (index)}
             {@const pct = sharePercent(swatch.share)}
@@ -145,7 +152,14 @@
     <div class="count picos-card">
       <div class="count-row">
         <span class="label" id="{uid}-count">{t('color.count')}</span>
-        <Slider value={count} min={MIN} max={MAX} onValueChange={(value) => (count = value)} labelledby="{uid}-count" />
+        <Slider
+          value={count}
+          min={MIN}
+          max={MAX}
+          onReset={() => (count = 8)}
+          onValueChange={(value) => (count = value)}
+          labelledby="{uid}-count"
+        />
         <SliderValue
           text={String(count)}
           value={count}
@@ -200,7 +214,8 @@
   }
 
   .swatches {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(var(--cols, 6), minmax(0, 1fr));
     gap: var(--space-2);
     margin: 0;
     padding: 0;
@@ -209,7 +224,6 @@
 
   .swatches li {
     display: flex;
-    flex: 1;
     flex-direction: column;
     align-items: center;
     gap: 2px;
@@ -218,12 +232,16 @@
 
   .swatch {
     width: 100%;
-    height: calc(74px * var(--ui-scale));
+    height: calc(68px * var(--ui-scale));
     margin-bottom: 2px;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     transition: transform var(--duration-fast) var(--ease);
+  }
+
+  .swatches.two-row .swatch {
+    height: calc(52px * var(--ui-scale));
   }
 
   .swatch:hover {
@@ -236,9 +254,13 @@
   }
 
   .hex {
+    max-width: 100%;
+    overflow: hidden;
     color: var(--text);
     font: var(--text-caption);
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .share {

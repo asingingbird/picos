@@ -9,7 +9,7 @@
     distance,
     dragHandle,
     extendPath,
-    FONT_FAMILY,
+    fontFamilyFor,
     FONT_WEIGHT,
     handles,
     hitTest,
@@ -83,16 +83,19 @@
   const effects = $derived(JSON.stringify(visible.filter(isEffect)));
 
   const measureContext = document.createElement('canvas').getContext('2d');
-  const measure: MeasureText = (line, size) => {
+  const measureFor = (font?: string, italic = false): MeasureText => (line, size) => {
     if (!measureContext) return line.length * size * 0.6;
-    measureContext.font = `${FONT_WEIGHT} ${size}px ${FONT_FAMILY}`;
+    measureContext.font = `${italic ? 'italic ' : ''}${FONT_WEIGHT} ${size}px ${fontFamilyFor(font)}`;
     return measureContext.measureText(line).width;
   };
+  const measure: MeasureText = measureFor();
 
   const selectedShape = $derived(tool.selected === null ? undefined : tool.shapes[tool.selected]);
   const selection = $derived.by(() => {
     if (!selectedShape || tool.editing) return null;
-    const rect = bounds(selectedShape, measure);
+    const m =
+      selectedShape.kind === 'text' ? measureFor(selectedShape.font, Boolean(selectedShape.italic)) : measure;
+    const rect = bounds(selectedShape, m);
     return {
       rect: toScreenRect(rect),
       handles: handles(selectedShape).map((handle) => ({ ...handle, at: toScreen(handle.at) })),
@@ -213,7 +216,15 @@
         if (index !== null) editText(index);
         else {
           tool.selected = null;
-          tool.editing = { index: null, at: point, text: '', color: style.color, size: style.textSize };
+          tool.editing = {
+            index: null,
+            at: point,
+            text: '',
+            color: style.color,
+            size: style.textSize,
+            ...(style.font && style.font !== 'Inter' ? { font: style.font } : {}),
+            ...(style.italic ? { italic: true } : {}),
+          };
         }
         return;
       }
@@ -298,7 +309,15 @@
     const shape = tool.shapes[index];
     if (shape?.kind !== 'text') return;
     tool.selected = null;
-    tool.editing = { index, at: shape.at, text: shape.text, color: shape.color, size: shape.size };
+    tool.editing = {
+      index,
+      at: shape.at,
+      text: shape.text,
+      color: shape.color,
+      size: shape.size,
+      font: shape.font,
+      italic: shape.italic,
+    };
   }
 
   /** Adds or changes the text typed; a text emptied is removed. */
@@ -306,16 +325,35 @@
     const editing = tool.editing;
     if (!editing) return;
     tool.editing = null;
-    const { index, at, text, color, size } = editing;
+    const { index, at, text, color, size, font, italic } = editing;
     const empty = text.trim() === '';
+    const extra = {
+      ...(font && font !== 'Inter' ? { font } : {}),
+      ...(italic ? { italic: true } : {}),
+    };
     if (index === null) {
-      if (!empty) tool.add({ kind: 'text', at, text, color, size });
+      if (!empty) tool.add({ kind: 'text', at, text, color, size, ...extra });
       return;
     }
     if (empty) return tool.remove(index);
     const old = tool.shapes[index];
-    if (old?.kind === 'text' && old.text === text) return;
-    tool.commit(tool.shapes.map((shape, at) => (at === index && shape.kind === 'text' ? { ...shape, text } : shape)));
+    if (
+      old?.kind === 'text' &&
+      old.text === text &&
+      old.color === color &&
+      old.size === size &&
+      old.font === extra.font &&
+      Boolean(old.italic) === Boolean(extra.italic)
+    ) {
+      return;
+    }
+    tool.commit(
+      tool.shapes.map((shape, pos) =>
+        pos === index && shape.kind === 'text'
+          ? { kind: 'text', at: shape.at, text, color, size, ...extra }
+          : shape,
+      ),
+    );
   }
 
   function ontextkeydown(event: KeyboardEvent): void {
@@ -335,7 +373,8 @@
     const { x, y } = toScreen(editing.at);
     const size = editing.size * box.scale;
     const lines = editing.text.split('\n');
-    const width = Math.max(size, ...lines.map((line) => measure(line, editing.size) * box.scale)) + size;
+    const m = measureFor(editing.font, Boolean(editing.italic));
+    const width = Math.max(size, ...lines.map((line) => m(line, editing.size) * box.scale)) + size;
     return { x, y, size, width, height: lines.length * LINE_HEIGHT * size };
   });
 
@@ -407,8 +446,9 @@
         onpointerdown={(event) => event.stopPropagation()}
         onkeydown={ontextkeydown}
         onblur={finishText}
-        style:font-family={FONT_FAMILY}
+        style:font-family={fontFamilyFor(tool.editing.font)}
         style:font-weight={FONT_WEIGHT}
+        style:font-style={tool.editing.italic ? 'italic' : 'normal'}
         {@attach focus}
       ></textarea>
     {/if}

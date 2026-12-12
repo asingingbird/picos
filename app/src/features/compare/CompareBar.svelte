@@ -110,6 +110,7 @@
         value={opacity}
         min={0}
         max={100}
+        onReset={() => onopacity(50)}
         onValueChange={onopacity}
         labelledby="{uid}-opacity"
         valuetext="{opacity}%"
@@ -234,6 +235,7 @@
     max-height: min(calc(360px * var(--ui-scale)), 60vh);
     padding: var(--space-1);
     overflow-y: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--border);
     border-radius: var(--radius-popover);
     background: var(--surface-raised);

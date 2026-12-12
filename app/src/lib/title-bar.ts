@@ -41,12 +41,9 @@ export const BAR_TOOLS: readonly ActionId[] = [
   'watermark',
   'screenshot',
   'scanQr',
-  'scanScreenQr',
-  'scanClipboardQr',
   'createQr',
   'recognizeText',
   'pickColor',
-  'pickScreenColor',
   'extractPalette',
   'upscale',
   'stitch',
@@ -54,7 +51,6 @@ export const BAR_TOOLS: readonly ActionId[] = [
   'batch',
   'pin',
   'commandPalette',
-  'settings',
 ];
 
 /** The bar until the user changes it (owner, 2026-12-10). */

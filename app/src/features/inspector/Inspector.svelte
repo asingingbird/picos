@@ -114,6 +114,7 @@
     height: 100%;
     overflow-y: auto;
     padding: var(--space-3);
+    scrollbar-gutter: stable;
     border-left: 1px solid var(--border);
     background: var(--surface);
     scrollbar-width: thin;

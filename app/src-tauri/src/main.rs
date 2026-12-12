@@ -13,7 +13,6 @@ mod dock;
 mod edits;
 mod export;
 mod files;
-mod hotkey;
 #[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "macos")]
@@ -125,7 +124,6 @@ fn main() {
             capture::cancel_capture,
             countdown::countdown_seconds,
             countdown::place_countdown,
-            hotkey::set_screenshot_shortcut,
             tray::set_tray,
             color::color_sample,
             color::color_palette,
@@ -169,6 +167,8 @@ fn main() {
             upscale::upscale_cancel,
             watermark::watermark_image,
             watermark::watermark_area,
+            watermark::watermark_stamp,
+            watermark::list_fonts,
             update::update_check,
             update::update_install,
             update::update_cancel,
@@ -185,7 +185,6 @@ fn main() {
                 profile.cache.join("thumbnails"),
             ));
             app.manage(capture::Captures::new(&profile));
-            app.manage(hotkey::Registered::default());
             app.manage(pin::Pins::new(&profile));
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Ellipsis } from '@lucide/svelte';
+  import { ArrowLeft, ArrowRight, Ellipsis, Settings } from '@lucide/svelte';
   import { Tooltip } from 'bits-ui';
   import { tick } from 'svelte';
 
@@ -24,11 +24,9 @@
 
   interface Props {
     open: boolean;
-    /** The title the bar shows now, so the preview looks like it. */
-    title: string;
   }
 
-  let { open = $bindable(), title }: Props = $props();
+  let { open = $bindable() }: Props = $props();
 
   const uid = $props.id();
   /** How far the pointer moves, in pixels, before a press becomes a drag. */
@@ -56,6 +54,8 @@
   /** The bar button and shelf tool reached with Tab; arrow keys move between the others. */
   let barFocus = $state<ActionId | null>(null);
   let shelfFocus = $state<ActionId | null>(null);
+  /** Shelf tool waiting for the user to choose Left or Right side placement. */
+  let choosingSide = $state<ActionId | null>(null);
   /** What a screen reader hears after a change made from the keyboard, in the live region. */
   let announcement = $state('');
   /** Counts `say` calls, so one still waiting gives way to a newer one. */
@@ -191,12 +191,19 @@
     );
   }
 
-  /** A shelf tool clicked, or chosen with Return or Space: it goes at the end of the left side. */
-  function add(id: ActionId): void {
+  /** Opens the small Left / Right placement panel when a shelf tool is clicked. */
+  function askSide(id: ActionId): void {
     if (dragged) return;
+    choosingSide = choosingSide === id ? null : id;
+  }
+
+  /** Places the chosen shelf tool onto the leading (left) or trailing (right) side. */
+  function addToSide(id: ActionId, side: TitleBarSide): void {
     const index = shelf.indexOf(id);
     const next = shelf[index + 1] ?? shelf[index - 1] ?? null;
-    save(placeTool(layout, id, 'leading', layout.leading.length));
+    const at = side === 'leading' ? layout.leading.length : layout.trailing.length;
+    save(placeTool(layout, id, side, at));
+    choosingSide = null;
     shelfFocus = next;
     say(
       t('titleBar.added', { tool: label(id) }),
@@ -204,6 +211,25 @@
         if (next) shelfList?.querySelector<HTMLElement>(`[data-shelf-tool="${next}"]`)?.focus();
       }),
     );
+  }
+
+  function onchooserkey(event: KeyboardEvent): void {
+    if (!choosingSide) return;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      event.stopPropagation();
+      addToSide(choosingSide, 'leading');
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      event.stopPropagation();
+      addToSide(choosingSide, 'trailing');
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      const back = choosingSide;
+      choosingSide = null;
+      void tick().then(() => shelfList?.querySelector<HTMLElement>(`[data-shelf-tool="${back}"]`)?.focus());
+    }
   }
 
   async function focusTool(id: ActionId): Promise<void> {
@@ -289,20 +315,44 @@
      shelf of the tools it does not hold. Changes apply as they are made.
      Only the shelf scrolls, so the bar stays in view for a tool dragged
      from anywhere on it. -->
+<svelte:window onkeydown={onchooserkey} />
+
 <Sheet bind:open title={t('titleBar.title')} closeLabel={t('titleBar.done')} width="calc(720px * var(--ui-scale))">
   <div class="body" bind:this={body}>
     <p class="note">{t('titleBar.intro')}</p>
 
     <div class="bar" bind:this={bar}>
+      <span class="fixed-edge start" aria-hidden="true"><Settings size={16} strokeWidth={1.5} /></span>
       {@render side('leading')}
-      <span class="title">{title}</span>
+      <span class="bar-divider" aria-hidden="true"></span>
+      <span class="title">picos</span>
+      <span class="bar-divider" aria-hidden="true"></span>
       {@render side('trailing')}
-      <span class="more" aria-hidden="true"><Ellipsis size={16} strokeWidth={1.5} /></span>
+      <span class="fixed-edge end" aria-hidden="true"><Ellipsis size={16} strokeWidth={1.5} /></span>
       {#if line}
         <span class="line" style:left="{line.left}px" style:top="{line.top}px" style:height="{line.height}px"></span>
       {/if}
     </div>
     <p class="note" id="{uid}-keys">{hint}</p>
+
+    {#if choosingSide}
+      {@const picked = choosingSide}
+      <div class="side-chooser" role="dialog" aria-label={t('titleBar.chooseSide', { tool: label(picked) })}>
+        <span class="side-chooser-icon">{@render icon(picked, 16)}</span>
+        <span class="side-chooser-text">{t('titleBar.chooseSide', { tool: label(picked) })}</span>
+        <div class="side-chooser-actions">
+          <Button size="sm" onclick={() => addToSide(picked, 'leading')}>
+            <ArrowLeft size={14} strokeWidth={1.5} />
+            {t('titleBar.placeLeft')}
+          </Button>
+          <Button size="sm" onclick={() => addToSide(picked, 'trailing')}>
+            {t('titleBar.placeRight')}
+            <ArrowRight size={14} strokeWidth={1.5} />
+          </Button>
+          <Button variant="plain" size="sm" onclick={() => (choosingSide = null)}>{t('edit.cancel')}</Button>
+        </div>
+      </div>
+    {/if}
 
     <section class="tools" aria-labelledby="{uid}-shelf">
       <h3 id="{uid}-shelf">{t('titleBar.shelf')}</h3>
@@ -314,13 +364,14 @@
             <button
               type="button"
               class="shelf-tool"
+              class:selected={choosingSide === id}
               class:placeholder={drag?.moving && drag.id === id && drag.target !== null}
               data-shelf-tool={id}
               tabindex={id === shelfStop ? 0 : -1}
               onpointerdown={(event) => startDrag(event, id, false)}
               onfocus={() => (shelfFocus = id)}
               onkeydown={(event) => onshelfkey(event, id)}
-              onclick={() => add(id)}
+              onclick={() => askSide(id)}
             >
               <span class="shelf-icon">{@render icon(id, 18)}</span>
               <span class="shelf-label">{label(id)}</span>
@@ -412,15 +463,62 @@
     white-space: nowrap;
   }
 
-  .more {
+  .bar-divider {
+    flex: none;
+    align-self: center;
+    width: 1px;
+    height: calc(18px * var(--ui-scale));
+    background: var(--border-strong);
+  }
+
+  .fixed-edge {
     display: grid;
     flex: none;
     place-items: center;
     align-self: center;
     width: var(--control-height);
     height: var(--control-height);
-    margin-right: var(--space-2);
     color: var(--text-tertiary);
+  }
+
+  .fixed-edge.start {
+    margin-left: var(--space-2);
+  }
+
+  .fixed-edge.end {
+    margin-right: var(--space-2);
+  }
+
+  .side-chooser {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
+    box-shadow: var(--shadow-pill);
+  }
+
+  .side-chooser-icon {
+    display: grid;
+    place-items: center;
+    color: var(--accent-text);
+  }
+
+  .side-chooser-text {
+    flex: 1;
+    min-width: calc(140px * var(--ui-scale));
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 500;
+  }
+
+  .side-chooser-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   /* bits-ui renders the trigger, so these reach it from the side. */
@@ -467,15 +565,16 @@
     font: var(--text-headline);
   }
 
-  /* The padding keeps a focused tool's ring inside the scrolled area. */
+  /* Reserve gutter + right padding so the scrollbar never overlaps tool highlights. */
   .shelf {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(calc(96px * var(--ui-scale)), 1fr));
     gap: var(--space-2);
     min-height: 0;
-    margin: var(--space-2) calc(-1 * var(--space-1)) 0;
-    padding: var(--space-1);
+    margin-top: var(--space-2);
+    padding: var(--space-1) calc(var(--space-3) + 4px) var(--space-1) var(--space-1);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   .shelf-tool {
@@ -484,7 +583,7 @@
     align-items: center;
     gap: var(--space-1);
     padding: var(--space-2) var(--space-1);
-    border: 0;
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
     background: none;
     color: var(--text);
@@ -494,6 +593,11 @@
 
   .shelf-tool:hover {
     background: var(--fill-hover);
+  }
+
+  .shelf-tool.selected {
+    border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+    background: var(--accent-soft);
   }
 
   .shelf-tool.placeholder {

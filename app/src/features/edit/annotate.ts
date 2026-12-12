@@ -169,18 +169,28 @@ export function shapeSvg(shape: Shape): string {
   }
 }
 
-const fontAttrs = (size: number) =>
-  `font-family="${FONT_FAMILY}" font-weight="${FONT_WEIGHT}" font-size="${num(size)}"`;
+/** CSS/SVG font-family list starting with a chosen custom family, falling back to Inter and CJK fonts. */
+export function fontFamilyFor(font?: string): string {
+  const name = font?.trim();
+  if (!name || name.toLowerCase() === 'inter') return FONT_FAMILY;
+  const safe = name.replace(/['"\\]/g, '');
+  return `'${safe}', ${FONT_FAMILY}`;
+}
+
+const fontAttrs = (size: number, font?: string, italic = false) =>
+  `font-family="${escapeXml(fontFamilyFor(font))}" font-weight="${FONT_WEIGHT}"` +
+  (italic ? ' font-style="italic"' : '') +
+  ` font-size="${num(size)}"`;
 
 /** Each line is its own `<text>`, at its own baseline, so empty lines keep their place in both renderers. */
 function textSvg(shape: Extract<Shape, { kind: 'text' }>): string {
-  const { at, size, color } = shape;
+  const { at, size, color, font, italic } = shape;
   return shape.text
     .split('\n')
     .map((line, index) =>
       line
         ? `<text x="${num(at.x)}" y="${num(at.y + (index * LINE_HEIGHT + BASELINE) * size)}" ` +
-          `xml:space="preserve" ${fontAttrs(size)} fill="${color}">${escapeXml(line)}</text>`
+          `xml:space="preserve" ${fontAttrs(size, font, Boolean(italic))} fill="${color}">${escapeXml(line)}</text>`
         : '',
     )
     .join('');
@@ -479,6 +489,10 @@ export interface Style {
   width: number;
   /** Text's size in the image's pixels (`textSizes`); a badge's radius is three quarters of it. */
   textSize: number;
+  /** Font family for text annotations (`'Inter'` or an installed system font). */
+  font?: string;
+  /** Italic style for text annotations. */
+  italic?: boolean;
   /** How many times a magnifier enlarges (`MAGNIFIER_ZOOMS`). */
   zoom: number;
   fill: boolean;
@@ -566,8 +580,14 @@ export function restyle(shape: Shape, style: Partial<Style>): Shape {
     case 'redact':
       return style.redactMode ? { ...shape, mode: style.redactMode } : shape;
     case 'text': {
-      const next = { ...shape, color: style.color ?? shape.color };
-      return style.textSize === undefined ? next : { ...next, size: style.textSize };
+      const next: Extract<Shape, { kind: 'text' }> = {
+        ...shape,
+        color: style.color ?? shape.color,
+        ...(style.textSize !== undefined ? { size: style.textSize } : {}),
+        ...(style.font !== undefined ? { font: style.font === 'Inter' ? undefined : style.font } : {}),
+        ...(style.italic !== undefined ? { italic: style.italic } : {}),
+      };
+      return next;
     }
     case 'badge': {
       const next = { ...shape, color: style.color ?? shape.color };

@@ -1,21 +1,26 @@
 <script lang="ts">
-  import { ArrowLeft, LayoutGrid } from '@lucide/svelte';
+  import { ArrowLeft, Italic, LayoutGrid } from '@lucide/svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import { RadioGroup } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
   import ColorChoice from '../../lib/design/ColorChoice.svelte';
+  import IconButton from '../../lib/design/IconButton.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Select from '../../lib/design/Select.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
+  import { fontCatalog } from './fonts.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api } from '../../lib/ipc/api';
+  import { defaultOpenDir, rememberOpenPath } from '../../lib/last-dirs';
   import { showToast } from '../../lib/toast.svelte';
   import { fileName } from './export';
   import {
     BLACK,
     BLUE,
+    defaultSettings,
     formatSetting,
     GRAY,
     MAX_TEXT,
@@ -59,6 +64,12 @@
     { value: 'regular', label: t('watermark.regular') },
     { value: 'bold', label: t('watermark.bold') },
   ]);
+  $effect(() => {
+    if (settings.content === 'text') fontCatalog.ensure();
+  });
+
+  const fontOptions = $derived(fontCatalog.families.map((family) => ({ value: family, label: family })));
+
   /** The settings the chosen position has sliders for, after size: a centered or dragged mark has none. */
   const placementSettings = $derived<readonly Setting[]>(
     settings.position === 'tiled'
@@ -79,9 +90,11 @@
     const path = await open({
       multiple: false,
       directory: false,
+      defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
     if (typeof path !== 'string') return;
+    rememberOpenPath(path);
     try {
       const image = await api.watermarkImage(path);
       void tool.set({ content: 'image', image });
@@ -118,6 +131,8 @@
         min={RANGES[setting].min}
         max={RANGES[setting].max}
         step={RANGES[setting].step}
+        centerZero={setting === 'angle'}
+        onReset={() => tool.set({ [setting]: defaultSettings()[setting] } as Partial<WatermarkSettings>)}
         onValueChange={(next) => tool.set({ [setting]: next } as Partial<WatermarkSettings>)}
         labelledby="{uid}-{setting}"
         valuetext={formatSetting(setting, value, t)}
@@ -162,14 +177,34 @@
           <span id="{uid}-color" class="name">{t('watermark.color')}</span>
           <ColorChoice value={settings.color} presets={swatches} labelledby="{uid}-color" onchange={(color) => tool.set({ color })} />
         </div>
+        <div class="font-row">
+          <span id="{uid}-font" class="name">{t('text.font')}</span>
+          <div class="font-select">
+            <Select
+              value={settings.font}
+              options={fontOptions}
+              onValueChange={(font) => tool.set({ font })}
+              labelledby="{uid}-font"
+            />
+          </div>
+        </div>
         <div class="row">
           <span id="{uid}-weight" class="name">{t('watermark.weight')}</span>
-          <SegmentedControl
-            value={settings.weight}
-            options={weights}
-            onValueChange={(value) => tool.set({ weight: value as 'regular' | 'bold' })}
-            labelledby="{uid}-weight"
-          />
+          <div class="style-pair">
+            <SegmentedControl
+              value={settings.weight}
+              options={weights}
+              onValueChange={(value) => tool.set({ weight: value as 'regular' | 'bold' })}
+              labelledby="{uid}-weight"
+            />
+            <IconButton
+              label={t('text.italic')}
+              pressed={settings.italic}
+              onclick={() => tool.set({ italic: !settings.italic })}
+            >
+              <Italic {...icon} />
+            </IconButton>
+          </div>
         </div>
         <div class="row">
           <span id="{uid}-shadow" class="name">{t('watermark.shadow')}</span>
@@ -245,6 +280,25 @@
     color: var(--text);
     font: var(--text-footnote);
     font-weight: 500;
+  }
+
+  .font-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .font-select {
+    flex: 1;
+    min-width: 0;
+    max-width: calc(172px * var(--ui-scale));
+  }
+
+  .style-pair {
+    display: flex;
+    align-items: center;
+    gap: calc(6px * var(--ui-scale));
   }
 
   /* Tighter gap so all 5 presets + color wheel stay on one clean row. */

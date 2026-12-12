@@ -23,8 +23,12 @@
     gap: var(--space-2);
   }
 
+  :global(.group) + .group {
+    margin-top: var(--space-5);
+  }
+
   h3 {
-    padding: 0 var(--space-1);
+    padding: var(--space-1) var(--space-1) 0;
   }
 
   .box {

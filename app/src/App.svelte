@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleMinus, ImageDown } from '@lucide/svelte';
+  import { CircleMinus, ImageDown, Settings } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -11,7 +11,6 @@
   import AboutSheet from './features/about/AboutSheet.svelte';
   import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
-  import { screenshotShortcut } from './features/capture/screenshot-shortcut.svelte';
   import ColorCard from './features/color/ColorCard.svelte';
   import PaletteSheet from './features/color/PaletteSheet.svelte';
   import { otherIndex } from './features/compare/compare';
@@ -42,6 +41,7 @@
   import type { PaletteItem } from './features/palette/types';
   import PdfSheet from './features/pdf/PdfSheet.svelte';
   import QrCreateSheet from './features/qr/QrCreateSheet.svelte';
+  import QrScanChooser from './features/qr/QrScanChooser.svelte';
   import QrScanSheet from './features/qr/QrScanSheet.svelte';
   import ScrubSheet from './features/scrub/ScrubSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
@@ -75,7 +75,6 @@
     errorKind,
     OPEN_REQUESTED,
     PINS_CHANGED,
-    SCREENSHOT_SHORTCUT,
     TRAY_ACTION,
     type AvailableUpdate,
     type CapturePurpose,
@@ -89,15 +88,14 @@
     type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
+  import { defaultOpenDir, rememberOpenPath } from './lib/last-dirs';
   import { isMac, platform } from './lib/platform';
   import { settings } from './lib/settings.svelte';
   import {
     ACTIONS,
     actionSpec,
     actionFor,
-    bindings,
     chordFromEvent,
-    chordKeyInit,
     chordLabel,
     shortcutLabel,
     type ActionId,
@@ -145,6 +143,8 @@
   /** The codes the last scan found, which the results sheet lists. */
   let scanned = $state<QrFound[]>([]);
   let showingScan = $state(false);
+  /** The small 3-option Scan QR chooser panel (Image / Screen / Clipboard). */
+  let showingScanChooser = $state(false);
   /** The pins open (DESIGN.md §6.5), for Make Pins Clickable and Close All Pins. */
   let pins = $state<PinsState>({ count: 0, clickThrough: 0 });
   /**
@@ -209,12 +209,6 @@
   });
 
   const overrides = $derived(settings.value.shortcuts);
-
-  /** The chord the system-wide screenshot shortcut registers (DESIGN.md §6.5): Take Screenshot's, while it is on. */
-  const globalScreenshotChord = $derived(
-    settings.loaded && settings.value.globalScreenshotShortcut ? (bindings('screenshot', overrides)[0] ?? null) : null,
-  );
-  $effect(() => screenshotShortcut.set(globalScreenshotChord));
 
   /** The tray icon (DESIGN.md §5.3) while the Settings switch is on, its menu in the language picos shows. */
   const tray = $derived(settings.loaded && settings.value.trayIcon ? trayLabels() : null);
@@ -343,20 +337,18 @@
       case 'adjust':
       case 'watermark':
       case 'export':
-      case 'scanQr':
       case 'pin':
       case 'recognizeText':
       case 'upscale':
-      case 'pickColor':
       case 'extractPalette':
-      case 'makePdf':
         return image !== null;
       case 'compare':
         return (
           edit === null && image !== null && !slideshow.playing && otherIndex(viewer.index, viewer.entries.length) >= 0
         );
       case 'stitch':
-        return edit === null && viewer.entries.length > 1;
+      case 'makePdf':
+        return edit === null;
       case 'batch':
         return edit === null && viewer.entries.length > 0;
       case 'releasePins':
@@ -451,12 +443,9 @@
         return;
       case 'screenshot':
         return void startCapture('screenshot', settings.value.screenshotDelay);
-      case 'scanScreenQr':
-        return void startCapture('scanQr');
       case 'scanQr':
-        return void scanImage();
-      case 'scanClipboardQr':
-        return void scanClipboard();
+        showingScanChooser = true;
+        return;
       case 'recognizeText':
         return void recognizeText();
       case 'upscale':
@@ -466,8 +455,6 @@
         creatingQr = true;
         return;
       case 'pickColor':
-        return setPicking(!picking);
-      case 'pickScreenColor':
         return void startCapture('pickColor');
       case 'extractPalette':
         extractingPalette = true;
@@ -579,6 +566,7 @@
           (op) => previewOn(image, op),
           (mark) => api.watermarkArea(mark, width, height),
           earlier,
+          (mark) => api.watermarkStamp(mark, width, height),
         ),
       };
       return;
@@ -740,11 +728,8 @@
     'save',
     'removeMetadata',
     'scanQr',
-    'scanScreenQr',
-    'scanClipboardQr',
     'createQr',
     'pickColor',
-    'pickScreenColor',
     'extractPalette',
     'recognizeText',
     'upscale',
@@ -791,9 +776,13 @@
     const path = await open({
       multiple: false,
       directory: false,
+      defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path === 'string') await openFrom(path, false);
+    if (typeof path === 'string') {
+      rememberOpenPath(path);
+      await openFrom(path, false);
+    }
   }
 
   /**
@@ -1203,13 +1192,6 @@
     const unlistenPicked = listen<PickedColor>(CAPTURE_PICKED, ({ payload }) => (colorCard = { color: payload }));
     const unlistenCountdown = listen<number>(CAPTURE_COUNTDOWN, ({ payload }) => (countdown = payload > 0 ? payload : null));
     const unlistenFailed = listen<unknown>(CAPTURE_FAILED, ({ payload }) => captureFailed(payload));
-    // With picos in front, the OS gives a press of the system-wide screenshot shortcut to it, not to the page; the
-    // page gets the key press back, so it acts as picos's own shortcut, delay included.
-    const unlistenShortcut = listen(SCREENSHOT_SHORTCUT, () => {
-      const chord = bindings('screenshot', overrides)[0];
-      if (!chord) return;
-      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', chordKeyInit(chord)));
-    });
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
     // The tray menu's items that need this window (Open, Settings), which Rust has brought forward.
     const unlistenTray = listen<ActionId>(TRAY_ACTION, ({ payload }) => run(payload));
@@ -1270,7 +1252,6 @@
       void unlistenPicked.then((stop) => stop());
       void unlistenCountdown.then((stop) => stop());
       void unlistenFailed.then((stop) => stop());
-      void unlistenShortcut.then((stop) => stop());
       void unlistenPins.then((stop) => stop());
       void unlistenTray.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
@@ -1329,6 +1310,16 @@
                 button={barButton}
                 bind:hidden={barHidden}
               >
+                {#snippet start()}
+                  <IconButton
+                    label={t('action.settings')}
+                    shortcut={shortcutLabel('settings', overrides)}
+                    pressed={settingsOpen}
+                    onclick={() => openSettings('general')}
+                  >
+                    <Settings size={16} strokeWidth={1.5} />
+                  </IconButton>
+                {/snippet}
                 {#snippet end()}
                   <MoreMenu items={menuItems} bind:open={menuOpen} />
                 {/snippet}
@@ -1373,7 +1364,9 @@
             edited={(tool?.kind === 'adjust'
               ? tool.adjust.preview
               : tool?.kind === 'watermark'
-                ? tool.watermark.preview
+                ? tool.watermark.dragging
+                  ? tool.watermark.image
+                  : tool.watermark.preview
                 : null) ??
               edit?.image ??
               null}
@@ -1465,8 +1458,15 @@
     }}
   />
   {#if customizing}
-    <CustomizeTitleBar bind:open={customizing} {title} />
+    <CustomizeTitleBar bind:open={customizing} />
   {/if}
+  <QrScanChooser
+    bind:open={showingScanChooser}
+    hasImage={(edit?.image ?? image) !== null}
+    onimage={() => void scanImage()}
+    onscreen={() => void startCapture('scanQr')}
+    onclipboard={() => void scanClipboard()}
+  />
   {#if trashTarget}
     {@const target = trashTarget}
     {@const windows = platform === 'windows'}

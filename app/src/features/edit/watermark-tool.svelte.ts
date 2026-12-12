@@ -5,7 +5,7 @@
  * Rust as the adjust tool's do (`api.editPreview`), and so does where the mark lands
  * (`api.watermarkArea`), as only Rust lays out its text.
  */
-import type { Area, OpenedImage, Watermark } from '../../lib/ipc/api';
+import type { Area, OpenedImage, Watermark, WatermarkStamp } from '../../lib/ipc/api';
 import { LatestLoader, SKIPPED } from '../viewer/latest';
 import type { Previewer } from './adjust-tool.svelte';
 import {
@@ -22,6 +22,9 @@ import {
 
 /** Where Rust draws the mark of `watermark` on the image, as fractions of it; null when tiled. */
 export type Locator = (watermark: Watermark) => Promise<Area | null>;
+
+/** Renders just the watermark mark into a compact transparent PNG stamp for 60 fps dragging. */
+export type Stamper = (watermark: Watermark) => Promise<WatermarkStamp>;
 
 export interface ReopenedWatermark {
   /** The settings of the step taken back to open the tool; Cancel puts it back. */
@@ -45,10 +48,18 @@ export class WatermarkTool {
    * nothing to draw, or until Rust first answers.
    */
   area = $state<Area | null>(null);
+  /** Pre-rendered transparent stamp of the current mark for silky 60 fps dragging. */
+  stamp = $state<WatermarkStamp | null>(null);
+  /** True while the user is dragging the mark (or waiting for the final post-drag preview to land). */
+  dragging = $state(false);
   /** One preview request at a time; one made meanwhile replaces any still waiting. */
   readonly #requests: LatestLoader<WatermarkOp, OpenedImage>;
   /** The same for where the mark lands. */
   readonly #areas: LatestLoader<WatermarkOp, Area | null>;
+  /** The same for the transparent drag stamp; only re-fetched when mark/size/opacity changes. */
+  readonly #stamps: LatestLoader<WatermarkOp, WatermarkStamp> | null;
+  #stampKey = '';
+  #stamped = 0;
   /** Increments per change of the settings. */
   #token = 0;
   /** The change whose preview (or lack of one) is showing, so an older one never replaces it. */
@@ -56,16 +67,27 @@ export class WatermarkTool {
   /** The change whose area is known, likewise. */
   #located = 0;
 
-  constructor(image: OpenedImage, previewer: Previewer, locator: Locator, earlier: ReopenedWatermark | null = null) {
+  constructor(
+    image: OpenedImage,
+    previewer: Previewer,
+    locator: Locator,
+    earlier: ReopenedWatermark | null = null,
+    stamper: Stamper | null = null,
+  ) {
     this.image = image;
     this.reopened = earlier ? 1 : 0;
     this.settings = earlier ? { ...earlier.settings } : defaultSettings();
     this.preview = earlier?.shown ?? null;
     this.#requests = new LatestLoader<WatermarkOp, OpenedImage>(previewer);
     this.#areas = new LatestLoader<WatermarkOp, Area | null>(locator);
+    this.#stamps = stamper ? new LatestLoader<WatermarkOp, WatermarkStamp>(stamper) : null;
     // A new mark shows at once; a reopened one shows as it was until it changes, and can be dragged at once.
-    if (earlier) void this.#locate(this.op, this.#token);
-    else void this.#refresh();
+    if (earlier) {
+      void this.#locate(this.op, this.#token);
+      void this.#loadStamp(this.op, this.#token);
+    } else {
+      void this.#refresh();
+    }
   }
 
   /** What Apply adds, or null while there is nothing to draw. */
@@ -96,6 +118,21 @@ export class WatermarkTool {
     return this.set(position === 'tiled' ? { position, offsetX: 0, offsetY: 0 } : { position });
   }
 
+  /** Updates placement locally during an active pointer drag without hitting Rust on every move. */
+  dragTo(change: Partial<WatermarkSettings>): void {
+    const next: WatermarkSettings = { ...this.settings, ...change };
+    for (const setting of SETTINGS) next[setting] = settingValue(setting, next[setting]);
+    this.dragging = true;
+    this.settings = next;
+  }
+
+  /** Commits the final dragged position to Rust once and swaps back seamlessly when the preview arrives. */
+  async endDrag(): Promise<void> {
+    if (!this.dragging) return;
+    await this.#refresh();
+    this.dragging = false;
+  }
+
   /**
    * Shows the settings as they are now. While a preview is being made, the newest change waits
    * and older waiting ones are dropped; each preview that arrives is shown unless a later change
@@ -105,6 +142,7 @@ export class WatermarkTool {
     const token = ++this.#token;
     const op = this.op;
     void this.#locate(op, token);
+    void this.#loadStamp(op, token);
     if (!op) {
       this.#shown = token;
       this.preview = null;
@@ -117,6 +155,28 @@ export class WatermarkTool {
       this.preview = preview;
     } catch {
       // The last preview stays; Apply reports a failure to apply.
+    }
+  }
+
+  /** Loads the drag stamp when the mark's appearance (mark, size, or opacity) changes. */
+  async #loadStamp(op: WatermarkOp | null, token: number): Promise<void> {
+    if (!this.#stamps) return;
+    if (!op) {
+      this.#stampKey = '';
+      this.#stamped = token;
+      this.stamp = null;
+      return;
+    }
+    const key = JSON.stringify([op.mark, op.size, op.opacity]);
+    if (key === this.#stampKey && this.stamp) return;
+    this.#stampKey = key;
+    try {
+      const stamp = await this.#stamps.request(op);
+      if (stamp === SKIPPED || token < this.#stamped) return;
+      this.#stamped = token;
+      this.stamp = stamp;
+    } catch {
+      // Fall back gracefully if stamp rendering fails.
     }
   }
 

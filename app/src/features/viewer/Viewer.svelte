@@ -729,6 +729,7 @@
       fitted={mode === 'fit'}
       ontogglefit={toggleFit}
       ontogglezoom={toggleZoom}
+      onzoompercent={(percent) => zoomTo(percent / 100 / dpr)}
       onturn={onturn ?? (() => turn(1))}
       canTurn={turnable}
       onhoverchange={(hovering) => (hudHovered = hovering)}

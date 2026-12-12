@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Slider } from 'bits-ui';
 
+  import { t } from '../i18n/index.svelte';
+
   interface Props {
     value: number;
     min: number;
@@ -48,6 +50,7 @@
   {max}
   {step}
   class="picos-slider"
+  title={onReset ? t('slider.resetHint') : undefined}
   ondblclick={onReset}
 >
   <span class="track" class:semantic={Boolean(trackGradient)} style:--track-grad={trackGradient}>

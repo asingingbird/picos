@@ -12,6 +12,7 @@
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, errorKind, type QrContent, type QrLogo, type QrOptions, type QrPreview } from '../../lib/ipc/api';
+  import { defaultSavePath, rememberSavePath } from '../../lib/last-dirs';
   import { fileName } from '../edit/export';
   import { blank, CREATABLE, optional, type QrKind } from './qr';
 
@@ -73,12 +74,35 @@
     (['wpa', 'wep', 'open'] as const).map((value) => ({ value, label: t(`qr.security.${value}`) })),
   );
 
+  const styleChanged = $derived(
+    ecc !== 'M' ||
+      dark !== '#000000' ||
+      light !== '#ffffff' ||
+      transparent ||
+      quietZone !== 4 ||
+      moduleSize !== 8 ||
+      withLogo ||
+      logoArea !== 0.12,
+  );
+
+  function resetStyle(): void {
+    ecc = 'M';
+    dark = '#000000';
+    light = '#ffffff';
+    transparent = false;
+    quietZone = 4;
+    moduleSize = 8;
+    withLogo = false;
+    logoArea = 0.12;
+  }
+
   async function exportAs(extension: 'png' | 'svg'): Promise<void> {
     const path = await save({
-      defaultPath: `${t('qr.fileName')}.${extension}`,
+      defaultPath: defaultSavePath(`${t('qr.fileName')}.${extension}`),
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.qrExport($state.snapshot(content) as QrContent, $state.snapshot(options) as QrOptions, logo, path);
@@ -115,6 +139,7 @@
             />
           </div>
         </div>
+        <p class="hint">{t(`qr.kindDesc.${content.kind}`)}</p>
 
         {#if content.kind === 'text'}
           {@const current = content}
@@ -163,11 +188,15 @@
       </section>
 
       <section class="picos-card">
-        <h3 class="picos-section-title">{t('qr.style')}</h3>
+        <div class="sec-hd">
+          <h3 class="picos-section-title">{t('qr.style')}</h3>
+          <Button variant="plain" size="sm" disabled={!styleChanged} onclick={resetStyle}>{t('qr.resetStyle')}</Button>
+        </div>
         <div class="row">
           <span id="{uid}-ecc" class="row-label">{t('qr.ecc')}</span>
           <SegmentedControl value={options.ecc} options={levels} onValueChange={(value) => (ecc = value as QrOptions['ecc'])} labelledby="{uid}-ecc" />
         </div>
+        <p class="hint">{t(`qr.eccDesc.${options.ecc}`)}</p>
         <div class="row">
           <span class="color">
             <span id="{uid}-dark" class="row-label">{t('qr.dark')}</span>
@@ -206,6 +235,7 @@
                   min={5}
                   max={20}
                   step={1}
+                  onReset={() => (logoArea = 0.12)}
                   onValueChange={(percent) => (logoArea = percent / 100)}
                   labelledby="{uid}-area"
                   valuetext="{Math.round(logoArea * 100)}%"
@@ -255,6 +285,7 @@
     min-height: 0;
     padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   @container picos-sheet (max-width: 620px) {
@@ -272,6 +303,20 @@
 
   .select-wrap {
     min-width: calc(160px * var(--ui-scale));
+  }
+
+  .sec-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .hint {
+    margin: calc(-4px * var(--ui-scale)) 0 0;
+    color: var(--text-secondary);
+    font: var(--text-caption);
+    line-height: 1.4;
   }
 
   .row-label {

@@ -138,6 +138,7 @@
     min-height: 0;
     overflow-y: auto;
     padding: var(--space-4) var(--space-5);
+    scrollbar-gutter: stable;
     outline: none;
   }
 

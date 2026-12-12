@@ -10,6 +10,7 @@
   import Switch from '../../lib/design/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type EditOp, type ExportFormat, type OpenedImage } from '../../lib/ipc/api';
+  import { defaultSavePath, rememberSavePath } from '../../lib/last-dirs';
   import {
     DEFAULT_QUALITY,
     EXPORT_FORMATS,
@@ -59,10 +60,11 @@
   async function choosePath(): Promise<void> {
     const rename = ops.length > 0 ? (stem: string) => t('export.editedName', { stem }) : undefined;
     const path = await save({
-      defaultPath: suggestedPath(source.path, format, rename),
+      defaultPath: defaultSavePath(suggestedPath(source.path, format, rename)),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.exportImage(image.id, path, { format, quality, keepMetadata: keepMetadata && carriesMetadata });
@@ -108,6 +110,7 @@
                 value={quality}
                 min={1}
                 max={100}
+                onReset={() => (quality = DEFAULT_QUALITY)}
                 onValueChange={(value) => (quality = value)}
                 labelledby="{uid}-quality"
               />

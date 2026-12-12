@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft, ArrowRight, Plus, X } from '@lucide/svelte';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { ArrowLeft, ArrowRight, Maximize2, Plus, X } from '@lucide/svelte';
+  import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -18,8 +18,9 @@
     type StitchOptions,
     type StitchPlan,
   } from '../../lib/ipc/api';
-  import { thumbUrl } from '../../lib/ipc/protocol';
-  import { DEFAULT_QUALITY, EXTENSIONS, FORMAT_NAMES } from '../edit/export';
+  import { displayUrl, thumbUrl } from '../../lib/ipc/protocol';
+  import { defaultOpenDir, defaultSavePath, rememberOpenPath, rememberSavePath } from '../../lib/last-dirs';
+  import { DEFAULT_QUALITY, EXTENSIONS, FORMAT_NAMES, fileName } from '../edit/export';
   import { BACKGROUNDS, folderOf, LARGE_OUTPUT, layoutOf, move, type LayoutKind } from './stitch';
 
   interface Props {
@@ -47,9 +48,82 @@
   let format = $state<'png' | 'jpeg'>('png');
   let plan = $state<StitchPlan | null>(null);
   let busy = $state(false);
+  let enlarged = $state(false);
+  /** Thumbnails and display names for images added from outside the open folder. */
+  let external = $state<Record<string, { name: string; src: string; largeSrc: string }>>({});
+  let previewEl = $state<HTMLElement>();
+  let previewSize = $state({ width: 280, height: 220 });
+  let modalPreviewEl = $state<HTMLElement>();
+  let modalPreviewSize = $state({ width: 840, height: 560 });
 
   const byPath = $derived(new Map(entries.map((entry) => [entry.path, entry])));
-  const others = $derived(entries.filter((entry) => !chosen.includes(entry.path)));
+
+  function thumbFor(path: string, large = false): string | null {
+    const ext = external[path];
+    if (ext) return large ? ext.largeSrc : ext.src;
+    const entry = byPath.get(path);
+    return entry ? thumbUrl(entry.thumb) : null;
+  }
+
+  function nameFor(path: string): string {
+    return byPath.get(path)?.name ?? external[path]?.name ?? fileName(path);
+  }
+
+  async function addImages(): Promise<void> {
+    const extensions = await api.supportedExtensions();
+    const picked = await openDialog({
+      multiple: true,
+      directory: false,
+      defaultPath: defaultOpenDir(),
+      filters: [{ name: t('dialog.imageFiles'), extensions }],
+    });
+    const list = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
+    if (list.length === 0) return;
+    rememberOpenPath(list[0]!);
+    const added = list.filter((p) => !chosen.includes(p));
+    if (added.length === 0) return;
+    chosen = [...chosen, ...added];
+    for (const path of added) {
+      if (byPath.has(path) || external[path]) continue;
+      api
+        .openImage(path)
+        .then((opened) => {
+          external = {
+            ...external,
+            [path]: {
+              name: opened.name,
+              src: displayUrl(opened.id, 480, 480),
+              largeSrc: displayUrl(opened.id, 1400, 1400),
+            },
+          };
+        })
+        .catch(() => {});
+    }
+  }
+
+  $effect(() => {
+    const el = previewEl;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) previewSize = { width, height };
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    const el = modalPreviewEl;
+    if (!el || !enlarged) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) modalPreviewSize = { width, height };
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
   const backgrounds = $derived(
     BACKGROUNDS.map((color) => ({
       value: color,
@@ -86,9 +160,25 @@
     );
   });
 
-  /** The preview's scale: the plan fitted in its box. */
-  const PREVIEW = { width: 560, height: 220 };
-  const fit = $derived(plan ? Math.min(PREVIEW.width / plan.width, PREVIEW.height / plan.height, 1) : 0);
+  /** The preview's scale: strictly fitted inside the live measured preview box. */
+  const fit = $derived(
+    plan
+      ? Math.min(
+          Math.max(40, previewSize.width - 24) / plan.width,
+          Math.max(40, previewSize.height - 24) / plan.height,
+          1,
+        )
+      : 0,
+  );
+  const modalFit = $derived(
+    plan
+      ? Math.min(
+          Math.max(80, modalPreviewSize.width - 32) / plan.width,
+          Math.max(80, modalPreviewSize.height - 32) / plan.height,
+          1,
+        )
+      : 0,
+  );
 
   const layouts = $derived(
     (['horizontal', 'vertical', 'grid'] as const).map((value) => ({ value, label: t(`stitch.layout.${value}`) })),
@@ -102,10 +192,11 @@
     const first = chosen[0];
     if (!plan || !first) return;
     const path = await save({
-      defaultPath: `${folderOf(first)}${t('stitch.fileName')}.${EXTENSIONS[format][0]}`,
+      defaultPath: defaultSavePath(`${folderOf(first)}${t('stitch.fileName')}.${EXTENSIONS[format][0]}`),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.stitchExport([...chosen], $state.snapshot(options) as StitchOptions, path, {
@@ -129,16 +220,22 @@
     <div class="controls-pane">
       <section class="picos-card" aria-labelledby="{uid}-chosen">
         <div class="sec-hd">
-          <h3 id="{uid}-chosen" class="picos-section-title">{t('stitch.images')}</h3>
-          <span class="picos-pill-badge tabular">{chosen.length}</span>
+          <div class="sec-title">
+            <h3 id="{uid}-chosen" class="picos-section-title">{t('stitch.images')}</h3>
+            <span class="picos-pill-badge tabular">{chosen.length}</span>
+          </div>
+          <Button size="sm" onclick={() => void addImages()}>
+            <Plus size={14} strokeWidth={1.75} />
+            {t('stitch.add')}
+          </Button>
         </div>
         <ol class="chosen">
           {#each chosen as path, index (path)}
-            {@const entry = byPath.get(path)}
+            {@const thumb = thumbFor(path)}
             <li>
               <span class="order tabular">{index + 1}</span>
-              {#if entry}<img src={thumbUrl(entry.thumb)} alt="" />{/if}
-              <span class="name">{entry?.name ?? path}</span>
+              {#if thumb}<img src={thumb} alt="" />{/if}
+              <span class="name" title={path}>{nameFor(path)}</span>
               <IconButton label={t('stitch.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
                 <ArrowLeft size={14} />
               </IconButton>
@@ -155,22 +252,6 @@
             </li>
           {/each}
         </ol>
-        {#if others.length > 0}
-          <details class="add">
-            <summary>{t('stitch.add')}</summary>
-            <ul>
-              {#each others as entry (entry.path)}
-                <li>
-                  <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
-                    <Plus size={14} />
-                    <img src={thumbUrl(entry.thumb)} alt="" />
-                    <span class="name">{entry.name}</span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          </details>
-        {/if}
       </section>
 
       <section class="picos-card" aria-labelledby="{uid}-layout">
@@ -220,29 +301,41 @@
           <span class="picos-pill-badge tabular">{plan.width} × {plan.height}</span>
         {/if}
       </div>
-      <div class="preview" style:min-height="{PREVIEW.height}px">
+      <div class="preview" bind:this={previewEl}>
         {#if plan}
-          <div
-            class="canvas"
-            class:transparent={background === 'transparent'}
-            style:width="{plan.width * fit}px"
-            style:height="{plan.height * fit}px"
-            style:--background={background}
+          <button
+            type="button"
+            class="preview-trigger"
+            title={t('stitch.enlargeHint')}
+            aria-label={t('stitch.enlargeHint')}
+            onclick={() => (enlarged = true)}
           >
-            {#each plan.placements as place, index (index)}
-              {@const entry = byPath.get(chosen[index] ?? '')}
-              {#if entry}
-                <img
-                  src={thumbUrl(entry.thumb)}
-                  alt=""
-                  style:left="{place.x * fit}px"
-                  style:top="{place.y * fit}px"
-                  style:width="{place.width * fit}px"
-                  style:height="{place.height * fit}px"
-                />
-              {/if}
-            {/each}
-          </div>
+            <div
+              class="canvas"
+              class:transparent={background === 'transparent'}
+              style:width="{plan.width * fit}px"
+              style:height="{plan.height * fit}px"
+              style:--background={background}
+            >
+              {#each plan.placements as place, index (index)}
+                {@const thumb = thumbFor(chosen[index] ?? '')}
+                {#if thumb}
+                  <img
+                    src={thumb}
+                    alt=""
+                    style:left="{place.x * fit}px"
+                    style:top="{place.y * fit}px"
+                    style:width="{place.width * fit}px"
+                    style:height="{place.height * fit}px"
+                  />
+                {/if}
+              {/each}
+            </div>
+            <span class="zoom-badge" aria-hidden="true">
+              <Maximize2 size={13} strokeWidth={1.6} />
+              {t('stitch.enlarge')}
+            </span>
+          </button>
         {:else}
           <p class="note">{t('stitch.chooseTwo')}</p>
         {/if}
@@ -265,6 +358,45 @@
   </footer>
 </Sheet>
 
+{#if enlarged && plan}
+  <Sheet
+    bind:open={enlarged}
+    title={t('stitch.previewTitle')}
+    subtitle={t('stitch.size', { width: plan.width, height: plan.height })}
+    closeLabel={t('qr.close')}
+    width="min(92vw, 1020px)"
+    height="min(86vh, 740px)"
+  >
+    <div class="modal-preview" bind:this={modalPreviewEl}>
+      <div
+        class="canvas"
+        class:transparent={background === 'transparent'}
+        style:width="{plan.width * modalFit}px"
+        style:height="{plan.height * modalFit}px"
+        style:--background={background}
+      >
+        {#each plan.placements as place, index (index)}
+          {@const thumb = thumbFor(chosen[index] ?? '', true)}
+          {#if thumb}
+            <img
+              src={thumb}
+              alt=""
+              style:left="{place.x * modalFit}px"
+              style:top="{place.y * modalFit}px"
+              style:width="{place.width * modalFit}px"
+              style:height="{place.height * modalFit}px"
+            />
+          {/if}
+        {/each}
+      </div>
+    </div>
+    <footer>
+      <span class="spacer"></span>
+      <Button variant="primary" onclick={() => (enlarged = false)}>{t('qr.close')}</Button>
+    </footer>
+  </Sheet>
+{/if}
+
 <style>
   .body {
     display: grid;
@@ -274,6 +406,7 @@
     min-height: 0;
     padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   @container picos-sheet (max-width: 620px) {
@@ -302,6 +435,12 @@
     gap: var(--space-2);
   }
 
+  .sec-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
   .pair-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -317,18 +456,19 @@
     font: var(--text-footnote);
   }
 
-  .chosen,
-  .add ul {
+  .chosen {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    max-height: calc(180px * var(--ui-scale));
     margin: 0;
     padding: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     list-style: none;
   }
 
-  .chosen li,
-  .add button {
+  .chosen li {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -336,8 +476,7 @@
     font: var(--text-footnote);
   }
 
-  .chosen img,
-  .add img {
+  .chosen img {
     width: 32px;
     height: 24px;
     object-fit: cover;
@@ -357,34 +496,6 @@
     text-align: right;
   }
 
-  .add {
-    margin-top: var(--space-2);
-  }
-
-  .add summary {
-    color: var(--accent-text);
-    font: var(--text-footnote);
-    cursor: default;
-  }
-
-  .add ul {
-    max-height: 160px;
-    margin-top: var(--space-2);
-    overflow-y: auto;
-  }
-
-  .add button {
-    width: 100%;
-    padding: 2px var(--space-1);
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    text-align: left;
-  }
-
-  .add button:hover {
-    background: var(--fill-hover);
-  }
 
   .row {
     display: flex;
@@ -414,12 +525,60 @@
   }
 
   .preview {
+    position: relative;
     display: grid;
     flex: 1;
     place-items: center;
+    min-height: calc(220px * var(--ui-scale));
+    overflow: hidden;
     padding: var(--space-3);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
+    background: var(--canvas);
+  }
+
+  .preview-trigger {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+  }
+
+  .zoom-badge {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-pill);
+    color: var(--text);
+    font: var(--text-caption);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease);
+  }
+
+  .preview-trigger:hover .zoom-badge,
+  .preview-trigger:focus-visible .zoom-badge {
+    opacity: 1;
+  }
+
+  .modal-preview {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    min-height: 0;
+    overflow: hidden;
+    padding: var(--space-4);
     background: var(--canvas);
   }
 

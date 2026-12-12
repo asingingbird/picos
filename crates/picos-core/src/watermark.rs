@@ -22,6 +22,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use base64::Engine as _;
 use image::{DynamicImage, ImageBuffer, Pixel};
 use rayon::prelude::*;
 use resvg::tiny_skia::{ColorU8, FilterQuality, Pixmap, PixmapPaint, Rect, Transform};
@@ -104,14 +105,18 @@ pub struct Watermark {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Mark {
-    /// One line of text in Inter, `color` a `#rrggbb` sRGB value. A shadow
-    /// keeps it legible on any background: black under light text, white
-    /// under dark text.
+    /// One line of text in Inter or a chosen system font, `color` a `#rrggbb`
+    /// sRGB value. A shadow keeps it legible on any background: black under
+    /// light text, white under dark text.
     Text {
         text: String,
         weight: Weight,
         color: String,
         shadow: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        italic: bool,
     },
     /// An image the user chose, kept by [`load_image`] under `key`; `name`
     /// is its file's name, for the history.
@@ -382,6 +387,100 @@ pub fn area(watermark: &Watermark, (width, height): (u32, u32)) -> Result<Option
     }))
 }
 
+/// Pre-rendered transparent PNG of just the watermark mark (including font,
+/// italic, shadow, and opacity), with its ink size and shadow overhang as
+/// fractions of the canvas. Lets the UI drag the mark at 60 fps in lockstep
+/// with its selection box without re-compositing the whole image on each move.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stamp {
+    pub data_url: String,
+    pub ink_width: f64,
+    pub ink_height: f64,
+    pub pad_left: f64,
+    pub pad_top: f64,
+    pub pad_right: f64,
+    pub pad_bottom: f64,
+}
+
+/// Renders just the mark of `watermark` for a `width` × `height` canvas into a
+/// compact transparent PNG stamp for smooth interactive dragging.
+pub fn preview_stamp(watermark: &Watermark, (width, height): (u32, u32)) -> Result<Stamp> {
+    watermark.validate()?;
+    let (cw, ch) = (f64::from(width.max(1)), f64::from(height.max(1)));
+    let mark_width_full = cw * f64::from(watermark.size) / 1000.0;
+    // Cap the rasterized stamp at 1200 px wide so even on a 60 MP photo it
+    // builds in milliseconds and stays a few KB while remaining sharp on screen.
+    let scale = (1200.0 / mark_width_full).min(1.0);
+    let render_w = (mark_width_full * scale).max(1.0);
+    let mark = prepare(&watermark.mark, render_w)?;
+    let place = Transform::identity();
+    let bounds = mark
+        .drawing
+        .bounds(place)
+        .map(whole)
+        .ok_or(Error::InvalidEdit("the watermark has nothing to draw"))?;
+    let pixmap = stamp(&mark.drawing, place, bounds, false)?;
+    let opacity = f32::from(watermark.opacity) / 100.0;
+
+    // Convert premultiplied RGBA with opacity to straight RGBA for PNG.
+    let (pw, ph) = (pixmap.width(), pixmap.height());
+    let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
+    for px in pixmap.pixels() {
+        let a_f = (f32::from(px.alpha()) * opacity).round().clamp(0.0, 255.0);
+        let a = a_f as u8;
+        if a == 0 {
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let src_a = f32::from(px.alpha()).max(1.0);
+            let r = (f32::from(px.red()) * 255.0 / src_a)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let g = (f32::from(px.green()) * 255.0 / src_a)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let b = (f32::from(px.blue()) * 255.0 / src_a)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, pw, ph);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|_| Error::InvalidEdit("could not encode watermark stamp"))?;
+        writer
+            .write_image_data(&rgba)
+            .map_err(|_| Error::InvalidEdit("could not encode watermark stamp"))?;
+    }
+
+    let half_w = mark.size.0 / 2.0;
+    let half_h = mark.size.1 / 2.0;
+    let pad_left = (-half_w - bounds.0 as f64).max(0.0) / scale / cw;
+    let pad_top = (-half_h - bounds.1 as f64).max(0.0) / scale / ch;
+    let pad_right = (bounds.2 as f64 - half_w).max(0.0) / scale / cw;
+    let pad_bottom = (bounds.3 as f64 - half_h).max(0.0) / scale / ch;
+
+    Ok(Stamp {
+        data_url: format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+        ),
+        ink_width: (mark.size.0 / scale) / cw,
+        ink_height: (mark.size.1 / scale) / ch,
+        pad_left,
+        pad_top,
+        pad_right,
+        pad_bottom,
+    })
+}
+
 /// Where `placement` centers a mark of `mark` pixels on a `width` ×
 /// `height` image; for tiles, the mark the rows are laid out from.
 fn center(
@@ -483,9 +582,11 @@ fn prepare(mark: &Mark, width: f64) -> Result<Prepared> {
             weight,
             color,
             shadow,
+            font,
+            italic,
         } => {
             let values = rgb(color)?;
-            let (plain, ink) = lay_out(text, *weight, color)?;
+            let (plain, ink) = lay_out(text, *weight, color, font.as_deref(), *italic)?;
             let scale = width as f32 / ink.width();
             let to_mark = Transform::from_scale(scale, scale).pre_translate(
                 -(ink.left() + ink.width() / 2.0),
@@ -505,7 +606,14 @@ fn prepare(mark: &Mark, width: f64) -> Result<Prepared> {
                     + 0.7152 * f32::from(values[1])
                     + 0.0722 * f32::from(values[2]);
                 let under = if luma >= 127.5 { "#000000" } else { "#ffffff" };
-                let svg = text_svg(text, *weight, color, Some((under, region)));
+                let svg = text_svg(
+                    text,
+                    *weight,
+                    color,
+                    font.as_deref(),
+                    *italic,
+                    Some((under, region)),
+                );
                 (annotate::parse_with_fonts(&svg)?, region)
             } else {
                 (plain, ink)
@@ -564,8 +672,13 @@ fn measure(mark: &Mark, width: f64) -> Result<(f64, f64)> {
             text,
             weight,
             color,
+            font,
+            italic,
             ..
-        } => Ok(text_size(lay_out(text, *weight, color)?.1, width)),
+        } => Ok(text_size(
+            lay_out(text, *weight, color, font.as_deref(), *italic)?.1,
+            width,
+        )),
         Mark::Image { key, .. } => {
             let source = kept(key)?;
             Ok(image_size(
@@ -577,8 +690,14 @@ fn measure(mark: &Mark, width: f64) -> Result<(f64, f64)> {
 }
 
 /// `text` laid out at [`TEXT_SIZE`] without a shadow, and its ink.
-fn lay_out(text: &str, weight: Weight, color: &str) -> Result<(usvg::Tree, Rect)> {
-    let tree = annotate::parse_with_fonts(&text_svg(text, weight, color, None))?;
+fn lay_out(
+    text: &str,
+    weight: Weight,
+    color: &str,
+    font: Option<&str>,
+    italic: bool,
+) -> Result<(usvg::Tree, Rect)> {
+    let tree = annotate::parse_with_fonts(&text_svg(text, weight, color, font, italic, None))?;
     let ink = ink(tree.root()).ok_or(Error::InvalidEdit(
         "no font has the characters of the watermark's text",
     ))?;
@@ -600,16 +719,59 @@ fn image_size((source_width, source_height): (u32, u32), width: f64) -> (f64, f6
     (width.round().max(1.0), height.round().max(1.0))
 }
 
+/// Escapes a font family name for an SVG single-quoted attribute string.
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// An SVG document of `text` on one line, its baseline starting at the
 /// origin, at [`TEXT_SIZE`]; with `shadow`, a drop shadow of that color
 /// drawn within that region.
-fn text_svg(text: &str, weight: Weight, color: &str, shadow: Option<(&str, Rect)>) -> String {
+fn text_svg(
+    text: &str,
+    weight: Weight,
+    color: &str,
+    font: Option<&str>,
+    italic: bool,
+    shadow: Option<(&str, Rect)>,
+) -> String {
     // Regular is the bundled Inter Regular, under a name of its own; Bold
     // is Inter SemiBold, as annotations name it. The weight picks the
     // fallback faces' weight too.
     let (inter, weight) = match weight {
         Weight::Regular => (annotate::INTER_REGULAR_FAMILY, 400),
         Weight::Bold => ("Inter", 600),
+    };
+    let custom = font
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("Inter"));
+    let family = match custom {
+        Some(name) => format!("'{}', '{inter}', {FALLBACKS}", escape_attr(name)),
+        None => format!("'{inter}', {FALLBACKS}"),
+    };
+    let style = if italic {
+        r#" font-style="italic""#
+    } else {
+        ""
+    };
+    // Apply a clean synthetic oblique skew when italic is requested on a family
+    // without a real italic face (including bundled Inter and CJK fonts).
+    let synthetic_italic = italic && !custom.is_some_and(annotate::family_has_italic);
+    let transform = if synthetic_italic {
+        r#" transform="skewX(-11)""#
+    } else {
+        ""
     };
     let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">"#);
     let mut filter = "";
@@ -626,7 +788,7 @@ fn text_svg(text: &str, weight: Weight, color: &str, shadow: Option<(&str, Rect)
         filter = r#" filter="url(#shadow)""#;
     }
     svg.push_str(&format!(
-        r#"<text x="0" y="0" xml:space="preserve" font-family="'{inter}', {FALLBACKS}" font-weight="{weight}" font-size="{TEXT_SIZE}" fill="{color}"{filter}>"#
+        r#"<text x="0" y="0" xml:space="preserve" font-family="{family}" font-weight="{weight}"{style} font-size="{TEXT_SIZE}" fill="{color}"{transform}{filter}>"#
     ));
     for c in text.chars() {
         match c {
@@ -853,6 +1015,8 @@ mod tests {
             weight: Weight::Bold,
             color: color.to_owned(),
             shadow: false,
+            font: None,
+            italic: false,
         }
     }
 
@@ -1024,6 +1188,8 @@ mod tests {
                     weight: Weight::Regular,
                     color: "#203040".to_owned(),
                     shadow: true,
+                    font: None,
+                    italic: false,
                 },
                 placement: corner(Corner::BottomRight, 40),
                 size: 300,
@@ -1261,6 +1427,8 @@ mod tests {
                 weight,
                 color: "#000000".to_owned(),
                 shadow: false,
+                font: None,
+                italic: false,
             },
             placement: Placement::Center,
             size: 800,
@@ -1279,6 +1447,8 @@ mod tests {
                 weight: Weight::Bold,
                 color: "#ffffff".to_owned(),
                 shadow,
+                font: None,
+                italic: false,
             },
             placement: Placement::Center,
             size: 500,
@@ -1288,6 +1458,27 @@ mod tests {
         let image = drawn(white(300, 200), &shadowed(true));
         let darkest = image.pixels().map(|pixel| pixel.0[0]).min().unwrap();
         assert!(darkest < 220, "the shadow is too faint: {darkest}");
+    }
+
+    #[test]
+    fn italic_and_preview_stamp_render_cleanly() {
+        let mark = Watermark {
+            mark: Mark::Text {
+                text: "Italic Stamp".to_owned(),
+                weight: Weight::Regular,
+                color: "#000000".to_owned(),
+                shadow: true,
+                font: Some("Inter".to_owned()),
+                italic: true,
+            },
+            placement: Placement::Center,
+            size: 400,
+            opacity: 80,
+        };
+        let stamp = preview_stamp(&mark, (800, 600)).unwrap();
+        assert!(stamp.data_url.starts_with("data:image/png;base64,"));
+        assert!(stamp.ink_width > 0.35 && stamp.ink_width < 0.45);
+        assert!(stamp.ink_height > 0.0);
     }
 
     #[test]

@@ -8,6 +8,7 @@
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { api, type FolderEntry, type OpenedImage } from '../../lib/ipc/api';
+  import { defaultOpenDir, rememberOpenPath } from '../../lib/last-dirs';
   import { reducedMotion } from '../../lib/motion';
   import { settings } from '../../lib/settings.svelte';
   import { shortcutLabel, type ActionId } from '../../lib/shortcuts';
@@ -205,9 +206,13 @@
     const path = await open({
       multiple: false,
       directory: false,
+      defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path === 'string') await choose(path);
+    if (typeof path === 'string') {
+      rememberOpenPath(path);
+      await choose(path);
+    }
   }
 
   function swap(): void {

@@ -19,9 +19,10 @@ export const DEFAULT_SETTINGS: Settings = {
   inspector: false,
   shortcuts: {},
   titleBar: null,
-  globalScreenshotShortcut: true,
   screenshotDelay: 0,
   trayIcon: true,
+  lastOpenDir: null,
+  lastSaveDir: null,
 };
 
 /** A resolved color scheme: what the `system` theme becomes. */

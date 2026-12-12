@@ -17,13 +17,15 @@
     trailing: readonly Id[];
     /** Draws one tool's button: one element per tool. */
     button: Snippet<[Id]>;
-    /** The fixed control at the trailing edge, before the window buttons. */
+    /** The fixed control at the leading edge (Settings gear), after traffic lights. */
+    start?: Snippet;
+    /** The fixed control at the trailing edge (More menu), before window buttons. */
     end?: Snippet;
     /** The tools a narrow window has no room for, as they change. */
     hidden?: Id[];
   }
 
-  let { title, detail, leading, trailing, button, end, hidden = $bindable([]) }: Props = $props();
+  let { title, detail, leading, trailing, button, start, end, hidden = $bindable([]) }: Props = $props();
 
   /** Each row's hidden tools; null until it first fits, so a bar shown again always reports. */
   const hiddenOn: Record<Side, Id[] | null> = { leading: null, trailing: null };
@@ -69,6 +71,7 @@
      in full screen, where macOS hides the traffic lights too. -->
 <header class="titlebar" class:mac={isMac} data-tauri-drag-region>
   <div class="side leading" data-tauri-drag-region>
+    {@render start?.()}
     <div class="tools" data-tauri-drag-region {@attach fitRow('leading')}>
       {#each leading as id (id)}{@render button(id)}{/each}
     </div>

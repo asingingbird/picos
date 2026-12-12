@@ -121,12 +121,14 @@ export interface Settings {
   shortcuts: Record<string, string | null>;
   /** The title bar's buttons by action ID on each side of the title, in order; null shows the default ones (`lib/title-bar.ts`). */
   titleBar: { leading: string[]; trailing: string[] } | null;
-  /** Whether Take Screenshot's chord works system-wide while picos runs (`hotkey.rs`). */
-  globalScreenshotShortcut: boolean;
   /** Seconds Take Screenshot waits when started inside picos: 0, 3, 5, or 10. */
   screenshotDelay: number;
   /** Whether picos shows its icon in the menu bar, notification area, or tray while it runs (`tray.rs`). */
   trayIcon: boolean;
+  /** Last folder used by an open dialog, remembered separately from saves. */
+  lastOpenDir: string | null;
+  /** Last folder used by a save dialog, remembered separately from opens. */
+  lastSaveDir: string | null;
 }
 
 export interface RecentFile {
@@ -158,7 +160,7 @@ export type Shape =
   | { kind: 'line' | 'arrow'; from: Point; to: Point; color: string; stroke: number }
   | { kind: 'rect' | 'ellipse'; rect: Rect; color: string; stroke: number; fill: boolean }
   | { kind: 'pen' | 'highlighter'; points: Point[]; color: string; stroke: number }
-  | { kind: 'text'; at: Point; text: string; color: string; size: number }
+  | { kind: 'text'; at: Point; text: string; color: string; size: number; font?: string; italic?: boolean }
   | { kind: 'badge'; center: Point; number: number; color: string; radius: number }
   | { kind: 'redact'; rect: Rect; mode: RedactMode; cell: number }
   | { kind: 'magnifier'; source: Point; target: Point; radius: number; zoom: number; color: string; stroke: number };
@@ -191,7 +193,15 @@ export type WatermarkCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRig
  */
 export interface Watermark {
   mark:
-    | { kind: 'text'; text: string; weight: 'regular' | 'bold'; color: string; shadow: boolean }
+    | {
+        kind: 'text';
+        text: string;
+        weight: 'regular' | 'bold';
+        color: string;
+        shadow: boolean;
+        font?: string;
+        italic?: boolean;
+      }
     /** An image kept in memory by `watermarkImage`; `name` is its file's. */
     | { kind: 'image'; key: string; name: string };
   placement:
@@ -207,6 +217,17 @@ export interface Watermark {
 export interface WatermarkImage {
   key: string;
   name: string;
+}
+
+/** Pre-rendered transparent PNG stamp of a watermark mark for smooth 60 fps dragging. */
+export interface WatermarkStamp {
+  dataUrl: string;
+  inkWidth: number;
+  inkHeight: number;
+  padLeft: number;
+  padTop: number;
+  padRight: number;
+  padBottom: number;
 }
 
 /** One editing step (`picos_core::edit::Op`), applied to what the steps before it produce. */
@@ -395,6 +416,11 @@ export const api = {
    */
   watermarkArea: (watermark: Watermark, width: number, height: number) =>
     invoke<Area | null>('watermark_area', { watermark, width, height }),
+  /** Pre-renders just the watermark mark into a compact transparent PNG for smooth 60 fps dragging. */
+  watermarkStamp: (watermark: Watermark, width: number, height: number) =>
+    invoke<WatermarkStamp>('watermark_stamp', { watermark, width, height }),
+  /** Lists Inter plus readable installed system font families. */
+  listFonts: () => invoke<string[]>('list_fonts'),
   /**
    * The crop tool's result: straightens by `tenths`, then keeps `area` of the straightened
    * image, held to `aspect` (width, height) when one is chosen. Steps that change nothing are left out.
@@ -430,9 +456,6 @@ export const api = {
   placeCountdown: (width: number, height: number) => invoke<void>('place_countdown', { width, height }),
   /** Shows the tray icon with a menu of `labels`, or removes it for null (`tray.rs`). */
   setTray: (labels: TrayLabels | null) => invoke<void>('set_tray', { labels }),
-  /** Registers `chord` as the system-wide screenshot shortcut in place of the one before; null for none. */
-  setScreenshotShortcut: (chord: string | null) =>
-    invoke<ScreenshotShortcutStatus>('set_screenshot_shortcut', { chord }),
   /** The color of pixel `x`, `y` of the image `id` as it shows, in sRGB as the viewer shows it (DESIGN.md §6.10); null outside it. */
   colorSample: (id: number, x: number, y: number) => invoke<PickedColor | null>('color_sample', { id, x, y }),
   /** The image `id` as it shows reduced to `count` colors (5 to 12) by median cut, most-covering first; fewer when it has fewer. */
@@ -892,13 +915,6 @@ export const CAPTURE_FAILED = 'capture-failed';
  * Event from `hotkey.rs`: the system-wide screenshot shortcut was pressed while the main window had the keyboard,
  * which the OS gave to the shortcut instead of the page.
  */
-export const SCREENSHOT_SHORTCUT = 'screenshot-shortcut';
-
-/**
- * What became of the system-wide screenshot shortcut (`hotkey::Status`): registered, none asked for, held by another
- * app, a chord picos keeps to itself, or a system without global shortcuts (Wayland).
- */
-export type ScreenshotShortcutStatus = 'on' | 'off' | 'taken' | 'unsuitable' | 'unavailable';
 
 /** A picked color (`color::PickedColor`) in the forms the color card copies. */
 export interface PickedColor {

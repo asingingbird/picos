@@ -95,6 +95,7 @@
     margin: 0;
     padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+    scrollbar-gutter: stable;
     list-style: none;
   }
 

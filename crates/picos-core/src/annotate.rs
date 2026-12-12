@@ -120,6 +120,10 @@ pub enum Shape {
         text: String,
         color: String,
         size: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        italic: bool,
     },
     /// A filled circle with `number` in it.
     Badge {
@@ -265,6 +269,7 @@ impl Shape {
                 text,
                 color,
                 size,
+                ..
             } => {
                 if text.chars().nth(MAX_TEXT).is_some() {
                     return Err(Error::InvalidEdit("a text holds at most 10,000 characters"));
@@ -379,17 +384,116 @@ fn parse(svg: &str, fonts: Option<&dyn FontResolver>) -> Result<usvg::Tree> {
         },
         ..usvg::Resolvers::default()
     };
-    if let Some(fonts) = fonts {
+    let rewritten;
+    let source = if let Some(fonts) = fonts {
         resolvers.font = fonts;
-    }
-    usvg::Tree::from_str(svg, &options, &resolvers)
+        if svg.contains(r#"font-style="italic""#) {
+            rewritten = skew_missing_italics(svg);
+            rewritten.as_str()
+        } else {
+            svg
+        }
+    } else {
+        svg
+    };
+    usvg::Tree::from_str(source, &options, &resolvers)
         .map_err(|_| Error::InvalidEdit("the annotation's SVG does not parse"))
+}
+
+/// Adds a synthetic oblique skew around `(x, y)` on `<text>` elements whose
+/// primary font family lacks a real italic face (such as bundled Inter), so
+/// `resvg` matches the browser's faux-italic rendering.
+fn skew_missing_italics(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut rest = svg;
+    while let Some(start) = rest.find("<text ") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        let Some(end) = after.find('>') else {
+            out.push_str(after);
+            return out;
+        };
+        let tag = &after[..=end];
+        if tag.contains(r#"font-style="italic""#) && !tag.contains("transform=") {
+            let primary = attr_value(tag, "font-family")
+                .and_then(|list| list.split(',').next())
+                .map(|part| part.trim().trim_matches('\'').trim_matches('"'))
+                .unwrap_or(INTER_FAMILY);
+            if !family_has_italic(primary) {
+                let x = attr_value(tag, "x").unwrap_or("0");
+                let y = attr_value(tag, "y").unwrap_or("0");
+                let skew = if x == "0" && y == "0" {
+                    r#" transform="skewX(-11)""#.to_owned()
+                } else {
+                    format!(r#" transform="translate({x} {y}) skewX(-11) translate(-{x} -{y})""#)
+                };
+                out.push_str(&tag[..end]);
+                out.push_str(&skew);
+                out.push('>');
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        out.push_str(tag);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(r#"{name}=""#);
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
 }
 
 /// Parses `svg` as [`render`] does, its text laid out with the fonts
 /// annotations use, for other operations that draw text (watermarks).
 pub(crate) fn parse_with_fonts(svg: &str) -> Result<usvg::Tree> {
     parse(svg, Some(&FONTS))
+}
+
+/// Bundled Inter first, followed by readable installed system font family names
+/// sorted alphabetically (skipping hidden dot-prefixed macOS private families).
+pub fn font_families() -> Vec<String> {
+    let system = &*FONTS.system;
+    let mut names: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(INTER_FAMILY.to_ascii_lowercase());
+    seen.insert(INTER_REGULAR_FAMILY.to_ascii_lowercase());
+    for face in system.database.faces() {
+        if let Some((family, _)) = face.families.first() {
+            let trimmed = family.trim();
+            if trimmed.is_empty() || trimmed.starts_with('.') {
+                continue;
+            }
+            if seen.insert(trimmed.to_ascii_lowercase()) {
+                names.push(trimmed.to_owned());
+            }
+        }
+    }
+    names.sort_by_key(|name| name.to_ascii_lowercase());
+    let mut result = Vec::with_capacity(names.len() + 1);
+    result.push(INTER_FAMILY.to_owned());
+    result.extend(names);
+    result
+}
+
+/// Whether `family` has a real italic or oblique face in the system font database.
+/// Bundled Inter carries only Regular and SemiBold upright faces, so callers apply
+/// a synthetic oblique skew when italic is requested on a family without one.
+pub fn family_has_italic(family: &str) -> bool {
+    if is_inter(family) || family.eq_ignore_ascii_case(INTER_REGULAR_FAMILY) {
+        return false;
+    }
+    FONTS.system.database.faces().any(|face| {
+        matches!(face.style, fontdb::Style::Italic | fontdb::Style::Oblique)
+            && face
+                .families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+    })
 }
 
 /// Inter 4.1 SemiBold (OFL), the annotate tool's typeface; the webview
@@ -1604,6 +1708,8 @@ mod tests {
             text,
             color: "#000000".into(),
             size: 12.0,
+            font: None,
+            italic: false,
         };
         let badge = |number| Shape::Badge {
             center: point(0.0, 0.0),

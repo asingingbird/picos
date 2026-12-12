@@ -108,13 +108,15 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, Option<String>>,
     /// The title bar's buttons; `None` shows the default ones.
     pub title_bar: Option<TitleBar>,
-    /// Whether Take Screenshot's chord works system-wide while picos runs.
-    pub global_screenshot_shortcut: bool,
     /// Seconds Take Screenshot waits inside picos: 0, 3, 5, or 10.
     pub screenshot_delay: u32,
     /// Whether picos shows its icon in the menu bar, notification area, or
     /// tray while it runs (`tray.rs`).
     pub tray_icon: bool,
+    /// The folder an open dialog last used, kept separate from saves.
+    pub last_open_dir: Option<String>,
+    /// The folder a save dialog last used, kept separate from opens.
+    pub last_save_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -131,9 +133,10 @@ impl Default for Settings {
             inspector: false,
             shortcuts: BTreeMap::new(),
             title_bar: None,
-            global_screenshot_shortcut: true,
             screenshot_delay: 0,
             tray_icon: true,
+            last_open_dir: None,
+            last_save_dir: None,
         }
     }
 }
@@ -164,13 +167,13 @@ impl Settings {
                 .and_then(Value::as_object)
                 .map_or(defaults.shortcuts, shortcut_overrides),
             title_bar: fields.get("titleBar").and_then(title_bar),
-            global_screenshot_shortcut: parse(fields.get("globalScreenshotShortcut"))
-                .unwrap_or(defaults.global_screenshot_shortcut),
             screenshot_delay: fields
                 .get("screenshotDelay")
                 .and_then(Value::as_f64)
                 .map_or(defaults.screenshot_delay, nearest_screenshot_delay),
             tray_icon: parse(fields.get("trayIcon")).unwrap_or(defaults.tray_icon),
+            last_open_dir: parse(fields.get("lastOpenDir")).unwrap_or(defaults.last_open_dir),
+            last_save_dir: parse(fields.get("lastSaveDir")).unwrap_or(defaults.last_save_dir),
         }
     }
 }
@@ -352,9 +355,10 @@ mod tests {
                 "inspector": false,
                 "shortcuts": {},
                 "titleBar": null,
-                "globalScreenshotShortcut": true,
                 "screenshotDelay": 0,
                 "trayIcon": true,
+                "lastOpenDir": null,
+                "lastSaveDir": null,
             })
         );
     }
@@ -413,8 +417,9 @@ mod tests {
                 trailing: vec!["info".to_owned()],
             })
         );
-        assert!(settings.global_screenshot_shortcut);
         assert!(settings.tray_icon);
+        assert_eq!(settings.last_open_dir, None);
+        assert_eq!(settings.last_save_dir, None);
         // Halfway between two delays: the shorter.
         assert_eq!(settings.screenshot_delay, 3);
 
@@ -485,9 +490,10 @@ mod tests {
                 leading: vec!["pin".to_owned()],
                 trailing: Vec::new(),
             }),
-            global_screenshot_shortcut: false,
             screenshot_delay: 5,
             tray_icon: false,
+            last_open_dir: Some("/Users/ada/Photos".to_owned()),
+            last_save_dir: Some("/Users/ada/Exports".to_owned()),
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load(), settings);

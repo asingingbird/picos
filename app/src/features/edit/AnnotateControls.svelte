@@ -5,6 +5,7 @@
     EyeOff,
     Hash,
     Highlighter,
+    Italic,
     Minus,
     MousePointer2,
     MoveUpRight,
@@ -23,6 +24,7 @@
   import ColorChoice from '../../lib/design/ColorChoice.svelte';
   import IconButton from '../../lib/design/IconButton.svelte';
   import SegmentedControl from '../../lib/design/SegmentedControl.svelte';
+  import Select from '../../lib/design/Select.svelte';
   import Slider from '../../lib/design/Slider.svelte';
   import SliderValue from '../../lib/design/SliderValue.svelte';
   import Switch from '../../lib/design/Switch.svelte';
@@ -30,6 +32,7 @@
   import type { RedactMode } from '../../lib/ipc/api';
   import { COLORS, MAGNIFIER_ZOOMS, strokeWidth, type Range } from './annotate';
   import { KINDS, type AnnotateKind, type AnnotateTool } from './annotate-tool.svelte';
+  import { fontCatalog } from './fonts.svelte';
 
   interface Props {
     tool: AnnotateTool;
@@ -69,7 +72,14 @@
   const hasColor = $derived(kind !== 'redact' && kind !== 'select');
   const hasWidth = $derived(['line', 'arrow', 'rect', 'ellipse', 'pen', 'highlighter', 'magnifier'].includes(kind));
   const hasTextSize = $derived(kind === 'text' || kind === 'badge');
+  const hasTextFont = $derived(kind === 'text' || tool.editing !== null);
   const hasFill = $derived(kind === 'rect' || kind === 'ellipse');
+
+  $effect(() => {
+    if (hasTextFont) fontCatalog.ensure();
+  });
+
+  const fontOptions = $derived(fontCatalog.families.map((family) => ({ value: family, label: family })));
 
   /** The line as wide as it is drawn in the image's pixels; a highlighter is five times the pen. */
   const widthFactor = $derived(kind === 'highlighter' ? strokeWidth(1, 'highlighter') : 1);
@@ -114,6 +124,7 @@
         min={range.min}
         max={range.max}
         step={range.step}
+        onReset={() => change(range.initial, false)}
         onValueChange={(next) => change(next, true)}
         labelledby="{uid}-{id}"
         valuetext={text}
@@ -212,6 +223,29 @@
       )}
     {/if}
 
+    {#if hasTextFont}
+      <div class="font-row">
+        <span id="{uid}-font" class="field-label">{t('text.font')}</span>
+        <div class="font-controls">
+          <div class="font-select">
+            <Select
+              value={tool.shownFont}
+              options={fontOptions}
+              onValueChange={(font) => tool.setStyle({ font })}
+              labelledby="{uid}-font"
+            />
+          </div>
+          <IconButton
+            label={t('text.italic')}
+            pressed={tool.shownItalic}
+            onclick={() => tool.setStyle({ italic: !tool.shownItalic })}
+          >
+            <Italic {...icon} />
+          </IconButton>
+        </div>
+      </div>
+    {/if}
+
     {#if hasFill}
       <div class="row">
         <span id="{uid}-fill" class="field-label">{t('annotate.fill')}</span>
@@ -297,6 +331,23 @@
   .slider {
     --slider-width: 100%;
     display: flex;
+  }
+
+  .font-row {
+    display: flex;
+    flex-direction: column;
+    gap: calc(5px * var(--ui-scale));
+  }
+
+  .font-controls {
+    display: flex;
+    align-items: center;
+    gap: calc(6px * var(--ui-scale));
+  }
+
+  .font-select {
+    flex: 1;
+    min-width: 0;
   }
 
   .delete-row {

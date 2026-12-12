@@ -9,8 +9,8 @@ import { api, type TrayLabels } from '../../lib/ipc/api';
 export function trayLabels(): TrayLabels {
   return {
     screenshot: t('action.screenshot'),
-    scanScreenQr: t('action.scanScreenQr'),
-    pickScreenColor: t('action.pickScreenColor'),
+    scanScreenQr: t('tray.scanScreenQr'),
+    pickScreenColor: t('action.pickColor'),
     show: t('tray.show'),
     open: t('action.open'),
     settings: t('action.settings'),

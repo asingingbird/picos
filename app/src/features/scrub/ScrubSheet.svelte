@@ -8,6 +8,7 @@
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import { api, type OpenedImage, type ScrubOptions, type ScrubReport } from '../../lib/ipc/api';
+  import { defaultSavePath, rememberSavePath } from '../../lib/last-dirs';
   import { EXTENSIONS, FORMAT_NAMES, savingFormat } from '../edit/export';
   import { cleanPath, removesAnything, scrubRows } from './scrub';
 
@@ -70,10 +71,11 @@
     const format = savingFormat(image.info.format);
     if (!format) return;
     const path = await save({
-      defaultPath: cleanPath(image.path, (stem) => t('scrub.cleanName', { stem })),
+      defaultPath: defaultSavePath(cleanPath(image.path, (stem) => t('scrub.cleanName', { stem }))),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.scrubCopy(image.id, path, options);
@@ -205,6 +207,7 @@
     min-height: 0;
     padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   .divider {

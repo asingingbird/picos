@@ -167,15 +167,10 @@
     </div>
 
     <footer class="file">
-      <div class="line">
-        <Button onclick={() => onaction('export')}>{t('action.export')}</Button>
-        <Button disabled={state.ops.length === 0} onclick={() => onaction('save')}>{t('action.save')}</Button>
-      </div>
-      <div class="line">
-        <Button disabled={state.ops.length === 0} onclick={onrevert}>{t('edit.revert')}</Button>
-        <span class="spacer"></span>
-        <Button variant="primary" onclick={ondone}>{t('edit.done')}</Button>
-      </div>
+      <Button onclick={() => onaction('export')}>{t('action.export')}</Button>
+      <Button disabled={state.ops.length === 0} onclick={() => onaction('save')}>{t('action.save')}</Button>
+      <Button disabled={state.ops.length === 0} onclick={onrevert}>{t('edit.reset')}</Button>
+      <Button variant="primary" onclick={ondone}>{t('edit.done')}</Button>
     </footer>
   {/if}
 </aside>
@@ -213,6 +208,7 @@
     min-height: 0;
     overflow-y: auto;
     padding: var(--space-3);
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
   }
 
@@ -352,20 +348,16 @@
     background: var(--surface);
   }
 
-  /* Export and Save above the way out of edit mode. */
+  /* Four equal-sized aligned buttons: Export, Save, Reset, Done. */
   .panel footer.file {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
-  }
-
-  .line {
-    display: flex;
-    align-items: center;
     gap: var(--space-2);
   }
 
-  .line:first-child :global(.button) {
-    flex: 1;
+  .panel footer.file :global(.button) {
+    width: 100%;
   }
 
   .history {

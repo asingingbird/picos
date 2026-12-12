@@ -26,6 +26,7 @@
   import { thumbUrl } from '../../lib/ipc/protocol';
   import { actionSpec } from '../../lib/shortcuts';
   import { DEFAULT_QUALITY, FORMAT_NAMES, fileName } from '../edit/export';
+  import { defaultSaveDir, rememberSavePath } from '../../lib/last-dirs';
   import { folderOf } from '../stitch/stitch';
   import ConflictDialog from './ConflictDialog.svelte';
   import {
@@ -153,8 +154,14 @@
 
   async function chooseFolder(): Promise<void> {
     const start = chosen[0];
-    const picked = await openDialog({ directory: true, defaultPath: folder ?? (start ? folderOf(start) : undefined) });
-    if (typeof picked === 'string') folder = picked;
+    const picked = await openDialog({
+      directory: true,
+      defaultPath: folder ?? defaultSaveDir(start ? folderOf(start) : undefined),
+    });
+    if (typeof picked === 'string') {
+      folder = picked;
+      rememberSavePath(picked, true);
+    }
   }
 
   /** Convert: asks once first when any result's name is taken in the folder. */
@@ -289,7 +296,14 @@
           {#if formatChoice === 'keep' || formatChoice === 'jpeg'}
             <span class="label" id="{uid}-quality">{t('batch.quality')}</span>
             <div class="inline quality">
-              <Slider value={quality} min={1} max={100} onValueChange={(value) => (quality = value)} labelledby="{uid}-quality" />
+              <Slider
+                value={quality}
+                min={1}
+                max={100}
+                onReset={() => (quality = DEFAULT_QUALITY)}
+                onValueChange={(value) => (quality = value)}
+                labelledby="{uid}-quality"
+              />
               <span class="value tabular">
                 <SliderValue
                   text={String(quality)}
@@ -424,17 +438,20 @@
                   <tr class={state}>
                     <td><span class="name" title={item.source}>{fileName(item.source)}</span></td>
                     <td>
-                      <span class="result">
-                        <span class="name" title={item.name ?? ''}>{item.name ?? '—'}</span>
+                      <div class="result">
+                        <div class="result-top">
+                          <span class="name" title={item.name ?? ''}>{item.name ?? '—'}</span>
+                          {#if !item.issue && item.exists}
+                            <span class="tag exists">{t('batch.exists')}</span>
+                          {/if}
+                          {#if item.animated}<span class="tag">{t('batch.firstFrame')}</span>{/if}
+                        </div>
                         {#if item.issue}
-                          <span class="tag issue" title={item.issue.kind === 'unreadable' ? item.issue.message : undefined}>
+                          <span class="issue-note" title={item.issue.kind === 'unreadable' ? item.issue.message : undefined}>
                             {say(issueMessage(item.issue))}
                           </span>
-                        {:else if item.exists}
-                          <span class="tag exists">{t('batch.exists')}</span>
                         {/if}
-                        {#if item.animated}<span class="tag">{t('batch.firstFrame')}</span>{/if}
-                      </span>
+                      </div>
                     </td>
                     <td class="size tabular">{item.name ? t('batch.size', { width: item.width, height: item.height }) : ''}</td>
                   </tr>
@@ -733,6 +750,7 @@
   .table {
     max-height: calc(240px * var(--ui-scale));
     overflow-y: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
   }
@@ -764,9 +782,9 @@
   }
 
   td {
-    padding: 3px var(--space-2);
+    padding: calc(5px * var(--ui-scale)) var(--space-2);
     border-top: 1px solid var(--border);
-    vertical-align: middle;
+    vertical-align: top;
   }
 
   .size {
@@ -782,14 +800,33 @@
 
   .result {
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .result-top {
+    display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1);
+    max-width: 100%;
     min-width: 0;
   }
 
   .result .name {
     flex: 0 1 auto;
     min-width: 0;
+  }
+
+  .issue-note {
+    max-width: 100%;
+    color: var(--danger-text);
+    font: var(--text-caption);
+    line-height: 1.3;
+    white-space: normal;
+    word-break: break-word;
   }
 
   .tag {
@@ -806,7 +843,6 @@
     color: var(--warning-text);
   }
 
-  .tag.issue,
   .error,
   .danger,
   .failed {

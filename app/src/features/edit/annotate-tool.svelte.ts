@@ -67,6 +67,8 @@ export interface TextEdit {
   text: string;
   color: string;
   size: number;
+  font?: string;
+  italic?: boolean;
 }
 
 export class AnnotateTool {
@@ -86,6 +88,8 @@ export class AnnotateTool {
   color = $state<string>(COLORS[0]);
   width = $state(0);
   textSize = $state(0);
+  font = $state<string>('Inter');
+  italic = $state(false);
   zoom = $state(MAGNIFIER_ZOOMS.initial);
   fill = $state(false);
   redactMode = $state<RedactMode>('solid');
@@ -116,6 +120,8 @@ export class AnnotateTool {
       color: this.color,
       width: this.width,
       textSize: this.textSize,
+      font: this.font,
+      italic: this.italic,
       zoom: this.zoom,
       fill: this.fill,
       redactMode: this.redactMode,
@@ -207,9 +213,17 @@ export class AnnotateTool {
     if (change.color !== undefined) this.color = change.color;
     if (change.width !== undefined) this.width = change.width;
     if (change.textSize !== undefined) this.textSize = change.textSize;
+    if (change.font !== undefined) this.font = change.font;
+    if (change.italic !== undefined) this.italic = change.italic;
     if (change.zoom !== undefined) this.zoom = change.zoom;
     if (change.fill !== undefined) this.fill = change.fill;
     if (change.redactMode !== undefined) this.redactMode = change.redactMode;
+    if (this.editing) {
+      if (change.color !== undefined) this.editing.color = change.color;
+      if (change.textSize !== undefined) this.editing.size = change.textSize;
+      if (change.font !== undefined) this.editing.font = change.font === 'Inter' ? undefined : change.font;
+      if (change.italic !== undefined) this.editing.italic = change.italic;
+    }
     const index = this.selected;
     const shape = index === null ? undefined : this.shapes[index];
     if (index === null || !shape) return;
@@ -249,6 +263,20 @@ export class AnnotateTool {
   get shownTextSize(): number {
     const shape = this.#selectedShape;
     return (shape && textSizeOf(shape)) ?? this.textSize;
+  }
+
+  /** The text font the style section shows. */
+  get shownFont(): string {
+    if (this.editing) return this.editing.font ?? 'Inter';
+    const shape = this.#selectedShape;
+    return shape?.kind === 'text' ? (shape.font ?? 'Inter') : this.font;
+  }
+
+  /** Whether italic is active for the selected/editing text or next text. */
+  get shownItalic(): boolean {
+    if (this.editing) return Boolean(this.editing.italic);
+    const shape = this.#selectedShape;
+    return shape?.kind === 'text' ? Boolean(shape.italic) : this.italic;
   }
 
   /** The magnifier zoom the style section shows, as `shownWidth` does. */

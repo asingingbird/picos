@@ -56,7 +56,9 @@ export const BLUE = '#007aff';
 export interface WatermarkSettings {
   content: 'text' | 'image';
   text: string;
+  font: string;
   weight: 'regular' | 'bold';
+  italic: boolean;
   /** `#rrggbb`. */
   color: string;
   shadow: boolean;
@@ -81,7 +83,9 @@ export function defaultSettings(year = new Date().getFullYear()): WatermarkSetti
   return {
     content: 'text',
     text: `© ${year}`,
+    font: 'Inter',
     weight: 'regular',
+    italic: false,
     color: WHITE,
     shadow: true,
     image: null,
@@ -131,6 +135,8 @@ export function watermarkOp(settings: WatermarkSettings): WatermarkOp | null {
           weight: settings.weight,
           color: settings.color,
           shadow: settings.shadow,
+          ...(settings.font && settings.font !== 'Inter' ? { font: settings.font } : {}),
+          ...(settings.italic ? { italic: true } : {}),
         };
   return { kind: 'watermark', mark, placement: placement(settings), size: settings.size, opacity: settings.opacity };
 }
@@ -159,7 +165,14 @@ export function trailingWatermark(ops: readonly EditOp[]): WatermarkSettings | n
   const settings = { ...defaultSettings(), size: last.size, opacity: last.opacity };
   const { mark, placement } = last;
   if (mark.kind === 'text') {
-    Object.assign(settings, { text: mark.text, weight: mark.weight, color: mark.color, shadow: mark.shadow });
+    Object.assign(settings, {
+      text: mark.text,
+      font: mark.font ?? 'Inter',
+      weight: mark.weight,
+      italic: Boolean(mark.italic),
+      color: mark.color,
+      shadow: mark.shadow,
+    });
   } else {
     Object.assign(settings, { content: 'image', image: { key: mark.key, name: mark.name } });
   }

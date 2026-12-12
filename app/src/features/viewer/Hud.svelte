@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Expand, RotateCw, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
   import { Tooltip } from 'bits-ui';
+  import { tick } from 'svelte';
 
   import IconButton from '../../lib/design/IconButton.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
@@ -23,6 +24,8 @@
     ontogglefit: () => void;
     /** Toggles between fit and 100 %. */
     ontogglezoom: () => void;
+    /** Jumps directly to `percent` % when the user right-clicks the readout and types a number. */
+    onzoompercent?: (percent: number) => void;
     /** Turns the view a quarter clockwise. */
     onturn: () => void;
     /** Off while an edit tool holds the image. */
@@ -42,6 +45,7 @@
     fitted,
     ontogglefit,
     ontogglezoom,
+    onzoompercent,
     onturn,
     canTurn,
     onhoverchange,
@@ -49,11 +53,45 @@
 
   const icon = { size: 16, strokeWidth: 1.5 };
   const key = (id: ActionId) => shortcutLabel(id, settings.value.shortcuts);
+
+  let editingZoom = $state(false);
+  let draftZoom = $state('');
+  let zoomInput = $state<HTMLInputElement>();
+
+  async function openZoomInput(event: MouseEvent): Promise<void> {
+    if (!onzoompercent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    draftZoom = String(zoomPercent);
+    editingZoom = true;
+    await tick();
+    zoomInput?.focus();
+    zoomInput?.select();
+  }
+
+  function commitZoom(): void {
+    if (!editingZoom) return;
+    editingZoom = false;
+    const parsed = Number.parseFloat(draftZoom.replace(/%/g, '').replace(',', '.').trim());
+    if (Number.isFinite(parsed) && parsed > 0) onzoompercent?.(parsed);
+  }
+
+  function onzoomkeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      commitZoom();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      editingZoom = false;
+    }
+  }
 </script>
 
 <div
   class="hud"
-  class:visible
+  class:visible={visible || editingZoom}
   role="toolbar"
   tabindex="-1"
   onpointerenter={() => onhoverchange(true)}
@@ -66,14 +104,32 @@
   <IconButton shape="round" label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
     <ZoomOut {...icon} />
   </IconButton>
-  <Tooltip.Root>
-    <Tooltip.Trigger onclick={ontogglezoom} aria-label={t('viewer.zoomLevel', { percent: zoomPercent })}>
-      {#snippet child({ props })}
-        <button {...props} type="button" class="readout tabular">{zoomPercent}%</button>
-      {/snippet}
-    </Tooltip.Trigger>
-    <TooltipContent text={t('viewer.actualSize')} shortcut={key('actualSize')} side="top" />
-  </Tooltip.Root>
+  {#if editingZoom}
+    <input
+      bind:this={zoomInput}
+      type="text"
+      inputmode="decimal"
+      class="readout-input tabular"
+      aria-label={t('viewer.zoomInput')}
+      bind:value={draftZoom}
+      onkeydown={onzoomkeydown}
+      onblur={commitZoom}
+      onpointerdown={(event) => event.stopPropagation()}
+    />
+  {:else}
+    <Tooltip.Root>
+      <Tooltip.Trigger
+        onclick={ontogglezoom}
+        oncontextmenu={openZoomInput}
+        aria-label={t('viewer.zoomLevel', { percent: zoomPercent })}
+      >
+        {#snippet child({ props })}
+          <button {...props} type="button" class="readout tabular">{zoomPercent}%</button>
+        {/snippet}
+      </Tooltip.Trigger>
+      <TooltipContent text={t('viewer.zoomTooltip')} shortcut={key('actualSize')} side="top" />
+    </Tooltip.Root>
+  {/if}
   <IconButton shape="round" label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
     <ZoomIn {...icon} />
   </IconButton>
@@ -159,5 +215,19 @@
 
   .readout:active {
     background: var(--fill-pressed);
+  }
+
+  .readout-input {
+    width: calc(60px * var(--ui-scale));
+    height: calc(var(--control-height) - 4px);
+    padding: 0 calc(8px * var(--ui-scale));
+    border: 1px solid var(--accent-text);
+    border-radius: var(--radius-pill);
+    background: var(--surface-card);
+    color: var(--text);
+    font: var(--text-footnote);
+    font-weight: 600;
+    text-align: center;
+    outline: none;
   }
 </style>

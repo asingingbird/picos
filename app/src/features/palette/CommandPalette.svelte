@@ -169,7 +169,8 @@
   :global(.palette-list) {
     max-height: min(400px, 56vh);
     overflow-y: auto;
-    padding: var(--space-1) var(--space-2) var(--space-2);
+    padding: var(--space-2) var(--space-3) var(--space-3) var(--space-2);
+    scrollbar-gutter: stable;
   }
 
   :global(.palette-heading) {

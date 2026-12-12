@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, GripVertical, Plus, X } from '@lucide/svelte';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -18,7 +18,9 @@
     type PdfPage,
     type PdfPageSize,
   } from '../../lib/ipc/api';
-  import { thumbUrl } from '../../lib/ipc/protocol';
+  import { displayUrl, thumbUrl } from '../../lib/ipc/protocol';
+  import { defaultOpenDir, defaultSavePath, rememberOpenPath, rememberSavePath } from '../../lib/last-dirs';
+  import { fileName } from '../edit/export';
   import { move } from '../stitch/stitch';
   import { drawPage, dropIndex, MARGINS, ORIENTATIONS, PAGE_SIZES, pageDimensions, pdfPathFor } from './pdf';
 
@@ -45,13 +47,53 @@
   /** Each chosen image's page, by path, from the last plan. */
   let pages = $state.raw<ReadonlyMap<string, PdfPage>>(new Map());
   let busy = $state(false);
+  /** Thumbnails and names for images added from outside the open folder. */
+  let external = $state<Record<string, { name: string; src: string }>>({});
 
   const byPath = $derived(new Map(entries.map((entry) => [entry.path, entry])));
-  const others = $derived(entries.filter((entry) => !chosen.includes(entry.path)));
   const options = $derived<PdfOptions>({ pageSize, orientation, margin });
   const shown = $derived(selected !== null && chosen.includes(selected) ? selected : (chosen[0] ?? null));
-  const shownEntry = $derived(shown === null ? undefined : byPath.get(shown));
+  const shownThumb = $derived(shown === null ? null : thumbFor(shown));
   const shownPage = $derived(shown === null ? undefined : pages.get(shown));
+
+  function thumbFor(path: string): string | null {
+    const ext = external[path];
+    if (ext) return ext.src;
+    const entry = byPath.get(path);
+    return entry ? thumbUrl(entry.thumb) : null;
+  }
+
+  function nameFor(path: string): string {
+    return byPath.get(path)?.name ?? external[path]?.name ?? fileName(path);
+  }
+
+  async function addImages(): Promise<void> {
+    const extensions = await api.supportedExtensions();
+    const picked = await openDialog({
+      multiple: true,
+      directory: false,
+      defaultPath: defaultOpenDir(),
+      filters: [{ name: t('dialog.imageFiles'), extensions }],
+    });
+    const list = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
+    if (list.length === 0) return;
+    rememberOpenPath(list[0]!);
+    const added = list.filter((p) => !chosen.includes(p));
+    if (added.length === 0) return;
+    chosen = [...chosen, ...added];
+    for (const path of added) {
+      if (byPath.has(path) || external[path]) continue;
+      api
+        .openImage(path)
+        .then((opened) => {
+          external = {
+            ...external,
+            [path]: { name: opened.name, src: displayUrl(opened.id, 480, 480) },
+          };
+        })
+        .catch(() => {});
+    }
+  }
 
   // Each page from the files' sizes alone; a newer request makes an older answer moot.
   let asked = 0;
@@ -113,10 +155,11 @@
     const first = chosen[0];
     if (!first || busy) return;
     const path = await save({
-      defaultPath: pdfPathFor(first),
+      defaultPath: defaultSavePath(pdfPathFor(first)),
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (!path) return;
+    rememberSavePath(path);
     busy = true;
     try {
       await api.pdfExport([...chosen], $state.snapshot(options) as PdfOptions, path);
@@ -142,12 +185,18 @@
     <div class="controls-pane">
       <section class="picos-card" aria-labelledby="{uid}-chosen">
         <div class="sec-hd">
-          <h3 id="{uid}-chosen" class="picos-section-title">{t('pdf.images')}</h3>
-          <span class="picos-pill-badge tabular">{chosen.length}</span>
+          <div class="sec-title">
+            <h3 id="{uid}-chosen" class="picos-section-title">{t('pdf.images')}</h3>
+            <span class="picos-pill-badge tabular">{chosen.length}</span>
+          </div>
+          <Button size="sm" onclick={() => void addImages()}>
+            <Plus size={14} strokeWidth={1.75} />
+            {t('pdf.add')}
+          </Button>
         </div>
         <ol class="chosen" bind:this={list}>
           {#each chosen as path, index (path)}
-            {@const entry = byPath.get(path)}
+            {@const thumb = thumbFor(path)}
             <li
               class:dragging={drag?.from === index}
               class:drop-before={drag !== null && drag.to < drag.from && drag.to === index}
@@ -165,8 +214,8 @@
               </span>
               <span class="order tabular">{index + 1}</span>
               <button type="button" class="pick" aria-pressed={path === shown} onclick={() => (selected = path)}>
-                {#if entry}<img src={thumbUrl(entry.thumb)} alt="" draggable="false" />{/if}
-                <span class="name">{entry?.name ?? path}</span>
+                {#if thumb}<img src={thumb} alt="" draggable="false" />{/if}
+                <span class="name" title={path}>{nameFor(path)}</span>
               </button>
               <IconButton label={t('pdf.earlier')} disabled={index === 0} onclick={() => (chosen = move(chosen, index, -1))}>
                 <ArrowUp size={14} />
@@ -184,25 +233,6 @@
             </li>
           {/each}
         </ol>
-        {#if others.length > 0}
-          <details class="add">
-            <summary>{t('pdf.add')}</summary>
-            <button type="button" class="all" onclick={() => (chosen = [...chosen, ...others.map((entry) => entry.path)])}>
-              {t('pdf.addAll')}
-            </button>
-            <ul>
-              {#each others as entry (entry.path)}
-                <li>
-                  <button type="button" onclick={() => (chosen = [...chosen, entry.path])}>
-                    <Plus size={14} />
-                    <img src={thumbUrl(entry.thumb)} alt="" draggable="false" />
-                    <span class="name">{entry.name}</span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          </details>
-        {/if}
       </section>
 
       <section class="picos-card" aria-labelledby="{uid}-page">
@@ -253,7 +283,7 @@
         {/if}
       </div>
       <div class="stage" style:min-height="{PREVIEW.height}px">
-        {#if drawn && shownEntry}
+        {#if drawn && shownThumb}
           <div class="paper" style:width="{drawn.width}px" style:height="{drawn.height}px">
             {#if drawn.room.x > 0}
               <div
@@ -265,7 +295,7 @@
               ></div>
             {/if}
             <img
-              src={thumbUrl(shownEntry.thumb)}
+              src={shownThumb}
               alt=""
               draggable="false"
               style:left="{drawn.image.x}px"
@@ -310,6 +340,7 @@
     min-height: 0;
     padding: var(--space-4) var(--space-5);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   @container picos-sheet (max-width: 620px) {
@@ -332,27 +363,29 @@
     gap: var(--space-2);
   }
 
+  .sec-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
   .select-wrap {
     min-width: calc(140px * var(--ui-scale));
   }
 
-  .chosen,
-  .add ul {
+  .chosen {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    max-height: calc(200px * var(--ui-scale));
     margin: 0;
     padding: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     list-style: none;
   }
 
-  .chosen {
-    max-height: calc(200px * var(--ui-scale));
-    overflow-y: auto;
-  }
-
-  .chosen li,
-  .add li button {
+  .chosen li {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -409,8 +442,7 @@
     font-weight: 600;
   }
 
-  .chosen img,
-  .add img {
+  .chosen img {
     width: 32px;
     height: 24px;
     object-fit: cover;
@@ -430,43 +462,6 @@
     text-align: right;
   }
 
-  .add {
-    margin-top: var(--space-2);
-  }
-
-  .add summary {
-    color: var(--accent-text);
-    font: var(--text-footnote);
-    cursor: default;
-  }
-
-  .add .all {
-    margin-top: var(--space-2);
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent-text);
-    font: var(--text-footnote);
-  }
-
-  .add ul {
-    max-height: 160px;
-    margin-top: var(--space-2);
-    overflow-y: auto;
-  }
-
-  .add li button {
-    width: 100%;
-    padding: 2px var(--space-1);
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    text-align: left;
-  }
-
-  .add li button:hover {
-    background: var(--fill-hover);
-  }
 
   .row {
     display: flex;
