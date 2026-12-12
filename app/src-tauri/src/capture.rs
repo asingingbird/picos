@@ -9,13 +9,14 @@
 //! main window, saving nothing; a color pick (§6.10) reads the one pixel
 //! clicked, converts it from the display's color profile to sRGB, and sends
 //! its color the same way. A screenshot taken inside picos may wait out the
-//! delay set in Settings first, counting down in the main window.
+//! delay set in Settings first, counting down in a window of its own where
+//! the user is (`countdown.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::{DynamicImage, RgbImage};
 use picos_capture::{Area, Units};
@@ -31,6 +32,7 @@ use tauri::{
 
 use crate::color::PickedColor;
 use crate::commands::CommandError;
+use crate::countdown::{self, Countdown};
 use crate::pin;
 use crate::profile::Profile;
 use crate::registry::Registry;
@@ -52,18 +54,21 @@ pub const SCANNED: &str = "capture-scanned";
 /// Event giving the main window the color of the screen pixel picked.
 pub const PICKED: &str = "capture-picked";
 
-/// Event telling the main window the seconds left of the screenshot delay;
-/// 0 when it is over, which takes the countdown off screen.
+/// Event telling the countdown and the main window the seconds left of the
+/// screenshot delay; 0, to the main window, when it is over.
 pub const COUNTDOWN: &str = "capture-countdown";
 
 /// Event telling the main window why a screenshot the system-wide shortcut
 /// asked for failed, with the error (`CommandError`).
 pub const FAILED: &str = "capture-failed";
 
-/// How long the main window gets to take the countdown off screen before
-/// the screen is captured, so a screenshot taken inside picos does not show
-/// it.
+/// How long the countdown gets to leave the screen before the screen is
+/// captured, so the screenshot does not show it.
 const COUNTDOWN_GONE: Duration = Duration::from_millis(150);
+
+/// How often, during the delay, the countdown checks which screen the
+/// pointer is on, to move there.
+const FOLLOW_EVERY: Duration = Duration::from_millis(200);
 
 /// Where capture keeps its frames, the webview data the overlays share with
 /// the main window (WebView2 wants one environment per process), and the
@@ -82,12 +87,20 @@ enum Stage {
     #[default]
     Idle,
     /// Counting down the screenshot delay. A message on the sender cuts it
-    /// short (the system-wide shortcut); dropping it cancels the screenshot.
-    Delay(mpsc::Sender<()>),
+    /// short; dropping it cancels the screenshot too.
+    Delay(mpsc::Sender<Wake>),
     /// Capturing the screens, until the overlays open.
     Capturing,
     /// The overlays are open.
     Open(Session),
+}
+
+/// What ends the screenshot delay early.
+enum Wake {
+    /// The system-wide shortcut: the screen now.
+    Now,
+    /// Cancel; `clicked` when the countdown's own Cancel was clicked.
+    Cancel { clicked: bool },
 }
 
 impl Stage {
@@ -192,7 +205,7 @@ pub struct Selection {
 
 /// Captures every monitor and covers each with an overlay to choose from. A
 /// screenshot taken inside picos waits `delay` seconds first, counting down
-/// in the main window. While a capture is open, another request brings its
+/// where the user is. While a capture is open, another request brings its
 /// overlays forward; one during the delay or the capture starts nothing.
 #[tauri::command]
 pub async fn start_capture<R: Runtime>(
@@ -203,16 +216,22 @@ pub async fn start_capture<R: Runtime>(
     start(&app, purpose, delay).await
 }
 
-/// A screenshot of the screen as it is now, for the system-wide shortcut
+/// A capture asked for outside the main window, by the system-wide shortcut
 /// (`hotkey.rs`). picos may be behind other apps or on another desktop, so
 /// a failure brings the main window forward to say why.
-pub async fn take_screenshot<R: Runtime>(app: &AppHandle<R>) {
-    if let Err(error) = start(app, Purpose::Screenshot, 0).await
+pub async fn start_outside<R: Runtime>(app: &AppHandle<R>, purpose: Purpose, delay: u32) {
+    if let Err(error) = start(app, purpose, delay).await
         && let Some(main) = app.get_webview_window(MAIN)
     {
-        bring_forward(&main);
+        window::bring_forward(&main);
         let _ = app.emit_to(MAIN, FAILED, &error);
     }
+}
+
+/// Ends any capture, or the delay before one, without a screenshot: the
+/// main window is gone.
+pub fn cancel<R: Runtime>(app: &AppHandle<R>) {
+    end(app, None);
 }
 
 async fn start<R: Runtime>(
@@ -231,8 +250,8 @@ async fn start<R: Runtime>(
                 return Ok(());
             }
             // The system-wide shortcut during the delay: the screen now.
-            Stage::Delay(now) if delay == 0 => {
-                let _ = now.send(());
+            Stage::Delay(wake) if delay == 0 => {
+                let _ = wake.send(Wake::Now);
                 return Ok(());
             }
             // The same key press twice (the system-wide shortcut and the
@@ -255,6 +274,11 @@ async fn start<R: Runtime>(
                 .await?;
         let mut stage = captures.lock();
         if !waited || !matches!(*stage, Stage::Delay(_)) {
+            // macOS: no overlays will make picos a regular app again.
+            #[cfg(target_os = "macos")]
+            if waited {
+                crate::dock::show(app);
+            }
             return Ok(());
         }
         *stage = Stage::Capturing;
@@ -263,29 +287,55 @@ async fn start<R: Runtime>(
     if started.is_err() {
         // Nothing to choose from: close what opened.
         end(app, None);
+        // macOS: the countdown may have made picos an accessory app.
+        #[cfg(target_os = "macos")]
+        crate::dock::show(app);
     }
     started
 }
 
-/// Counts `seconds` down in the main window, one a second, then gives it
-/// time to take the countdown off screen; false when the screenshot was
-/// cancelled. The time is kept here, not in the page: a webview that is
-/// not on screen, as when the user switches to another desktop or Space,
-/// slows its timers down.
-fn count_down<R: Runtime>(app: &AppHandle<R>, seconds: u32, signal: &mpsc::Receiver<()>) -> bool {
-    for left in (1..=seconds).rev() {
-        let _ = app.emit_to(MAIN, COUNTDOWN, left);
-        match signal.recv_timeout(Duration::from_secs(1)) {
-            Err(RecvTimeoutError::Timeout) => {}
-            Ok(()) => break,
-            Err(RecvTimeoutError::Disconnected) => return false,
+/// Counts `seconds` down, one a second, in the countdown window, which
+/// follows the pointer from screen to screen, then gives it time to leave
+/// the screen; false when the screenshot was cancelled. The time is kept
+/// here, not in a page: a webview that is not on screen, as when the user
+/// switches to another desktop or Space, slows its timers down.
+fn count_down<R: Runtime>(app: &AppHandle<R>, seconds: u32, wake: &mpsc::Receiver<Wake>) -> bool {
+    let webview_data = app.state::<Captures>().webview_data.clone();
+    let mut countdown = Countdown::open(app, webview_data.as_deref(), seconds);
+    let mut cancelled = None;
+    'count: for left in (1..=seconds).rev() {
+        countdown.tick(left);
+        let second = Instant::now() + Duration::from_secs(1);
+        while let Some(rest) = second.checked_duration_since(Instant::now()) {
+            match wake.recv_timeout(rest.min(FOLLOW_EVERY)) {
+                Err(RecvTimeoutError::Timeout) => countdown.follow(),
+                Ok(Wake::Now) => break 'count,
+                Ok(Wake::Cancel { clicked }) => {
+                    cancelled = Some(clicked);
+                    break 'count;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    cancelled = Some(false);
+                    break 'count;
+                }
+            }
         }
     }
-    let _ = app.emit_to(MAIN, COUNTDOWN, 0);
-    !matches!(
-        signal.recv_timeout(COUNTDOWN_GONE),
-        Err(RecvTimeoutError::Disconnected)
-    )
+    if cancelled.is_none() {
+        countdown.close();
+        cancelled = match wake.recv_timeout(COUNTDOWN_GONE) {
+            Ok(Wake::Cancel { clicked }) => Some(clicked),
+            Err(RecvTimeoutError::Disconnected) => Some(false),
+            Ok(Wake::Now) | Err(RecvTimeoutError::Timeout) => None,
+        };
+    }
+    match cancelled {
+        Some(clicked) => {
+            countdown.cancelled(clicked);
+            false
+        }
+        None => true,
+    }
 }
 
 async fn begin<R: Runtime>(
@@ -321,7 +371,7 @@ async fn begin<R: Runtime>(
     // does (DESIGN.md §6.5): picos is one while its overlays are open, its
     // Dock icon hidden until `end` makes it a regular app again.
     #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+    crate::dock::hide(app)?;
     for (index, (units, place)) in places.into_iter().enumerate() {
         open_overlay(app, captures, index, units, place)?;
     }
@@ -433,19 +483,19 @@ fn open_overlay<R: Runtime>(
     Ok(())
 }
 
-/// macOS: lets the overlay into a full-screen app's Space, which a window
-/// that joins every Space does not enter on that alone
+/// macOS: lets an overlay or the countdown into a full-screen app's Space,
+/// which a window that joins every Space does not enter on that alone
 /// (`NSWindowCollectionBehaviorFullScreenAuxiliary`); picos must also be an
-/// accessory app then (`begin`). AppKit wants this on the main thread,
+/// accessory app then (`dock.rs`). AppKit wants this on the main thread,
 /// where only the window's address goes: finding its `NSWindow` among the
 /// app's windows needs no `unsafe`.
 #[cfg(target_os = "macos")]
-fn join_full_screen_spaces<R: Runtime>(overlay: &WebviewWindow<R>) -> tauri::Result<()> {
+pub fn join_full_screen_spaces<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSWindow, NSWindowCollectionBehavior};
 
-    let address = overlay.ns_window()?.addr();
-    overlay.run_on_main_thread(move || {
+    let address = window.ns_window()?.addr();
+    window.run_on_main_thread(move || {
         let Some(main_thread) = MainThreadMarker::new() else {
             return;
         };
@@ -464,7 +514,7 @@ fn join_full_screen_spaces<R: Runtime>(overlay: &WebviewWindow<R>) -> tauri::Res
 
 /// macOS: the app in front now, unless it is picos.
 #[cfg(target_os = "macos")]
-fn app_in_front() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+pub fn app_in_front() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
     use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
     if NSRunningApplication::currentApplication().isActive() {
@@ -487,7 +537,7 @@ fn leave_accessory<R: Runtime>(app: &AppHandle<R>, session: &Session, cancelled:
             front.activateWithOptions(NSApplicationActivationOptions::empty());
         });
     }
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    crate::dock::show(app);
 }
 
 /// The monitor an overlay window covers, from its label.
@@ -664,7 +714,13 @@ pub async fn finish_capture<R: Runtime>(
 /// Ends the capture, or the screenshot delay before it, without a
 /// screenshot.
 #[tauri::command]
-pub fn cancel_capture<R: Runtime>(app: AppHandle<R>) {
+pub fn cancel_capture<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) {
+    // The countdown's own Cancel: `count_down` hands the keyboard back.
+    if window.label() == countdown::LABEL
+        && let Stage::Delay(wake) = &*app.state::<Captures>().lock()
+    {
+        let _ = wake.send(Wake::Cancel { clicked: true });
+    }
     end(&app, None);
 }
 
@@ -762,20 +818,12 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
     let Some(main) = app.get_webview_window(MAIN) else {
         return;
     };
-    bring_forward(&main);
+    window::bring_forward(&main);
     let _ = match outcome {
         Outcome::Saved(path) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
         Outcome::Scanned(found) => app.emit_to(MAIN, SCANNED, found),
         Outcome::Picked(color) => app.emit_to(MAIN, PICKED, color),
     };
-}
-
-/// Shows the main window in front, out of the Dock or taskbar if it was
-/// minimized.
-fn bring_forward<R: Runtime>(main: &WebviewWindow<R>) {
-    let _ = main.unminimize();
-    let _ = main.show();
-    let _ = main.set_focus();
 }
 
 #[cfg(test)]

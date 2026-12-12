@@ -12,7 +12,6 @@
   import BatchSheet from './features/batch/BatchSheet.svelte';
   import { benchConfig, runBench } from './features/bench/bench';
   import { screenshotShortcut } from './features/capture/screenshot-shortcut.svelte';
-  import ScreenshotCountdown from './features/capture/ScreenshotCountdown.svelte';
   import ColorCard from './features/color/ColorCard.svelte';
   import PaletteSheet from './features/color/PaletteSheet.svelte';
   import { otherIndex } from './features/compare/compare';
@@ -121,7 +120,10 @@
   let confirmingTrash = $state(false);
   /** The alert saying that macOS has not given picos the screen (DESIGN.md §6.5). */
   let captureDenied = $state(false);
-  /** Seconds left of the screenshot delay (DESIGN.md §6.5); null when none is counting down. */
+  /**
+   * Seconds left of the screenshot delay (DESIGN.md §6.5), which a window of its own counts down; null when none is
+   * counting down. Esc here cancels it.
+   */
   let countdown = $state<number | null>(null);
   let exporting = $state(false);
   let stitching = $state(false);
@@ -1439,10 +1441,6 @@
         <ImageDown size={32} strokeWidth={1.25} />
         <span>{t('viewer.dropToOpen')}</span>
       </div>
-    {/if}
-
-    {#if countdown !== null}
-      <ScreenshotCountdown seconds={countdown} oncancel={cancelCountdown} />
     {/if}
 
     <Toast />

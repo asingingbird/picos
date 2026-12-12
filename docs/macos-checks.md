@@ -44,6 +44,7 @@ Screenshots are saved in the profile's `screenshots` folder when
 |---|---|---|
 | With a second display at another scale (the Retina panel and an external 1× screen): take a screenshot and drag an area on each display | Each overlay lies exactly over its display and shows the frozen screen without picos; the saved PNG has that display's own pixels | ROADMAP.md, P4, overlay item; DESIGN.md §6.5, "Coordinates" |
 | ⌘K → "Create QR Code": Wi-Fi with a password, Export PNG; point the iPhone camera at the file on screen | The iPhone offers to join that network | ROADMAP.md, P4, QR item |
+| With a second display: Settings → General → Screenshot delay 5 s; Take Screenshot, then move the pointer to the other display | The countdown moves to the middle of that display within a moment and is not in the screenshot (one display only was checked on 2026-12-12) | DESIGN.md §6.5, "Screenshot delay" |
 
 ## P5 features
 

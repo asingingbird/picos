@@ -148,7 +148,9 @@ fn pressed<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { capture::take_screenshot(&app).await });
+    tauri::async_runtime::spawn(async move {
+        capture::start_outside(&app, capture::Purpose::Screenshot, 0).await;
+    });
 }
 
 /// Whether this is a Wayland session, where only the compositor binds keys

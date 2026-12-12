@@ -156,6 +156,7 @@ picos/
 |---|---|---|
 | Main | Viewer and editor; one per running picos (single instance) | Custom title bar (§7.2); opens at 1120 × 760, at least 500 × 360; size and position are not remembered; on Linux its page reloads when WebKit's web process dies (§8.1) |
 | Capture overlay | One per monitor during a screenshot | `decorations: false`, `alwaysOnTop`, `skipTaskbar`, not resizable, no shadow, visible on all workspaces (on macOS also a full-screen app's Space); full screen on X11 (§6.5); it shows the frozen frame of its monitor, so it is opaque |
+| Countdown | The screenshot delay, while it lasts (§6.5) | `decorations: false`, transparent around its panel, `alwaysOnTop`, `skipTaskbar`, not resizable, never focused, visible on all workspaces (on macOS also a full-screen app's Space); sized to its panel by its page and kept in the middle of the screen the pointer is on |
 | Pin | A screenshot or image floating above other windows | Always on top, borderless, optional click-through via `set_ignore_cursor_events` **[verified]**, adjustable opacity |
 
 Launching picos while it is already running forwards the file arguments to
@@ -734,18 +735,43 @@ sequenceDiagram
   opens in the annotate tool); Cancel leaves every window where it was.
   The system's own screenshot shortcuts stay as they are.
 - **Screenshot delay** (Settings → General: Off, 3 s, 5 s, or 10 s; Off by
-  default) applies to Take Screenshot started inside picos, so the user can
-  switch to another app, desktop, or Space first. The main window shows a
-  countdown with Cancel; Esc cancels too. Rust keeps the time
-  (`count_down` in `capture.rs`) and sends each second left: a webview that
-  is off screen, as on another desktop or Space, slows its own timers. At
-  0 the countdown leaves the page without a transition and the screen is
-  captured 150 ms later, so the screenshot does not show it. **[verified
-  on macOS 27.2, 2026-12-11, 5 s]**: a switch to another desktop 2.5 s in
-  put the overlay there 5.6 s after the click; Esc or Cancel during the
-  countdown stopped it (no overlay within 7 s); ⇧⌘X with picos in front
-  counted down and opened one overlay, at 5.5 s. A switch to a full-screen
-  app is under "Desktops and Spaces".
+  default) applies to Take Screenshot started inside picos, so the user
+  can switch to another app, desktop, or Space first. A window of its own
+  counts it down, with Cancel, where the
+  user is (`countdown.rs`; owner, 2026-12-12, as until then the main
+  window showed the countdown, unseen from another desktop or Space): on
+  every Space on macOS, over a full-screen app too (picos is an accessory
+  app from the delay's start, see "Desktops and Spaces"), and on every
+  workspace on X11, in the middle of the screen the pointer is on, which
+  it checks every 200 ms and moves to. It never takes the keyboard; its
+  page measures the panel, and Rust sizes and places the window. Windows
+  has no window on every virtual desktop (tao leaves
+  `visible_on_all_workspaces` out there), so there the countdown stays on
+  the desktop it opened on **[to verify]**. Esc in the main window cancels
+  too. Rust keeps the time (`count_down` in `capture.rs`) and sends each
+  second left: a webview that is off screen, as on another desktop or
+  Space, slows its own timers. At 0 the countdown window closes and the
+  screen is captured 150 ms later, so the screenshot does not show it. A
+  click on Cancel makes picos the active app, and as the countdown closes
+  macOS would make picos's main window key and switch to its Space, so
+  after such a click the app that was in front gets the keyboard back
+  first, as with the overlays' Cancel: the countdown notes the app in
+  front at each check, and puts back the one that was in front until
+  picos became active, if that was less than a second before the click.
+  **[verified on macOS 27.2, 2026-12-11, 5 s, with the countdown still in
+  the main window]**: a switch to another desktop 2.5 s in put the
+  overlay there 5.6 s after the click; Esc or Cancel during the countdown
+  stopped it (no overlay within 7 s); ⇧⌘X with picos in front counted
+  down and opened one overlay, at 5.5 s. **[verified on macOS 27.2,
+  2026-12-12, a development build, 5 s, n = 1 each]**: started from the
+  title bar, the countdown showed 220 × 192 pt in the middle of the
+  screen, the main window showing none, and the frozen frame did not hold
+  it; after a switch to full-screen Chrome 0.9 s in, it showed there over
+  Chrome, and the overlay opened there at 6 s; a click on its Cancel there
+  stopped the screenshot (no overlay within 5.5 s) and left Chrome in
+  front on its Space, picos back in the Dock; Esc in the main window
+  stopped it too. With one display, moving to another screen was not
+  tried **[to verify]**.
 - **System-wide shortcut** (Settings → General, on by default). While
   picos runs, Take Screenshot's chord, as Settings → Shortcuts binds it, is
   registered with the OS through `tauri-plugin-global-shortcut` 2.4.1
@@ -825,8 +851,10 @@ sequenceDiagram
   Windows opens new windows on the current virtual desktop anyway. On macOS
   they also get `NSWindowCollectionBehaviorFullScreenAuxiliary`, which
   admits them to a full-screen app's Space, and picos becomes an accessory
-  app while they are open (`ActivationPolicy::Accessory`, set in `begin`
-  and undone in `end`), since macOS draws no regular app's window over
+  app while they are open, and during the delay's countdown before them,
+  which gets the same behavior (`ActivationPolicy::Accessory`, `dock.rs`,
+  set in `begin` or as the countdown opens and undone in `end` or as a
+  cancelled countdown closes), since macOS draws no regular app's window over
   another app's full-screen Space: on macOS 27.2 (2026-12-11) the overlay
   of a regular picos opened on the main window's Space instead, holding
   the full-screen app's frozen frame, and picos became the active app

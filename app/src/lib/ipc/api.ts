@@ -410,7 +410,8 @@ export const api = {
   saveImage: (id: number) => invoke<void>('save_image', { id }),
   /**
    * Captures every monitor, picos included, and covers each with an overlay window (DESIGN.md §6.5), to save a
-   * screenshot, scan for codes, or pick a color; after `delay` seconds, told by `CAPTURE_COUNTDOWN`.
+   * screenshot, scan for codes, or pick a color; after `delay` seconds, which a countdown window counts down where
+   * the user is, and `CAPTURE_COUNTDOWN` tells this window too.
    */
   startCapture: (purpose: CapturePurpose, delay = 0) => invoke<void>('start_capture', { purpose, delay }),
   /** What the overlay window calling it shows. */
@@ -421,6 +422,10 @@ export const api = {
   finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
   /** Ends the capture, or the delay before it, without a screenshot. */
   cancelCapture: () => invoke<void>('cancel_capture'),
+  /** The seconds left of the screenshot delay, for the countdown window as it opens. */
+  countdownSeconds: () => invoke<number>('countdown_seconds'),
+  /** Sizes the countdown window to `width` × `height` CSS pixels and puts it in the middle of the screen the pointer is on. */
+  placeCountdown: (width: number, height: number) => invoke<void>('place_countdown', { width, height }),
   /** Registers `chord` as the system-wide screenshot shortcut in place of the one before; null for none. */
   setScreenshotShortcut: (chord: string | null) =>
     invoke<ScreenshotShortcutStatus>('set_screenshot_shortcut', { chord }),
@@ -859,7 +864,7 @@ export const CAPTURE_SCANNED = 'capture-scanned';
 /** Event from `capture.rs`, with the color of the screen pixel picked (`PickedColor`). */
 export const CAPTURE_PICKED = 'capture-picked';
 
-/** Event from `capture.rs`, with the seconds left of the screenshot delay; 0 when it is over. */
+/** Event from `capture.rs`, with the seconds left of the screenshot delay; 0, to the main window, when it is over. */
 export const CAPTURE_COUNTDOWN = 'capture-countdown';
 
 /** Event from `capture.rs`, with why a screenshot the system-wide shortcut asked for failed (`CommandError`). */

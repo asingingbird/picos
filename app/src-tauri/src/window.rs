@@ -82,6 +82,14 @@ pub fn create_main<R: Runtime>(
     Ok(())
 }
 
+/// Shows the main window in front, out of the Dock or taskbar if it was
+/// minimized.
+pub fn bring_forward<R: Runtime>(main: &tauri::WebviewWindow<R>) {
+    let _ = main.unminimize();
+    let _ = main.show();
+    let _ = main.set_focus();
+}
+
 /// Linux: when WebKit's web process dies, the window stays frozen on its
 /// last frame for good (seen once in five browse runs with NVIDIA's driver,
 /// DESIGN.md §8.1). Reloading starts the page again in a new one; not twice

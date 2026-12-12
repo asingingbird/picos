@@ -7,6 +7,9 @@ mod bench;
 mod capture;
 mod color;
 mod commands;
+mod countdown;
+#[cfg(target_os = "macos")]
+mod dock;
 mod edits;
 mod export;
 mod files;
@@ -78,6 +81,7 @@ fn main() {
         .manage(pdf::MadePdf::default())
         .manage(color::Palettes::default())
         .manage(update::Download::default())
+        .manage(countdown::Countdowns::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_image,
@@ -112,6 +116,8 @@ fn main() {
             capture::show_overlay,
             capture::finish_capture,
             capture::cancel_capture,
+            countdown::countdown_seconds,
+            countdown::place_countdown,
             hotkey::set_screenshot_shortcut,
             color::color_sample,
             color::color_palette,
@@ -178,12 +184,14 @@ fn main() {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
             }
             window::create_main(app.handle(), profile.webview.as_deref())?;
-            // Pins belong to the session: none outlives the main window.
+            // Pins and captures belong to the session: none outlives the
+            // main window, so picos quits with it.
             if let Some(main) = app.get_webview_window(window::MAIN) {
                 let handle = app.handle().clone();
                 main.on_window_event(move |event| {
                     if matches!(event, tauri::WindowEvent::Destroyed) {
                         pin::close_all(&handle);
+                        capture::cancel(&handle);
                     }
                 });
             }

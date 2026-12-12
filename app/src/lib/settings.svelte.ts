@@ -238,12 +238,17 @@ export class SettingsStore {
 
 let windowTheme: Settings['theme'] | undefined;
 
-function applyToDocument(settings: Settings): void {
+/** Gives the document the theme, accent, and interface size of `settings`, as every window of picos with a panel shows them. */
+export function applyAppearance(settings: Settings): void {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
   for (const [name, value] of Object.entries(appearanceVars(settings))) {
     root.style.setProperty(name, value);
   }
+}
+
+function applyToDocument(settings: Settings): void {
+  applyAppearance(settings);
   if (settings.theme === windowTheme) return;
   windowTheme = settings.theme;
   // The Windows title bar and the macOS traffic lights follow the window's theme.
