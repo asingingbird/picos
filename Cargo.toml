@@ -120,22 +120,30 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
   "CGWindow",
 ] }
 # The macOS version (`NSProcessInfo`), since ONNX Runtime's Apple Silicon
-# build needs macOS 14 (DESIGN.md §6.8). Already in the tree through Tauri.
+# build needs macOS 14 (DESIGN.md §6.8), and the Dock icon's bytes in a
+# development build (`NSData`). Already in the tree through Tauri.
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
+  "NSData",
   "NSProcessInfo",
 ] }
 # The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
 # only when a webview starts (DESIGN.md §7.6), and for the capture overlays
 # (§6.5) the collection behavior that lets them into a full-screen app's
 # Space and the app in front, which Cancel puts back (`NSRunningApplication`).
-# Already in the tree through Tauri.
+# Development builds also draw the Dock icon again after a capture
+# (`NSDockTile`, `NSImageView`). Already in the tree through Tauri.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSAccessibility",
   "NSApplication",
+  "NSControl",
+  "NSDockTile",
+  "NSImage",
+  "NSImageView",
   "NSResponder",
   "NSRunningApplication",
+  "NSView",
   "NSWindow",
   "NSWorkspace",
 ] }

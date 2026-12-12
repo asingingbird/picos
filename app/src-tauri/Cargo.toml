@@ -47,11 +47,13 @@ gtk.workspace = true
 gdkx11.workspace = true
 webkit2gtk.workspace = true
 
-# The "Reduce motion" setting (`motion.rs`), and the capture overlays'
-# collection behavior and the app in front of them (`capture.rs`).
+# The "Reduce motion" setting (`motion.rs`), the capture overlays'
+# collection behavior and the app in front of them (`capture.rs`), and the
+# Dock icon of a development build (`dock.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 
 [features]
 # Compiles the embedded WebDriver server for the end-to-end tests into test

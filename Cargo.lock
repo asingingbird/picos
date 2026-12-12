@@ -4415,6 +4415,7 @@ dependencies = [
  "lru",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "picos-ai",
  "picos-capture",
  "picos-core",

@@ -883,6 +883,19 @@ sequenceDiagram
   and Esc left Safari in front there; a click on Safari's window saved it
   (2648 × 1880 px) and switched to picos's desktop. Started from picos's
   title bar, Esc left picos in front with its Dock icon and menu bar back.
+  A development build runs the bare executable, which macOS shows in the
+  Dock with its generic "exec" icon. Tauri sets picos's icon once at
+  launch, and macOS forgets it whenever an accessory app becomes a regular
+  one, so after every capture a `tauri dev` picos showed "exec"; it now
+  draws its icon as the Dock tile's content each time it becomes regular
+  again (`dock.rs`, development builds only). A test app showed the same
+  (n = 1 each): a bare executable's icon set with `applicationIconImage`
+  turned to "exec" after accessory and back and came back when set again,
+  and with the Dock tile's content set at once it never left; in a bundle
+  the icon stayed without either, as picos's release bundle takes its
+  icon from `icon.icns`. **[verified on macOS 27.2, 2026-12-12, a
+  development build]**: after a capture and after a cancelled countdown,
+  the Dock showed picos's icon.
   On X11 (2026-12-11, at `56024f4`) Ctrl+Shift+X from workspace 2 showed
   the sticky overlay there, shifted then as under "Coordinates", and a
   click saved the screenshot, after which GNOME switched to workspace 1,
