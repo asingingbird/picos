@@ -4459,6 +4459,7 @@ dependencies = [
  "gtk",
  "image",
  "lru",
+ "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -4467,6 +4468,7 @@ dependencies = [
  "picos-core",
  "serde",
  "serde_json",
+ "tao",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -4478,6 +4480,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "trash",
+ "tray-icon",
  "webkit2gtk",
  "xattr",
 ]

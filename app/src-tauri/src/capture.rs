@@ -23,19 +23,19 @@ use picos_capture::{Area, Units};
 use picos_core::color::{Color, ToSrgb};
 use picos_core::export::{self, Embedded, ExportFormat, ExportOptions};
 use picos_core::qr::{self, Found};
-use picos_core::render::{self, Encoding};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, State, Webview,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, Runtime, State, Webview, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::color::PickedColor;
 use crate::commands::CommandError;
 use crate::countdown::{self, Countdown};
 use crate::pin;
 use crate::profile::Profile;
-use crate::registry::Registry;
 use crate::window::{self, MAIN};
 
 /// Overlay windows are named this, then the index of their monitor.
@@ -74,7 +74,6 @@ const FOLLOW_EVERY: Duration = Duration::from_millis(200);
 /// the main window (WebView2 wants one environment per process), and the
 /// folder screenshots go to when the profile names one.
 pub struct Captures {
-    frames: PathBuf,
     webview_data: Option<PathBuf>,
     screenshots: Option<PathBuf>,
     stage: Mutex<Stage>,
@@ -120,18 +119,36 @@ struct Session {
     /// Cancel puts back in front (`leave_accessory`).
     #[cfg(target_os = "macos")]
     in_front: Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>,
+    /// macOS: whether picos switched to an accessory app for this capture
+    /// (only when another app was in front, so overlays can enter its
+    /// full-screen Space without hiding picos when picos itself is in front).
+    #[cfg(target_os = "macos")]
+    hid_dock: bool,
 }
 
 /// What a capture is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Purpose {
-    /// A screenshot, saved and opened for annotating.
-    Screenshot,
+    /// Capture a chosen window (hover highlights windows, click captures).
+    ScreenshotWindow,
+    /// Capture a dragged rectangular area.
+    ScreenshotArea,
+    /// Capture the entire screen under the pointer right away (after delay).
+    ScreenshotFullscreen,
     /// The codes in the area chosen, read and nothing saved.
     ScanQr,
     /// The color of the pixel clicked, read and nothing saved.
     PickColor,
+}
+
+impl Purpose {
+    pub fn is_screenshot(self) -> bool {
+        matches!(
+            self,
+            Self::ScreenshotWindow | Self::ScreenshotArea | Self::ScreenshotFullscreen
+        )
+    }
 }
 
 /// How a capture ended, for the main window.
@@ -142,12 +159,11 @@ enum Outcome {
 }
 
 struct Screen {
-    image: RgbImage,
-    /// The color profile `image`'s values are in (`None`: sRGB), which its
-    /// frame file carries too.
+    monitor_id: u32,
+    /// The color profile this display's values are in (`None`: sRGB).
     icc_profile: Option<Arc<[u8]>>,
-    frame: u64,
-    file: PathBuf,
+    width: u32,
+    height: u32,
     units: Units,
     place: (i32, i32, u32, u32),
     primary: bool,
@@ -157,7 +173,6 @@ struct Screen {
 impl Captures {
     pub fn new(profile: &Profile) -> Self {
         Self {
-            frames: profile.cache.join("captures"),
             webview_data: profile.webview.clone(),
             screenshots: profile.screenshots.clone(),
             stage: Mutex::new(Stage::Idle),
@@ -169,18 +184,28 @@ impl Captures {
     }
 }
 
-/// What an overlay shows: its monitor's frozen frame, and the windows on it.
+/// What a transparent live overlay needs: its monitor's capture pixel size,
+/// the windows on it, and what the capture is for.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Overlay {
-    /// The frame's registry ID, for `picos://`.
-    pub frame: u64,
     pub width: u32,
     pub height: u32,
-    /// Front to back, in the frame's pixels.
+    /// Front to back, in capture pixels.
     pub windows: Vec<OverlayWindow>,
     /// What the capture is for, which the overlay's hint tells.
     pub purpose: Purpose,
+}
+
+/// Live 15×15 sRGB pixel patch around the pointer for the Pick Color loupe.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoupePatch {
+    pub size: u32,
+    /// Row-major sRGB RGBA bytes (`size * size * 4`).
+    pub pixels: Vec<u8>,
+    /// Center pixel's hex color (`#RRGGBB`).
+    pub hex: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -279,29 +304,33 @@ async fn start<R: Runtime>(
             Some(wait)
         }
     };
+    let mut countdown_hid_dock = false;
     if let Some(wait) = delayed {
         let counter = app.clone();
-        let waited =
+        let (waited, hid_dock) =
             tauri::async_runtime::spawn_blocking(move || count_down(&counter, delay, &wait))
                 .await?;
+        countdown_hid_dock = hid_dock;
         let mut stage = captures.lock();
         if !waited || !matches!(*stage, Stage::Delay(_)) {
             // macOS: no overlays will make picos a regular app again.
             #[cfg(target_os = "macos")]
-            if waited {
+            if waited && countdown_hid_dock {
                 crate::dock::show(app);
             }
             return Ok(());
         }
         *stage = Stage::Capturing;
     }
-    let started = begin(app, &captures, purpose).await;
+    let started = begin(app, &captures, purpose, countdown_hid_dock).await;
     if started.is_err() {
         // Nothing to choose from: close what opened.
         end(app, None);
         // macOS: the countdown may have made picos an accessory app.
         #[cfg(target_os = "macos")]
-        crate::dock::show(app);
+        if countdown_hid_dock {
+            crate::dock::show(app);
+        }
     }
     started
 }
@@ -311,7 +340,11 @@ async fn start<R: Runtime>(
 /// the screen; false when the screenshot was cancelled. The time is kept
 /// here, not in a page: a webview that is not on screen, as when the user
 /// switches to another desktop or Space, slows its timers down.
-fn count_down<R: Runtime>(app: &AppHandle<R>, seconds: u32, wake: &mpsc::Receiver<Wake>) -> bool {
+fn count_down<R: Runtime>(
+    app: &AppHandle<R>,
+    seconds: u32,
+    wake: &mpsc::Receiver<Wake>,
+) -> (bool, bool) {
     let webview_data = app.state::<Captures>().webview_data.clone();
     let mut countdown = Countdown::open(app, webview_data.as_deref(), seconds);
     let mut cancelled = None;
@@ -341,53 +374,123 @@ fn count_down<R: Runtime>(app: &AppHandle<R>, seconds: u32, wake: &mpsc::Receive
             Ok(Wake::Now) | Err(RecvTimeoutError::Timeout) => None,
         };
     }
+    let hid_dock = countdown.hid_dock();
     match cancelled {
         Some(clicked) => {
             countdown.cancelled(clicked);
-            false
+            (false, false)
         }
-        None => true,
+        None => (true, hid_dock),
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 async fn begin<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
     purpose: Purpose,
+    countdown_hid_dock: bool,
 ) -> Result<(), CommandError> {
-    let titles = offered_titles(app);
-    let frames = captures.frames.clone();
-    let mut screens =
-        tauri::async_runtime::spawn_blocking(move || capture_screens(&frames, &titles)).await??;
-    let registry = app.state::<Registry>();
-    for screen in &mut screens {
-        let info = picos_core::probe::probe_file(&screen.file)?;
-        let modified = fs::metadata(&screen.file)
-            .and_then(|meta| meta.modified())
-            .ok();
-        screen.frame = registry.register(&screen.file, info, modified);
+    if purpose == Purpose::ScreenshotFullscreen {
+        return capture_fullscreen(app, captures, countdown_hid_dock).await;
     }
+    let titles = offered_titles(app);
+    let screens = tauri::async_runtime::spawn_blocking(move || describe_screens(&titles)).await??;
     // In place before the overlays load, which ask for it.
     let places: Vec<_> = screens
         .iter()
         .map(|screen| (screen.units, screen.place))
         .collect();
+    #[cfg(target_os = "macos")]
+    let in_front = app_in_front();
+    // macOS draws no regular app's window over another app's full-screen
+    // Space, whatever its collection behavior, but an accessory app's it
+    // does (DESIGN.md §6.5). Only switch to accessory when another app is in
+    // front (or the countdown already did), so taking a screenshot while
+    // picos itself is in front never hides picos or flickers its Dock icon.
+    #[cfg(target_os = "macos")]
+    let need_accessory = countdown_hid_dock || in_front.is_some();
     *captures.lock() = Stage::Open(Session {
         screens,
         purpose,
         #[cfg(target_os = "macos")]
-        in_front: app_in_front(),
+        in_front,
+        #[cfg(target_os = "macos")]
+        hid_dock: need_accessory,
     });
-    // macOS draws no regular app's window over another app's full-screen
-    // Space, whatever its collection behavior, but an accessory app's it
-    // does (DESIGN.md §6.5): picos is one while its overlays are open, its
-    // Dock icon hidden until `end` makes it a regular app again.
     #[cfg(target_os = "macos")]
-    crate::dock::hide(app)?;
+    if need_accessory && !countdown_hid_dock {
+        crate::dock::hide(app)?;
+    }
     for (index, (units, place)) in places.into_iter().enumerate() {
         open_overlay(app, captures, index, units, place)?;
     }
     Ok(())
+}
+
+/// Captures the full monitor the pointer is currently on (falling back to the
+/// primary monitor), saves it immediately to Screenshots, and hands it to the
+/// main window without opening selection overlays.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+async fn capture_fullscreen<R: Runtime>(
+    app: &AppHandle<R>,
+    captures: &Captures,
+    countdown_hid_dock: bool,
+) -> Result<(), CommandError> {
+    let titles = offered_titles(app);
+    let pointer = pointer_position(app);
+    let screens = tauri::async_runtime::spawn_blocking(move || {
+        picos_capture::capture(picos_capture::Own {
+            pid: std::process::id(),
+            titles: &titles,
+        })
+    })
+    .await??;
+    let chosen = pick_fullscreen_screen(screens, pointer).ok_or(CommandError::NoCapture)?;
+    let image = DynamicImage::ImageRgba8(chosen.image).to_rgb8();
+    let folder = screenshots_folder(app, captures)?;
+    let path = tauri::async_runtime::spawn_blocking(move || save(&folder, &image)).await??;
+    *captures.lock() = Stage::Idle;
+    #[cfg(target_os = "macos")]
+    if countdown_hid_dock {
+        crate::dock::show(app);
+    }
+    if let Some(main) = app.get_webview_window(MAIN) {
+        window::bring_forward(&main);
+        let _ = app.emit_to(MAIN, CAPTURED, path.to_string_lossy());
+    }
+    Ok(())
+}
+
+/// The pointer's position in the same coordinates `xcap` uses for monitors:
+/// logical points on macOS, physical pixels elsewhere.
+fn pointer_position<R: Runtime>(app: &AppHandle<R>) -> Option<(f64, f64)> {
+    let pointer = app.cursor_position().ok()?;
+    let scale = if cfg!(target_os = "macos") {
+        app.primary_monitor().ok()??.scale_factor()
+    } else {
+        1.0
+    };
+    Some((pointer.x / scale, pointer.y / scale))
+}
+
+fn pick_fullscreen_screen(
+    screens: Vec<picos_capture::Screen>,
+    pointer: Option<(f64, f64)>,
+) -> Option<picos_capture::Screen> {
+    if let Some((px, py)) = pointer
+        && let Some(pos) = screens.iter().position(|s| {
+            let (left, top) = (f64::from(s.x), f64::from(s.y));
+            (left..left + f64::from(s.width)).contains(&px)
+                && (top..top + f64::from(s.height)).contains(&py)
+        })
+    {
+        return Some(screens.into_iter().nth(pos).unwrap());
+    }
+    if let Some(pos) = screens.iter().position(|s| s.primary) {
+        return Some(screens.into_iter().nth(pos).unwrap());
+    }
+    screens.into_iter().next()
 }
 
 /// The titles of picos's own windows the overlay offers for a click like
@@ -401,45 +504,31 @@ fn offered_titles<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
         .collect()
 }
 
-/// Every monitor's pixels, each also written to `frames` as a fast PNG for
-/// its overlay to show, with the windows on it, picos's own among them only
-/// those titled one of `titles`. The PNG carries the display's profile, so
-/// the overlay shows the frozen screen in the colors the screen had.
-fn capture_screens(frames: &Path, titles: &[String]) -> Result<Vec<Screen>, CommandError> {
-    let screens = picos_capture::capture(picos_capture::Own {
+/// Every monitor's live geometry and windows, without capturing pixels until
+/// the user confirms.
+fn describe_screens(titles: &[String]) -> Result<Vec<Screen>, CommandError> {
+    let screens = picos_capture::describe(picos_capture::Own {
         pid: std::process::id(),
         titles,
     })?;
-    fs::create_dir_all(frames)?;
-    screens
+    Ok(screens
         .into_iter()
-        .enumerate()
-        .map(|(index, screen)| {
-            // Screens have no transparency, whatever alpha the OS reports.
-            let image = DynamicImage::ImageRgba8(screen.image).to_rgb8();
-            let file = frames.join(format!("frame-{index}.png"));
-            let encoded = render::encode(
-                &DynamicImage::ImageRgb8(image.clone()),
-                screen.icc_profile.as_deref(),
-                Encoding::Png,
-            )?;
-            fs::write(&file, encoded.bytes)?;
-            Ok(Screen {
-                image,
-                icc_profile: screen.icc_profile.map(Arc::from),
-                frame: 0,
-                file,
-                units: screen.units,
-                place: (screen.x, screen.y, screen.width, screen.height),
-                primary: screen.primary,
-                windows: screen.windows,
-            })
+        .map(|screen| Screen {
+            monitor_id: screen.id,
+            icc_profile: screen.icc_profile.map(Arc::from),
+            width: screen.pixel_width,
+            height: screen.pixel_height,
+            units: screen.units,
+            place: (screen.x, screen.y, screen.width, screen.height),
+            primary: screen.primary,
+            windows: screen.windows,
         })
-        .collect()
+        .collect())
 }
 
 /// Opens the hidden overlay for monitor `index`, laid exactly over it. It
 /// shows itself once its frame has loaded (`show_overlay`).
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
 fn open_overlay<R: Runtime>(
     app: &AppHandle<R>,
     captures: &Captures,
@@ -451,6 +540,7 @@ fn open_overlay<R: Runtime>(
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title(OVERLAY_TITLE)
         .decorations(false)
+        .transparent(true)
         .always_on_top(true)
         // On the desktop, workspace, or Space the user is on, wherever the
         // main window is: on macOS it joins every Space, so the one in
@@ -474,7 +564,8 @@ fn open_overlay<R: Runtime>(
     }
     let overlay = builder.build()?;
     #[cfg(target_os = "macos")]
-    join_full_screen_spaces(&overlay)?;
+    configure_overlay_on_macos(&overlay, (x, y, width, height))?;
+    #[cfg(not(target_os = "macos"))]
     match units {
         Units::Physical => {
             overlay.set_position(PhysicalPosition::new(x, y))?;
@@ -504,7 +595,9 @@ fn open_overlay<R: Runtime>(
 #[cfg(target_os = "macos")]
 pub fn join_full_screen_spaces<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSWindow, NSWindowCollectionBehavior};
+    use objc2_app_kit::{
+        NSApplication, NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    };
 
     let address = window.ns_window()?.addr();
     window.run_on_main_thread(move || {
@@ -517,11 +610,71 @@ pub fn join_full_screen_spaces<R: Runtime>(window: &WebviewWindow<R>) -> tauri::
             .into_iter()
             .find(|window| std::ptr::from_ref::<NSWindow>(window).addr() == address)
         {
+            window.setLevel(NSPopUpMenuWindowLevel);
             window.setCollectionBehavior(
-                window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                window.collectionBehavior()
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::CanJoinAllSpaces,
             );
         }
     })
+}
+
+/// macOS: puts the capture overlay above both the Menu Bar (level 24) and the
+/// Dock (level 20), lets it enter full-screen Spaces, and sets its exact
+/// full-monitor AppKit frame after raising the level so AppKit never clamps it
+/// below the menu bar. That way the frozen frame aligns 1:1 with the screen
+/// and the pointer can pick colors or drag regions over the Dock and menu bar.
+#[cfg(target_os = "macos")]
+fn configure_overlay_on_macos<R: Runtime>(
+    window: &WebviewWindow<R>,
+    (x, y, width, height): (i32, i32, u32, u32),
+) -> tauri::Result<()> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSApplication, NSColor, NSScreen, NSScreenSaverWindowLevel, NSWindow,
+        NSWindowCollectionBehavior, NSWindowSharingType,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let address = window.ns_window()?.addr();
+    let (done, wait) = mpsc::sync_channel(1);
+    window.run_on_main_thread(move || {
+        let Some(main_thread) = MainThreadMarker::new() else {
+            let _ = done.send(());
+            return;
+        };
+        let windows = NSApplication::sharedApplication(main_thread).windows();
+        if let Some(window) = windows
+            .to_vec()
+            .into_iter()
+            .find(|window| std::ptr::from_ref::<NSWindow>(window).addr() == address)
+        {
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+            // Exclude our transparent overlay from macOS screen capture so the
+            // live color loupe and confirm-time capture never see our border or
+            // loupe.
+            window.setSharingType(NSWindowSharingType::None);
+            window.setLevel(NSScreenSaverWindowLevel);
+            window.setCollectionBehavior(
+                window.collectionBehavior()
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::CanJoinAllSpaces,
+            );
+            if let Some(primary) = NSScreen::screens(main_thread).firstObject() {
+                let primary_h = primary.frame().size.height;
+                let rect = NSRect::new(
+                    NSPoint::new(f64::from(x), primary_h - f64::from(y) - f64::from(height)),
+                    NSSize::new(f64::from(width), f64::from(height)),
+                );
+                window.setFrame_display(rect, true);
+            }
+        }
+        let _ = done.send(());
+    })?;
+    let _ = wait.recv_timeout(Duration::from_millis(500));
+    Ok(())
 }
 
 /// macOS: the app in front now, unless it is picos.
@@ -549,7 +702,9 @@ fn leave_accessory<R: Runtime>(app: &AppHandle<R>, session: &Session, cancelled:
             front.activateWithOptions(NSApplicationActivationOptions::empty());
         });
     }
-    crate::dock::show(app);
+    if session.hid_dock {
+        crate::dock::show(app);
+    }
 }
 
 /// The monitor an overlay window covers, from its label.
@@ -569,9 +724,8 @@ pub fn capture_overlay<R: Runtime>(
         .and_then(|index| session.screens.get(index))
         .ok_or(CommandError::NoCapture)?;
     Ok(Overlay {
-        frame: screen.frame,
-        width: screen.image.width(),
-        height: screen.image.height(),
+        width: screen.width,
+        height: screen.height,
         windows: screen
             .windows
             .iter()
@@ -586,6 +740,50 @@ pub fn capture_overlay<R: Runtime>(
             .collect(),
         purpose: session.purpose,
     })
+}
+
+/// Samples a live 15×15 sRGB pixel patch around physical pixel `(x, y)` on the
+/// overlay's monitor, for Pick Color's real-time loupe.
+#[tauri::command]
+pub async fn capture_loupe<R: Runtime>(
+    window: WebviewWindow<R>,
+    x: u32,
+    y: u32,
+    captures: State<'_, Captures>,
+) -> Result<LoupePatch, CommandError> {
+    const GRID: u32 = 15;
+    let (monitor_id, icc_profile) = {
+        let stage = captures.lock();
+        let session = stage.session()?;
+        let screen = screen_index(&window)
+            .and_then(|index| session.screens.get(index))
+            .ok_or(CommandError::NoCapture)?;
+        (screen.monitor_id, screen.icc_profile.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let patch = picos_capture::sample_patch(monitor_id, x, y, GRID)?;
+        let converter = ToSrgb::new(icc_profile.as_deref());
+        let mut pixels = patch.into_raw();
+        let (chunks, _) = pixels.as_chunks_mut::<4>();
+        for px in chunks {
+            px[3] = 255;
+            converter.convert(px);
+            px[3] = 255;
+        }
+        let mid = ((GRID / 2) * GRID + (GRID / 2)) as usize * 4;
+        let hex = format!(
+            "#{:02X}{:02X}{:02X}",
+            pixels[mid],
+            pixels[mid + 1],
+            pixels[mid + 2]
+        );
+        Ok(LoupePatch {
+            size: GRID,
+            pixels,
+            hex,
+        })
+    })
+    .await?
 }
 
 /// Shows the overlay `window` once its frame is on screen; the one on the
@@ -691,35 +889,88 @@ pub async fn finish_capture<R: Runtime>(
     captures: State<'_, Captures>,
 ) -> Result<(), CommandError> {
     let index = screen_index(&window).ok_or(CommandError::NoCapture)?;
-    let (image, icc_profile, purpose) = {
-        let stage = captures.lock();
-        let session = stage.session()?;
-        let screen = session.screens.get(index).ok_or(CommandError::NoCapture)?;
-        (
-            cut(&screen.image, selection).ok_or(CommandError::NoCapture)?,
-            screen.icc_profile.clone(),
-            session.purpose,
-        )
+    // Take ownership of the session and destroy the transparent overlays FIRST
+    // so the live screen is captured cleanly only at confirm time, with no
+    // selection border or loupe in the pixels.
+    let session = {
+        let mut stage = captures.lock();
+        if !matches!(*stage, Stage::Open(_)) {
+            return Err(CommandError::NoCapture);
+        }
+        let Stage::Open(session) = std::mem::take(&mut *stage) else {
+            unreachable!();
+        };
+        session
     };
+    let Some(screen) = session.screens.get(index) else {
+        #[cfg(target_os = "macos")]
+        leave_accessory(&app, &session, true);
+        return Err(CommandError::NoCapture);
+    };
+    let monitor_id = screen.monitor_id;
+    let icc_profile = screen.icc_profile.clone();
+    let purpose = session.purpose;
+
+    for (label, overlay) in app.webview_windows() {
+        if label.starts_with(OVERLAY) {
+            let _ = overlay.destroy();
+        }
+    }
+    // On Windows/Linux give the compositor a brief beat to drop the overlay
+    // window before grabbing live screen pixels. On macOS `NSWindowSharingType::None`
+    // already excludes the overlay from screen capture.
+    #[cfg(not(target_os = "macos"))]
+    let _ = tauri::async_runtime::spawn_blocking(|| {
+        std::thread::sleep(Duration::from_millis(60));
+    })
+    .await;
+
     let outcome = match purpose {
-        Purpose::Screenshot => {
+        Purpose::PickColor => {
+            let color = tauri::async_runtime::spawn_blocking(move || {
+                let patch = picos_capture::sample_patch(monitor_id, selection.x, selection.y, 1)?;
+                let px = patch.get_pixel(0, 0).0;
+                Ok::<_, CommandError>(PickedColor::from(screen_color(
+                    [px[0], px[1], px[2]],
+                    icc_profile.as_deref(),
+                )))
+            })
+            .await??;
+            Outcome::Picked(color)
+        }
+        Purpose::ScreenshotWindow | Purpose::ScreenshotArea | Purpose::ScreenshotFullscreen => {
             let folder = screenshots_folder(&app, &captures)?;
-            let path =
-                tauri::async_runtime::spawn_blocking(move || save(&folder, &image)).await??;
+            let path = tauri::async_runtime::spawn_blocking(move || {
+                let raw = picos_capture::capture_monitor(monitor_id)?;
+                let full = DynamicImage::ImageRgba8(raw).to_rgb8();
+                let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
+                save(&folder, &cropped)
+            })
+            .await??;
             Outcome::Saved(path)
         }
-        Purpose::ScanQr => Outcome::Scanned(
-            tauri::async_runtime::spawn_blocking(move || {
-                qr::decode(&DynamicImage::ImageRgb8(image))
+        Purpose::ScanQr => {
+            let found = tauri::async_runtime::spawn_blocking(move || {
+                let raw = picos_capture::capture_monitor(monitor_id)?;
+                let full = DynamicImage::ImageRgba8(raw).to_rgb8();
+                let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
+                Ok::<_, CommandError>(qr::decode(&DynamicImage::ImageRgb8(cropped)))
             })
-            .await?,
-        ),
-        Purpose::PickColor => Outcome::Picked(PickedColor::from(screen_color(
-            image.get_pixel(0, 0).0,
-            icc_profile.as_deref(),
-        ))),
+            .await??;
+            Outcome::Scanned(found)
+        }
     };
-    end(&app, Some(outcome));
+
+    #[cfg(target_os = "macos")]
+    leave_accessory(&app, &session, false);
+    if let Some(main) = app.get_webview_window(MAIN) {
+        window::bring_forward(&main);
+        let _ = match outcome {
+            Outcome::Saved(path) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
+            Outcome::Scanned(found) => app.emit_to(MAIN, SCANNED, found),
+            Outcome::Picked(color) => app.emit_to(MAIN, PICKED, color),
+        };
+    }
     Ok(())
 }
 
@@ -821,9 +1072,6 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
     }
     #[cfg(target_os = "macos")]
     leave_accessory(app, &session, outcome.is_none());
-    for screen in &session.screens {
-        let _ = fs::remove_file(&screen.file);
-    }
     let Some(outcome) = outcome else {
         return;
     };

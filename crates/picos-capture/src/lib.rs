@@ -45,6 +45,28 @@ pub enum Units {
     Logical,
 }
 
+/// One monitor's live geometry and windows, without capturing its pixels yet.
+#[derive(Debug)]
+pub struct MonitorInfo {
+    pub id: u32,
+    pub name: String,
+    pub primary: bool,
+    /// Where the monitor is and how large, in `units`.
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Capture image dimensions in physical pixels.
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub units: Units,
+    pub scale_factor: f32,
+    /// The ICC profile of the display's color space on macOS (`None` elsewhere).
+    pub icc_profile: Option<Vec<u8>>,
+    /// The windows showing on it, frontmost first, in capture pixels.
+    pub windows: Vec<Area>,
+}
+
 /// One monitor as it was at the moment of capture.
 #[derive(Debug)]
 pub struct Screen {
@@ -80,6 +102,7 @@ pub struct Area {
 /// A window as xcap lists it, in the monitors' units.
 #[derive(Debug, Clone)]
 struct Listed {
+    pid: u32,
     title: String,
     app: String,
     z: i32,
@@ -87,6 +110,13 @@ struct Listed {
     y: i32,
     width: u32,
     height: u32,
+}
+
+/// A window placed onto a monitor before full-screen chrome pieces are merged.
+#[derive(Debug, Clone)]
+struct Placed {
+    pid: u32,
+    area: Area,
 }
 
 /// picos's own windows: of the windows of process `pid`, the list offers
@@ -105,6 +135,190 @@ impl Own<'_> {
     fn offers(&self, pid: u32, title: &str) -> bool {
         pid != self.pid || self.titles.iter().any(|named| named == title)
     }
+}
+
+/// Describes every monitor and the visible windows on each without freezing
+/// the screen pixels yet, so transparent live overlays open immediately and
+/// pixels are only captured when the user confirms.
+pub fn describe(own: Own<'_>) -> Result<Vec<MonitorInfo>> {
+    if !permitted() {
+        request_permission();
+        return Err(Error::NotPermitted);
+    }
+    let monitors = xcap::Monitor::all()?;
+    if monitors.is_empty() {
+        return Err(Error::NoMonitor);
+    }
+    let windows = listed_windows(own);
+    monitors
+        .iter()
+        .map(|monitor| {
+            let (x, y, width, height) = (
+                monitor.x()?,
+                monitor.y()?,
+                monitor.width()?,
+                monitor.height()?,
+            );
+            let scale_factor = monitor.scale_factor().unwrap_or(1.0);
+            // On macOS xcap reports monitor geometry in logical points and
+            // captures in physical pixels (`width * scale_factor`). Elsewhere
+            // monitor geometry is already in physical pixels (Linux scales
+            // monitor origin/size separately via `window_units`).
+            let (pixel_width, pixel_height, scale, units) =
+                if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+                    let s = f64::from(scale_factor.max(1.0));
+                    let pw = (f64::from(width) * s).round().max(1.0) as u32;
+                    let ph = (f64::from(height) * s).round().max(1.0) as u32;
+                    let units = if (s - 1.0).abs() < 0.01 {
+                        Units::Physical
+                    } else {
+                        Units::Logical
+                    };
+                    (pw, ph, s, units)
+                } else {
+                    (width, height, 1.0, Units::Physical)
+                };
+            let size = (pixel_width, pixel_height);
+            let (origin, window_scale) = window_units((x, y), scale);
+            let placed: Vec<Placed> = windows
+                .iter()
+                .filter_map(|window| {
+                    let (wx, wy, ww, wh) = place(
+                        (window.x, window.y, window.width, window.height),
+                        origin,
+                        window_scale,
+                        size,
+                    )?;
+                    Some(Placed {
+                        pid: window.pid,
+                        area: Area {
+                            title: window.title.clone(),
+                            app: window.app.clone(),
+                            x: wx,
+                            y: wy,
+                            width: ww,
+                            height: wh,
+                        },
+                    })
+                })
+                .collect();
+            let windows = coalesce_fullscreen_windows(placed, size);
+            Ok(MonitorInfo {
+                id: monitor.id()?,
+                name: monitor.friendly_name().or_else(|_| monitor.name())?,
+                primary: monitor.is_primary().unwrap_or(false),
+                x,
+                y,
+                width,
+                height,
+                pixel_width,
+                pixel_height,
+                units,
+                scale_factor,
+                icc_profile: display_profile(monitor),
+                windows,
+            })
+        })
+        .collect()
+}
+
+/// Captures the live pixels of the monitor with `monitor_id` right now.
+pub fn capture_monitor(monitor_id: u32) -> Result<RgbaImage> {
+    if !permitted() {
+        request_permission();
+        return Err(Error::NotPermitted);
+    }
+    let monitors = xcap::Monitor::all()?;
+    let monitor = monitors
+        .into_iter()
+        .find(|m| m.id().ok() == Some(monitor_id))
+        .ok_or(Error::NoMonitor)?;
+    Ok(monitor.capture_image()?)
+}
+
+/// Samples a small `grid × grid` patch of live pixels centered on physical
+/// pixel `(px, py)` of monitor `monitor_id`, padding out-of-bounds pixels with
+/// opaque black. Fast enough (~1–2 ms on macOS/Windows/X11) for a live
+/// color-picker loupe; skips live hover sampling on Linux Wayland where each
+/// capture triggers the XDG Screenshot portal dialog.
+pub fn sample_patch(monitor_id: u32, px: u32, py: u32, grid: u32) -> Result<RgbaImage> {
+    if !permitted() {
+        return Err(Error::NotPermitted);
+    }
+    // On Linux Wayland, every capture invokes the portal dialog; never spam it
+    // on hover (`grid > 1`). Confirm-time picks (`grid == 1`) still capture.
+    #[cfg(target_os = "linux")]
+    if grid > 1 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Err(Error::Capture(
+            "live hover sampling skipped on Wayland".into(),
+        ));
+    }
+    let monitors = xcap::Monitor::all()?;
+    let monitor = monitors
+        .into_iter()
+        .find(|m| m.id().ok() == Some(monitor_id))
+        .ok_or(Error::NoMonitor)?;
+    let mw = monitor.width()?;
+    let mh = monitor.height()?;
+    let scale_f = f64::from(monitor.scale_factor().unwrap_or(1.0).max(1.0));
+    let half = (grid / 2) as i64;
+    let req_left = i64::from(px) - half;
+    let req_top = i64::from(py) - half;
+
+    // On HiDPI Linux X11, xcap validates `capture_region` against logical width
+    // but passes the unscaled coordinates to X11 physical capture, so capture
+    // the monitor image and slice the physical patch directly there.
+    let (region, origin_px, origin_py) =
+        if cfg!(target_os = "linux") && (scale_f - 1.0).abs() >= 0.01 {
+            (monitor.capture_image()?, 0i64, 0i64)
+        } else {
+            let scale = if cfg!(target_os = "macos") {
+                scale_f
+            } else {
+                1.0
+            };
+            let req_right = req_left + i64::from(grid);
+            let req_bottom = req_top + i64::from(grid);
+            let reg_x = ((req_left as f64) / scale).floor().max(0.0) as u32;
+            let reg_y = ((req_top as f64) / scale).floor().max(0.0) as u32;
+            let reg_x2 = ((req_right as f64) / scale)
+                .ceil()
+                .clamp(1.0, f64::from(mw)) as u32;
+            let reg_y2 = ((req_bottom as f64) / scale)
+                .ceil()
+                .clamp(1.0, f64::from(mh)) as u32;
+            let reg_w = reg_x2
+                .saturating_sub(reg_x)
+                .max(1)
+                .min(mw.saturating_sub(reg_x));
+            let reg_h = reg_y2
+                .saturating_sub(reg_y)
+                .max(1)
+                .min(mh.saturating_sub(reg_y));
+            let img = monitor.capture_region(reg_x, reg_y, reg_w, reg_h)?;
+            (
+                img,
+                (f64::from(reg_x) * scale).round() as i64,
+                (f64::from(reg_y) * scale).round() as i64,
+            )
+        };
+
+    let mut out = RgbaImage::from_pixel(grid, grid, image::Rgba([0, 0, 0, 255]));
+    for gy in 0..grid {
+        let sy = req_top + i64::from(gy) - origin_py;
+        if sy < 0 || sy >= i64::from(region.height()) {
+            continue;
+        }
+        for gx in 0..grid {
+            let sx = req_left + i64::from(gx) - origin_px;
+            if sx < 0 || sx >= i64::from(region.width()) {
+                continue;
+            }
+            let p = *region.get_pixel(sx as u32, sy as u32);
+            out.put_pixel(gx, gy, image::Rgba([p[0], p[1], p[2], 255]));
+        }
+    }
+    Ok(out)
 }
 
 /// Captures every monitor, with the visible windows on each, of picos's
@@ -148,7 +362,7 @@ pub fn capture(own: Own<'_>) -> Result<Vec<Screen>> {
             };
             let size = (image.width(), image.height());
             let (origin, window_scale) = window_units((x, y), scale);
-            let windows = windows
+            let placed: Vec<Placed> = windows
                 .iter()
                 .filter_map(|window| {
                     let (wx, wy, ww, wh) = place(
@@ -157,16 +371,20 @@ pub fn capture(own: Own<'_>) -> Result<Vec<Screen>> {
                         window_scale,
                         size,
                     )?;
-                    Some(Area {
-                        title: window.title.clone(),
-                        app: window.app.clone(),
-                        x: wx,
-                        y: wy,
-                        width: ww,
-                        height: wh,
+                    Some(Placed {
+                        pid: window.pid,
+                        area: Area {
+                            title: window.title.clone(),
+                            app: window.app.clone(),
+                            x: wx,
+                            y: wy,
+                            width: ww,
+                            height: wh,
+                        },
                     })
                 })
                 .collect();
+            let windows = coalesce_fullscreen_windows(placed, size);
             Ok(Screen {
                 name: monitor.friendly_name().or_else(|_| monitor.name())?,
                 primary: monitor.is_primary().unwrap_or(false),
@@ -215,6 +433,7 @@ fn listed_windows(own: Own<'_>) -> Vec<Listed> {
             let (width, height) = (window.width().ok()?, window.height().ok()?);
             (width > 0 && height > 0).then_some(())?;
             Some(Listed {
+                pid,
                 title,
                 app: window.app_name().unwrap_or_default(),
                 z: window.z().ok()?,
@@ -227,6 +446,131 @@ fn listed_windows(own: Own<'_>) -> Vec<Listed> {
         .collect();
     listed.sort_by_key(|window| std::cmp::Reverse(window.z));
     listed
+}
+
+/// Merges split full-screen chrome pieces (such as macOS full-screen Chrome's
+/// separate title bar, bookmark bar, and web content windows) belonging to the
+/// same process into a single window covering their union on `monitor`.
+///
+/// Two normal side-by-side windows of the same app do not span the monitor's
+/// full width, and two stacked half-screen windows do not include a toolbar
+/// strip or vertical overlap, so both stay separate.
+fn coalesce_fullscreen_windows(placed: Vec<Placed>, (mw, mh): (u32, u32)) -> Vec<Area> {
+    use std::collections::HashMap;
+
+    if mw == 0 || mh == 0 || placed.len() < 2 {
+        return placed.into_iter().map(|item| item.area).collect();
+    }
+    let full_w = mw.saturating_mul(95) / 100;
+    let full_h = mh.saturating_mul(90) / 100;
+    let strip_h = mh / 3;
+
+    let mut by_pid: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (index, item) in placed.iter().enumerate() {
+        by_pid.entry(item.pid).or_default().push(index);
+    }
+
+    // For each PID whose full-width windows together cover the monitor in full
+    // screen (and include a toolbar strip or overlap), record the merged area
+    // at its frontmost index and drop the remaining pieces.
+    let mut merged: HashMap<usize, Area> = HashMap::new();
+    let mut dropped = vec![false; placed.len()];
+
+    for indices in by_pid.values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let full_width: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| placed[i].area.width >= full_w)
+            .collect();
+        if full_width.len() < 2 {
+            continue;
+        }
+        let mut min_x = u32::MAX;
+        let mut min_y = u32::MAX;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+        let mut sum_h = 0u64;
+        let mut has_strip = false;
+        for &i in &full_width {
+            let a = &placed[i].area;
+            min_x = min_x.min(a.x);
+            min_y = min_y.min(a.y);
+            max_x = max_x.max(a.x.saturating_add(a.width));
+            max_y = max_y.max(a.y.saturating_add(a.height));
+            sum_h += u64::from(a.height);
+            if a.height <= strip_h {
+                has_strip = true;
+            }
+        }
+        let uw = max_x.saturating_sub(min_x);
+        let uh = max_y.saturating_sub(min_y);
+        let overlaps = sum_h > u64::from(uh);
+        if uw < full_w || uh < full_h || (!has_strip && !overlaps) {
+            continue;
+        }
+
+        // Also absorb any smaller same-PID overlay/toolbar window completely
+        // inside the full-screen union (e.g. a floating titlebar or find bar).
+        let group: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let a = &placed[i].area;
+                a.width >= full_w
+                    || (a.x >= min_x
+                        && a.y >= min_y
+                        && a.x.saturating_add(a.width) <= max_x
+                        && a.y.saturating_add(a.height) <= max_y)
+            })
+            .collect();
+        let Some(&lead) = group.iter().min() else {
+            continue;
+        };
+        // Prefer the longest non-empty title (content window over blank bar).
+        let title = group
+            .iter()
+            .map(|&i| placed[i].area.title.as_str())
+            .max_by_key(|t| t.len())
+            .unwrap_or_default()
+            .to_owned();
+        let app = group
+            .iter()
+            .map(|&i| placed[i].area.app.as_str())
+            .find(|a| !a.is_empty())
+            .unwrap_or_default()
+            .to_owned();
+        merged.insert(
+            lead,
+            Area {
+                title,
+                app,
+                x: min_x,
+                y: min_y,
+                width: uw,
+                height: uh,
+            },
+        );
+        for &i in &group {
+            if i != lead {
+                dropped[i] = true;
+            }
+        }
+    }
+
+    placed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            if dropped[i] {
+                None
+            } else {
+                Some(merged.remove(&i).unwrap_or(item.area))
+            }
+        })
+        .collect()
 }
 
 /// The ICC profile of the color space `monitor`'s capture is in. On macOS
@@ -373,5 +717,83 @@ mod tests {
         // Every other app's window, whatever its title.
         assert!(own.offers(7, "picos capture"));
         assert!(own.offers(7, ""));
+    }
+
+    fn placed(
+        pid: u32,
+        app: &str,
+        title: &str,
+        (x, y, width, height): (u32, u32, u32, u32),
+    ) -> Placed {
+        Placed {
+            pid,
+            area: Area {
+                title: title.to_owned(),
+                app: app.to_owned(),
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+
+    #[test]
+    fn fullscreen_chrome_split_into_three_merges_into_one() {
+        let windows = vec![
+            placed(100, "Google Chrome", "", (0, 0, 2880, 76)),
+            placed(100, "Google Chrome", "", (0, 76, 2880, 84)),
+            placed(
+                100,
+                "Google Chrome",
+                "Example - Google Chrome",
+                (0, 160, 2880, 1640),
+            ),
+        ];
+        assert_eq!(
+            coalesce_fullscreen_windows(windows, (2880, 1800)),
+            vec![Area {
+                title: "Example - Google Chrome".to_owned(),
+                app: "Google Chrome".to_owned(),
+                x: 0,
+                y: 0,
+                width: 2880,
+                height: 1800,
+            }]
+        );
+    }
+
+    #[test]
+    fn side_by_side_windows_of_the_same_app_stay_separate() {
+        let windows = vec![
+            placed(100, "Google Chrome", "Left", (0, 0, 1440, 1800)),
+            placed(100, "Google Chrome", "Right", (1440, 0, 1440, 1800)),
+        ];
+        let merged = coalesce_fullscreen_windows(windows, (2880, 1800));
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].title, "Left");
+        assert_eq!(merged[1].title, "Right");
+    }
+
+    #[test]
+    fn floating_pin_stays_above_merged_fullscreen_chrome() {
+        let windows = vec![
+            placed(42, "picos", "pin.png", (100, 100, 400, 300)),
+            placed(100, "Google Chrome", "", (0, 0, 2880, 120)),
+            placed(
+                100,
+                "Google Chrome",
+                "Docs - Google Chrome",
+                (0, 0, 2880, 1800),
+            ),
+        ];
+        let merged = coalesce_fullscreen_windows(windows, (2880, 1800));
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].app, "picos");
+        assert_eq!(merged[1].title, "Docs - Google Chrome");
+        assert_eq!(
+            (merged[1].x, merged[1].y, merged[1].width, merged[1].height),
+            (0, 0, 2880, 1800)
+        );
     }
 }

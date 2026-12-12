@@ -42,6 +42,7 @@
   import PdfSheet from './features/pdf/PdfSheet.svelte';
   import QrCreateSheet from './features/qr/QrCreateSheet.svelte';
   import QrScanChooser from './features/qr/QrScanChooser.svelte';
+  import CaptureChooser from './features/capture/CaptureChooser.svelte';
   import QrScanSheet from './features/qr/QrScanSheet.svelte';
   import ScrubSheet from './features/scrub/ScrubSheet.svelte';
   import SettingsSheet from './features/settings/SettingsSheet.svelte';
@@ -145,6 +146,7 @@
   let showingScan = $state(false);
   /** The small 3-option Scan QR chooser panel (Image / Screen / Clipboard). */
   let showingScanChooser = $state(false);
+  let showingCaptureChooser = $state(false);
   /** The pins open (DESIGN.md §6.5), for Make Pins Clickable and Close All Pins. */
   let pins = $state<PinsState>({ count: 0, clickThrough: 0 });
   /**
@@ -211,7 +213,9 @@
   const overrides = $derived(settings.value.shortcuts);
 
   /** The tray icon (DESIGN.md §5.3) while the Settings switch is on, its menu in the language picos shows. */
-  const tray = $derived(settings.loaded && settings.value.trayIcon ? trayLabels() : null);
+  const tray = $derived(
+    settings.loaded && settings.value.trayIcon ? trayLabels(viewer.current !== null && !viewer.error) : null,
+  );
   $effect(() => setTray(tray));
 
   /** The title bar's buttons, as the user arranged them (DESIGN.md §7.2). */
@@ -442,7 +446,8 @@
         scrubbing = true;
         return;
       case 'screenshot':
-        return void startCapture('screenshot', settings.value.screenshotDelay);
+        showingCaptureChooser = true;
+        return;
       case 'scanQr':
         showingScanChooser = true;
         return;
@@ -1193,8 +1198,12 @@
     const unlistenCountdown = listen<number>(CAPTURE_COUNTDOWN, ({ payload }) => (countdown = payload > 0 ? payload : null));
     const unlistenFailed = listen<unknown>(CAPTURE_FAILED, ({ payload }) => captureFailed(payload));
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
-    // The tray menu's items that need this window (Open, Settings), which Rust has brought forward.
-    const unlistenTray = listen<ActionId>(TRAY_ACTION, ({ payload }) => run(payload));
+    // The tray menu's items that need this window (Open, Settings, QR from Image/Clipboard), which Rust has brought forward.
+    const unlistenTray = listen<string>(TRAY_ACTION, ({ payload }) => {
+      if (payload === 'scanImageQr') void scanImage();
+      else if (payload === 'scanClipboardQr') void scanClipboard();
+      else run(payload as ActionId);
+    });
     // Pins outlive a reload of this window (Rust keeps them), so ask once.
     void api.pinsState().then((state) => (pins = state));
 
@@ -1586,6 +1595,21 @@
   {/if}
   {#if showingScan}
     <QrScanSheet bind:open={showingScan} found={scanned} />
+  {/if}
+  {#if showingCaptureChooser}
+    <CaptureChooser
+      bind:open={showingCaptureChooser}
+      onchoose={(purpose) => {
+        const delay = settings.value.screenshotDelay;
+        if (delay === 0) {
+          // Give the chooser sheet a moment to leave the screen before capturing,
+          // while picos's main window itself stays visible.
+          setTimeout(() => void startCapture(purpose, 0), 140);
+        } else {
+          void startCapture(purpose, delay);
+        }
+      }}
+    />
   {/if}
   {#if downloadingOcr}
     <OcrDownloadSheet bind:open={downloadingOcr} ondownloaded={() => void recognizeText()} />

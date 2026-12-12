@@ -61,26 +61,28 @@ pub struct Countdown<R: Runtime> {
     esc_registered: bool,
     #[cfg(target_os = "macos")]
     front: Front,
+    #[cfg(target_os = "macos")]
+    hid_dock: bool,
 }
 
 impl<R: Runtime> Countdown<R> {
     /// Opens the countdown with `seconds` left; its page places it once it
     /// has measured its panel (`place_countdown`). On macOS picos becomes an
-    /// accessory app, as for the overlays, so the countdown shows over a
-    /// full-screen app. Should the window fail to open, the delay still
-    /// counts down, and Esc still cancels it.
+    /// accessory app only when another app is in front (so the countdown can
+    /// enter a full-screen Space without hiding picos when picos itself is in
+    /// front). Should the window fail to open, the delay still counts down,
+    /// and Esc still cancels it.
     pub fn open(app: &AppHandle<R>, webview_data: Option<&Path>, seconds: u32) -> Self {
         let countdowns = app.state::<Countdowns>();
         countdowns.seconds.store(seconds, Ordering::Relaxed);
         *countdowns.placed() = Placed::default();
         #[cfg(target_os = "macos")]
-        let front = {
+        let (front, hid_dock) = {
             let mut front = Front::default();
             front.note();
-            front
+            let hid = front.other.is_some() && crate::dock::hide(app).is_ok();
+            (front, hid)
         };
-        #[cfg(target_os = "macos")]
-        let _ = crate::dock::hide(app);
         let esc_registered = register_esc(app);
         Self {
             app: app.clone(),
@@ -88,6 +90,20 @@ impl<R: Runtime> Countdown<R> {
             esc_registered,
             #[cfg(target_os = "macos")]
             front,
+            #[cfg(target_os = "macos")]
+            hid_dock,
+        }
+    }
+
+    /// Whether this countdown hid picos from the Dock on macOS.
+    pub fn hid_dock(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.hid_dock
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
         }
     }
 
@@ -103,10 +119,18 @@ impl<R: Runtime> Countdown<R> {
     }
 
     /// Moves the countdown to the screen the pointer is on, should the
-    /// pointer have gone to another; on macOS, notes the app in front.
+    /// pointer have gone to another; on macOS, notes the app in front and
+    /// switches to accessory only once the user leaves picos so the countdown
+    /// can follow into another app's full-screen Space.
     pub fn follow(&mut self) {
         #[cfg(target_os = "macos")]
-        self.front.note();
+        {
+            self.front.note();
+            if self.front.other.is_some() && !self.hid_dock && crate::dock::hide(&self.app).is_ok()
+            {
+                self.hid_dock = true;
+            }
+        }
         if let Some(window) = &self.window {
             let _ = place(
                 &self.app,
@@ -148,11 +172,12 @@ impl<R: Runtime> Countdown<R> {
                     front.activateWithOptions(NSApplicationActivationOptions::empty());
                 });
             }
-            crate::dock::show(&self.app);
-            // If the user stayed in picos and cancelled with Esc, restoring
-            // the regular policy left the main window deactivated; give it
-            // the keyboard back without switching Spaces when another app
-            // was in front.
+            if self.hid_dock {
+                crate::dock::show(&self.app);
+            }
+            // If the user stayed in picos and cancelled with Esc, make sure
+            // the main window has keyboard focus without switching Spaces when
+            // another app was in front.
             if !clicked
                 && !had_other
                 && let Some(main) = self.app.get_webview_window(MAIN)

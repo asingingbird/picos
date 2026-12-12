@@ -6,10 +6,17 @@ import { t } from '../../lib/i18n/index.svelte';
 import { api, type TrayLabels } from '../../lib/ipc/api';
 
 /** The tray menu's labels in the language picos shows now. */
-export function trayLabels(): TrayLabels {
+export function trayLabels(hasImage: boolean): TrayLabels {
   return {
     screenshot: t('action.screenshot'),
-    scanScreenQr: t('tray.scanScreenQr'),
+    screenshotWindow: t('capture.chooser.window'),
+    screenshotArea: t('capture.chooser.area'),
+    screenshotFullscreen: t('capture.chooser.fullscreen'),
+    scanQr: t('action.scanQr'),
+    scanQrImage: t('qr.chooser.image'),
+    scanQrScreen: t('qr.chooser.screen'),
+    scanQrClipboard: t('qr.chooser.clipboard'),
+    hasImage,
     pickScreenColor: t('action.pickColor'),
     show: t('tray.show'),
     open: t('action.open'),

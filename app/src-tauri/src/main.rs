@@ -33,6 +33,8 @@ mod stitch;
 mod thumbnails;
 mod tiles;
 mod tray;
+#[cfg(target_os = "macos")]
+mod tray_helper;
 mod update;
 mod upscale;
 mod watermark;
@@ -43,6 +45,11 @@ use std::time::Instant;
 use tauri::Manager;
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some(tray_helper::FLAG) {
+        tray_helper::run();
+        return;
+    }
     // Before anything reads the environment: may start picos again (Linux).
     #[cfg(target_os = "linux")]
     launch::ensure();
@@ -119,6 +126,7 @@ fn main() {
             bench::bench_report,
             capture::start_capture,
             capture::capture_overlay,
+            capture::capture_loupe,
             capture::show_overlay,
             capture::finish_capture,
             capture::cancel_capture,
@@ -186,6 +194,8 @@ fn main() {
             ));
             app.manage(capture::Captures::new(&profile));
             app.manage(pin::Pins::new(&profile));
+            #[cfg(target_os = "macos")]
+            app.manage(tray_helper::TrayHelper::default());
             let cwd = std::env::current_dir()?;
             if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
@@ -211,11 +221,15 @@ fn main() {
         // macOS delivers "Open With" and double-clicked files as events, not
         // as command-line arguments.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Opened { urls } = _event {
-            let path = urls.into_iter().find_map(|url| url.to_file_path().ok());
-            if let Some(path) = path {
-                _app.state::<open::PendingOpen>().request(_app, path);
+        match _event {
+            tauri::RunEvent::Opened { urls } => {
+                let path = urls.into_iter().find_map(|url| url.to_file_path().ok());
+                if let Some(path) = path {
+                    _app.state::<open::PendingOpen>().request(_app, path);
+                }
             }
+            tauri::RunEvent::Exit => tray_helper::stop_for(_app),
+            _ => {}
         }
     });
 }

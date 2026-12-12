@@ -96,7 +96,7 @@ skrifa = { version = "0.50", default-features = false, features = ["std"] }
 # The tray icon (`tray.rs`). On Linux it speaks StatusNotifierItem over
 # D-Bus (`linux-ksni`) rather than loading libappindicator, which Tauri
 # loads at run time and panics without.
-tauri = { version = "2.13", features = ["tray-icon", "linux-ksni"] }
+tauri = { version = "2.13", features = ["tray-icon", "linux-ksni", "macos-private-api"] }
 tauri-build = "2.8"
 tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-dialog = "2.9"
@@ -128,6 +128,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSData",
+  "NSGeometry",
   "NSProcessInfo",
 ] }
 # The macOS "Reduce motion" setting (`NSWorkspace`), which WKWebView reads
@@ -140,12 +141,14 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSAccessibility",
   "NSApplication",
+  "NSColor",
   "NSControl",
   "NSDockTile",
   "NSImage",
   "NSImageView",
   "NSResponder",
   "NSRunningApplication",
+  "NSScreen",
   "NSView",
   "NSWindow",
   "NSWorkspace",
@@ -153,6 +156,12 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 # `MainThreadMarker`, which AppKit's windows need (above). Already in the
 # tree through Tauri.
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+# Already in the tree through Tauri; used directly on macOS so the tray icon
+# runs in a tiny windowless `.accessory` helper (`tray_helper.rs`), whose menu
+# renders over other apps' full-screen Spaces on macOS 27.2+.
+muda = "0.22.2"
+tao = "0.38.0"
+tray-icon = "0.27.0"
 # Linux: GTK and WebKitGTK calls Tauri does not offer (DESIGN.md §6.1, §6.5,
 # §8.4): the clipboard for images too large for one X request, focus with
 # the X server's time for the capture overlay, and a reload when WebKit's

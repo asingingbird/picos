@@ -442,9 +442,11 @@ export const api = {
    * the user is, and `CAPTURE_COUNTDOWN` tells this window too.
    */
   startCapture: (purpose: CapturePurpose, delay = 0) => invoke<void>('start_capture', { purpose, delay }),
-  /** What the overlay window calling it shows. */
+  /** What the transparent overlay window calling it covers: monitor pixel size and windows. */
   captureOverlay: () => invoke<CaptureOverlay>('capture_overlay'),
-  /** Shows the overlay window calling it, once its frame is on screen. */
+  /** Samples a live 15×15 sRGB pixel patch around `(x, y)` for Pick Color's loupe (`capture::capture_loupe`). */
+  captureLoupe: (x: number, y: number) => invoke<CaptureLoupePatch>('capture_loupe', { x, y }),
+  /** Shows the transparent overlay window calling it. */
   showOverlay: () => invoke<void>('show_overlay'),
   /** Ends the capture with `selection` of the calling overlay's frame; `CAPTURE_SAVED`, `CAPTURE_SCANNED`, or `CAPTURE_PICKED` follows. */
   finishCapture: (selection: Rect) => invoke<void>('finish_capture', { selection }),
@@ -869,18 +871,23 @@ export interface CaptureWindow {
   height: number;
 }
 
-/** What one capture overlay shows: its monitor's frozen frame, and the windows on it, front to back. */
+/** What one transparent capture overlay covers: its monitor's pixel size and windows, front to back. */
 export interface CaptureOverlay {
-  /** The frame's registry ID, for `picos://`. */
-  frame: number;
   width: number;
   height: number;
   windows: CaptureWindow[];
   purpose: CapturePurpose;
 }
 
-/** What a capture is for: a screenshot, the codes in the area chosen, or the color of the pixel clicked (`capture::Purpose`). */
-export type CapturePurpose = 'screenshot' | 'scanQr' | 'pickColor';
+/** Live 15×15 sRGB pixel patch around the pointer for Pick Color's loupe (`capture::LoupePatch`). */
+export interface CaptureLoupePatch {
+  size: number;
+  pixels: number[];
+  hex: string;
+}
+
+/** What a capture is for: a screenshot (window, area, or fullscreen), a screen QR scan, or a color pick (`capture::Purpose`). */
+export type CapturePurpose = 'screenshotWindow' | 'screenshotArea' | 'screenshotFullscreen' | 'scanQr' | 'pickColor';
 
 /** Event from `capture.rs`, with the saved screenshot's path. */
 export const CAPTURE_SAVED = 'capture-saved';
@@ -897,7 +904,14 @@ export const CAPTURE_COUNTDOWN = 'capture-countdown';
 /** The tray menu's labels, in the language picos shows (`tray::Labels`). */
 export interface TrayLabels {
   screenshot: string;
-  scanScreenQr: string;
+  screenshotWindow: string;
+  screenshotArea: string;
+  screenshotFullscreen: string;
+  scanQr: string;
+  scanQrImage: string;
+  scanQrScreen: string;
+  scanQrClipboard: string;
+  hasImage: boolean;
   pickScreenColor: string;
   show: string;
   open: string;
