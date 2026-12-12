@@ -235,6 +235,17 @@ pub fn cancel<R: Runtime>(app: &AppHandle<R>) {
     end(app, None);
 }
 
+/// Ends only an active screenshot delay (never open capture overlays), used
+/// by the temporary Esc hotkey while the countdown is on screen.
+pub fn cancel_delay<R: Runtime>(app: &AppHandle<R>) {
+    let captures = app.state::<Captures>();
+    let mut stage = captures.lock();
+    if let Stage::Delay(wake) = &*stage {
+        let _ = wake.send(Wake::Cancel { clicked: false });
+        *stage = Stage::Idle;
+    }
+}
+
 async fn start<R: Runtime>(
     app: &AppHandle<R>,
     purpose: Purpose,

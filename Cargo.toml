@@ -87,6 +87,9 @@ rxing = { version = "0.9.4", default-features = false, features = [
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Temporary Esc hotkey while the screenshot delay counts down (`countdown.rs`),
+# so pressing Esc cancels even when another app or Space has focus.
+global-hotkey = "0.8"
 # Reads character maps and table directories of the fonts resvg uses: the
 # version resvg itself depends on.
 skrifa = { version = "0.50", default-features = false, features = ["std"] }

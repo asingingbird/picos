@@ -4,10 +4,14 @@
 //! the middle of the screen the pointer is on, moving when the pointer goes
 //! to another. Rust keeps the time (`capture::count_down`).
 
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
+use global_hotkey::hotkey::{Code, HotKey};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, Monitor, Runtime, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -54,6 +58,7 @@ struct Placed {
 pub struct Countdown<R: Runtime> {
     app: AppHandle<R>,
     window: Option<WebviewWindow<R>>,
+    esc_registered: bool,
     #[cfg(target_os = "macos")]
     front: Front,
 }
@@ -63,18 +68,26 @@ impl<R: Runtime> Countdown<R> {
     /// has measured its panel (`place_countdown`). On macOS picos becomes an
     /// accessory app, as for the overlays, so the countdown shows over a
     /// full-screen app. Should the window fail to open, the delay still
-    /// counts down, and Esc in the main window still cancels it.
+    /// counts down, and Esc still cancels it.
     pub fn open(app: &AppHandle<R>, webview_data: Option<&Path>, seconds: u32) -> Self {
         let countdowns = app.state::<Countdowns>();
         countdowns.seconds.store(seconds, Ordering::Relaxed);
         *countdowns.placed() = Placed::default();
         #[cfg(target_os = "macos")]
+        let front = {
+            let mut front = Front::default();
+            front.note();
+            front
+        };
+        #[cfg(target_os = "macos")]
         let _ = crate::dock::hide(app);
+        let esc_registered = register_esc(app);
         Self {
             app: app.clone(),
             window: build(app, webview_data).ok(),
+            esc_registered,
             #[cfg(target_os = "macos")]
-            front: Front::default(),
+            front,
         }
     }
 
@@ -105,6 +118,10 @@ impl<R: Runtime> Countdown<R> {
 
     /// Takes the countdown off screen; the main window hears 0.
     pub fn close(&mut self) {
+        if self.esc_registered {
+            self.esc_registered = false;
+            unregister_esc(&self.app);
+        }
         if let Some(window) = self.window.take() {
             let _ = window.destroy();
         }
@@ -124,6 +141,7 @@ impl<R: Runtime> Countdown<R> {
         {
             use objc2_app_kit::NSApplicationActivationOptions;
 
+            let had_other = self.front.other.is_some();
             if clicked && let Some(front) = self.front.before_click() {
                 // Queued on the main thread after the window's destruction.
                 let _ = self.app.run_on_main_thread(move || {
@@ -131,8 +149,91 @@ impl<R: Runtime> Countdown<R> {
                 });
             }
             crate::dock::show(&self.app);
+            // If the user stayed in picos and cancelled with Esc, restoring
+            // the regular policy left the main window deactivated; give it
+            // the keyboard back without switching Spaces when another app
+            // was in front.
+            if !clicked
+                && !had_other
+                && let Some(main) = self.app.get_webview_window(MAIN)
+            {
+                let _ = main.set_focus();
+            }
         }
     }
+}
+
+impl<R: Runtime> Drop for Countdown<R> {
+    fn drop(&mut self) {
+        if self.esc_registered {
+            self.esc_registered = false;
+            unregister_esc(&self.app);
+        }
+    }
+}
+
+// Main-thread-owned hotkey manager used only while the screenshot delay is
+// counting down.
+thread_local! {
+    static ESC_MANAGER: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
+}
+
+fn esc_hotkey() -> HotKey {
+    HotKey::new(None, Code::Escape)
+}
+
+/// Temporarily registers Esc for the duration of the countdown so pressing
+/// Esc cancels even when another app, Space, or full-screen app has focus.
+fn register_esc<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let hotkey = esc_hotkey();
+    let esc_id = hotkey.id();
+    let handle = app.clone();
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        if event.id == esc_id && event.state == HotKeyState::Pressed {
+            capture::cancel_delay(&handle);
+        }
+    }));
+    let (done, wait) = mpsc::sync_channel(1);
+    if app
+        .run_on_main_thread(move || {
+            let ok = ESC_MANAGER.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if guard.is_none() {
+                    *guard = GlobalHotKeyManager::new().ok();
+                }
+                guard
+                    .as_ref()
+                    .is_some_and(|manager| manager.register(hotkey).is_ok())
+            });
+            let _ = done.send(ok);
+        })
+        .is_err()
+    {
+        return false;
+    }
+    wait.recv_timeout(Duration::from_millis(500))
+        .unwrap_or(false)
+}
+
+/// Unregisters the temporary Esc hotkey once the countdown ends or cancels,
+/// before capture overlays open and take Esc themselves.
+fn unregister_esc<R: Runtime>(app: &AppHandle<R>) {
+    let hotkey = esc_hotkey();
+    let (done, wait) = mpsc::sync_channel(1);
+    if app
+        .run_on_main_thread(move || {
+            ESC_MANAGER.with(|slot| {
+                if let Some(manager) = slot.borrow().as_ref() {
+                    let _ = manager.unregister(hotkey);
+                }
+            });
+            let _ = done.send(());
+        })
+        .is_ok()
+    {
+        let _ = wait.recv_timeout(Duration::from_millis(500));
+    }
+    GlobalHotKeyEvent::set_event_handler(None::<fn(GlobalHotKeyEvent)>);
 }
 
 /// macOS: the app the user was in before picos became the active app.
@@ -161,9 +262,9 @@ impl Front {
 
     /// The app to give the keyboard back to after a click on Cancel: the
     /// one in front until picos became active, if that was just now.
-    fn before_click(self) -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    fn before_click(&mut self) -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
         let just_now = self.picos_since.is_none_or(|since| since.elapsed() < CLICK);
-        self.other.filter(|_| just_now)
+        self.other.take().filter(|_| just_now)
     }
 }
 
