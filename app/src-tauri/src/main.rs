@@ -33,6 +33,7 @@ mod settings;
 mod stitch;
 mod thumbnails;
 mod tiles;
+mod tray;
 mod update;
 mod upscale;
 mod watermark;
@@ -63,7 +64,13 @@ fn main() {
     // macOS's menu bar: Tauri's default, whose About item opens the About
     // sheet (`menu.rs`). Windows and Linux have no menu bar.
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build).on_menu_event(menu::handle);
+    let builder = builder.menu(menu::build);
+    // Every menu's clicks, the menu bar's and the tray menu's (`tray.rs`).
+    let builder = builder.on_menu_event(|app, event| {
+        #[cfg(target_os = "macos")]
+        menu::handle(app, &event);
+        tray::handle(app, &event);
+    });
     // macOS's "Reduce motion" setting, which WKWebView does not follow while
     // it runs: read again whenever a window gains focus (`motion.rs`).
     #[cfg(target_os = "macos")]
@@ -119,6 +126,7 @@ fn main() {
             countdown::countdown_seconds,
             countdown::place_countdown,
             hotkey::set_screenshot_shortcut,
+            tray::set_tray,
             color::color_sample,
             color::color_palette,
             color::color_export_strip,

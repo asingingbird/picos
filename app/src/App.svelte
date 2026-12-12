@@ -49,6 +49,7 @@
   import UpdateSheet from './features/settings/UpdateSheet.svelte';
   import StitchSheet from './features/stitch/StitchSheet.svelte';
   import CustomizeTitleBar from './features/titlebar/CustomizeTitleBar.svelte';
+  import { setTray, trayLabels } from './features/tray/tray';
   import UpscaleSheet from './features/upscale/UpscaleSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
@@ -75,6 +76,7 @@
     OPEN_REQUESTED,
     PINS_CHANGED,
     SCREENSHOT_SHORTCUT,
+    TRAY_ACTION,
     type AvailableUpdate,
     type CapturePurpose,
     type EditOp,
@@ -213,6 +215,10 @@
     settings.loaded && settings.value.globalScreenshotShortcut ? (bindings('screenshot', overrides)[0] ?? null) : null,
   );
   $effect(() => screenshotShortcut.set(globalScreenshotChord));
+
+  /** The tray icon (DESIGN.md §5.3) while the Settings switch is on, its menu in the language picos shows. */
+  const tray = $derived(settings.loaded && settings.value.trayIcon ? trayLabels() : null);
+  $effect(() => setTray(tray));
 
   /** The title bar's buttons, as the user arranged them (DESIGN.md §7.2). */
   const bar = $derived(barLayout(settings.value.titleBar, (id) => ACTIONS.some((action) => action.id === id)));
@@ -1205,6 +1211,8 @@
       (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', chordKeyInit(chord)));
     });
     const unlistenPins = listen<PinsState>(PINS_CHANGED, ({ payload }) => (pins = payload));
+    // The tray menu's items that need this window (Open, Settings), which Rust has brought forward.
+    const unlistenTray = listen<ActionId>(TRAY_ACTION, ({ payload }) => run(payload));
     // Pins outlive a reload of this window (Rust keeps them), so ask once.
     void api.pinsState().then((state) => (pins = state));
 
@@ -1264,6 +1272,7 @@
       void unlistenFailed.then((stop) => stop());
       void unlistenShortcut.then((stop) => stop());
       void unlistenPins.then((stop) => stop());
+      void unlistenTray.then((stop) => stop());
       void unlistenResize.then((stop) => stop());
     };
   });

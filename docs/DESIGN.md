@@ -34,7 +34,7 @@ must serve looking at, tidying up, or sharing images.
 | ID | Goal |
 |---|---|
 | G1 | **Viewer first.** Opening an image and flipping through a folder feels instant. |
-| G2 | **Light.** Small installer, modest memory, no background work: no tray icon, no global hotkey but the screenshot shortcut, held only while picos runs (§6.5), and picos quits when its last window closes. |
+| G2 | **Light.** Small installer, modest memory, no background work: a tray icon and one global hotkey, the screenshot shortcut, only while picos runs (§5.3, §6.5), and picos quits when its last window closes. |
 | G3 | **One design everywhere.** The same flat, clean, Apple-inspired look on all three operating systems. |
 | G4 | **Safe with user files.** Originals are never overwritten without an explicit confirmation, and every write is atomic. |
 | G5 | **Private.** All processing is local. The network is used only for user-initiated model downloads and update checks. |
@@ -79,7 +79,7 @@ must serve looking at, tidying up, or sharing images.
 | **Viewer** | Open from file dialog, drag and drop, file association, command line, and "Open with"; next/previous in folder with prefetch; zoom (fit, fill, 1:1, wheel, trackpad pinch) and pan with inertia; rotate and flip; fullscreen and slideshow; thumbnail strip; info panel (dimensions, file size, EXIF, color profile); animated GIF and WebP; copy image or path; reveal in folder; move to trash; recent files | P1 |
 | **Basic edit** | Crop (free, presets 1:1, 4:3, 3:2, 16:9, custom, straighten); rotate and flip; resize up or down (pixels, percent, long edge; Lanczos3 and other filters); convert and export (format, quality, metadata options); undo and redo; "Save as copy" by default | P2 |
 | **Annotate** | Arrow, line, rectangle, ellipse, pen, highlighter, text, numbered badges, redaction (solid, pixelate, blur), magnifier callout; style popover (color, stroke, font size) | P3 |
-| **Screenshot** | From inside picos (a shortcut, a title bar button, or the palette, after an optional delay) or with a system-wide shortcut while picos runs (no tray, G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
+| **Screenshot** | From inside picos (a shortcut, a title bar button, or the palette, after an optional delay) or, while picos runs, with a system-wide shortcut or from the tray icon (G2); region, window, or full screen; multi-monitor and HiDPI; result opens in annotate; copy, save, pin to screen, scan QR, OCR | P4 |
 | **QR** | Scan from the open image, a screen region, or the clipboard, including several codes in one image; generate text, URL, Wi-Fi, vCard, email, and phone codes with error-correction level, colors, and an optional center logo; export PNG or SVG | P4 |
 | **Stitch** | Horizontal, vertical, or grid; spacing, background, alignment; match widths or heights; later: stitch scrolling screenshots by detecting the overlap | P4 |
 | **Extras** | AI upscale (2×, 4×, 8×); OCR (copy text from an image); eyedropper and palette extraction; compare (side by side, swipe, onion skin); batch convert, resize, and rename; watermark; image→PDF; metadata scrub; light adjustments (exposure, contrast, saturation, temperature, tint); HEIC, RAW (display), and JPEG XL formats | P5 |
@@ -161,8 +161,40 @@ picos/
 
 Launching picos while it is already running forwards the file arguments to
 the running instance (`tauri-plugin-single-instance`). picos quits when its
-last window closes; it has no tray icon, and its one global hotkey, the
-screenshot shortcut (§6.5), is registered only while it runs.
+last window closes, and nothing of it outlives that: its one global
+hotkey, the screenshot shortcut (§6.5), is registered only while it runs,
+and so is its tray icon.
+
+**Tray icon** (owner, 2026-12-12, in place of none, decided 2026-12-08).
+While picos runs and Settings → General's switch is on (on by default),
+its icon sits in the macOS menu bar, the Windows notification area, or a
+Linux tray (`tray.rs`). Its menu offers Take Screenshot, Scan QR Code on
+Screen, Pick Color from Screen, Show picos, Open, Settings, and Quit
+picos. A capture from it starts once the menu has left the screen
+(250 ms), a screenshot after the delay set in Settings, as Take Screenshot
+inside picos waits; Open and Settings bring the main window forward
+first, and Quit closes the main window as its close button does. On macOS
+the icon is a template image, drawn in the menu bar's own color: the app
+icon's photos without the background as one shape, the gaps between them,
+the sun, and the mountain cut out (`app/tray-icon.svg`, rendered at 44 ×
+44 px); a click opens the menu. Windows and Linux show the app's 32 px
+icon; a left click brings the main window forward, and the menu is on the
+right button. On Linux Tauri's tray speaks StatusNotifierItem over D-Bus
+(its `linux-ksni` feature) rather than loading libappindicator, which
+Tauri loads at run time and panics without; GNOME shows such icons only
+with an AppIndicator extension, which Ubuntu ships. The UI sets the icon,
+with the menu's labels in the language it shows, whenever the switch or
+the language changes, through a command that runs on the main thread:
+Tauri's tray icon is a reference count that is not thread-safe, and
+AppKit takes the icon out of the menu bar where the last reference drops,
+which it allows only there; from an async command, turning the switch off
+crashed picos (`EXC_BREAKPOINT` in `-[NSStatusBar _removeStatusItem:]`).
+**[verified on macOS 27.2, 2026-12-12, a development build, n = 1
+each]**: the icon showed in the menu bar and its menu listed the seven
+items in Chinese; Take Screenshot opened the overlay without the menu in
+the frozen frame, and Esc left the app in front there; Settings brought
+picos forward on Settings → General; the switch took the icon away and
+back, picos running on. Windows and Linux were not run **[to verify]**.
 
 ### 5.4 The Rust↔UI boundary
 
@@ -735,9 +767,9 @@ sequenceDiagram
   opens in the annotate tool); Cancel leaves every window where it was.
   The system's own screenshot shortcuts stay as they are.
 - **Screenshot delay** (Settings → General: Off, 3 s, 5 s, or 10 s; Off by
-  default) applies to Take Screenshot started inside picos, so the user
-  can switch to another app, desktop, or Space first. A window of its own
-  counts it down, with Cancel, where the
+  default) applies to Take Screenshot started inside picos or from the
+  tray icon (§5.3), so the user can switch to another app, desktop, or
+  Space first. A window of its own counts it down, with Cancel, where the
   user is (`countdown.rs`; owner, 2026-12-12, as until then the main
   window showed the countdown, unseen from another desktop or Space): on
   every Space on macOS, over a full-screen app too (picos is an accessory
@@ -3111,7 +3143,7 @@ notice) ships inside the app's About window.
   and crates come from crates.io only.
 - **Third-party notices.** `bun run notices` runs `tool/notices/generate.ts`,
   which writes `app/src/features/about/third-party-notices.json`: on
-  2026-12-10, 610 components and 303 distinct license texts (584 KB). It
+  2026-12-12, 622 components and 308 distinct license texts (591 KB). It
   takes three sources:
   - *Rust crates:* cargo-about 0.9.3 (MIT OR Apache-2.0) with
     `tool/notices/about.toml`: the crates of the workspace for the four
@@ -3119,8 +3151,9 @@ notice) ships inside the app's About window.
     `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`), without build and
     dev dependencies or picos's own crates (`publish = false`), with each
     crate's own license files where it has them and the SPDX text where it
-    has none. 591 crates, `vendor/xcap` (Apache-2.0) and
-    `vendor/global-hotkey` (Apache-2.0 OR MIT) among them. A crate
+    has none. 603 crates, `vendor/xcap` (Apache-2.0),
+    `vendor/global-hotkey` (Apache-2.0 OR MIT), and `ksni` (Unlicense)
+    among them. A crate
     offering a choice is noted under MIT, else Apache-2.0, else the other
     permissive licenses in the order `about.toml` gives; with Apache-2.0
     after BSD-3-Clause the file grew from 466 KB to 530 KB of texts. It

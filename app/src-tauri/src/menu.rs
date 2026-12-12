@@ -24,8 +24,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Ok(menu)
 }
 
-/// Handles a click on one of picos's own menu items.
-pub fn handle<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+/// Handles a click on one of picos's own menu bar items.
+pub fn handle<R: Runtime>(app: &AppHandle<R>, event: &MenuEvent) {
     if event.id().as_ref() == ABOUT {
         // Nothing to report if the window is gone: the app is closing.
         let _ = app.emit(ABOUT_REQUESTED, ());

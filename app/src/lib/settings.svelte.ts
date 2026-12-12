@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   titleBar: null,
   globalScreenshotShortcut: true,
   screenshotDelay: 0,
+  trayIcon: true,
 };
 
 /** A resolved color scheme: what the `system` theme becomes. */

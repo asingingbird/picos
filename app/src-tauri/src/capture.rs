@@ -8,9 +8,9 @@
 //! QR scan (§6.6) reads the codes in the rectangle and sends them to the
 //! main window, saving nothing; a color pick (§6.10) reads the one pixel
 //! clicked, converts it from the display's color profile to sRGB, and sends
-//! its color the same way. A screenshot taken inside picos may wait out the
-//! delay set in Settings first, counting down in a window of its own where
-//! the user is (`countdown.rs`).
+//! its color the same way. A screenshot taken inside picos or from the tray
+//! may wait out the delay set in Settings first, counting down in a window
+//! of its own where the user is (`countdown.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ pub const PICKED: &str = "capture-picked";
 pub const COUNTDOWN: &str = "capture-countdown";
 
 /// Event telling the main window why a screenshot the system-wide shortcut
-/// asked for failed, with the error (`CommandError`).
+/// or the tray asked for failed, with the error (`CommandError`).
 pub const FAILED: &str = "capture-failed";
 
 /// How long the countdown gets to leave the screen before the screen is
@@ -216,9 +216,10 @@ pub async fn start_capture<R: Runtime>(
     start(&app, purpose, delay).await
 }
 
-/// A capture asked for outside the main window, by the system-wide shortcut
-/// (`hotkey.rs`). picos may be behind other apps or on another desktop, so
-/// a failure brings the main window forward to say why.
+/// A capture asked for outside the main window: by the system-wide shortcut
+/// (`hotkey.rs`) or the tray menu (`tray.rs`). picos may be behind other
+/// apps or on another desktop, so a failure brings the main window forward
+/// to say why.
 pub async fn start_outside<R: Runtime>(app: &AppHandle<R>, purpose: Purpose, delay: u32) {
     if let Err(error) = start(app, purpose, delay).await
         && let Some(main) = app.get_webview_window(MAIN)

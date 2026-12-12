@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="150 152 720 720">
+  <!-- The macOS menu bar's picos icon: the photos of the app icon
+       (icon.svg) without its background, as one shape. What is purple there
+       (the background, the gaps between the photos, the mountain) is left
+       out, and so is the sun, so the front photo shows both. macOS draws it
+       as a template image, in the menu bar's own color, 22 pt tall:
+       `bun tauri icon app/tray-icon.svg -o <folder> -p 44` renders the
+       44 × 44 px src-tauri/icons/tray-template.png. -->
+  <defs>
+    <clipPath id="photo"><rect x="-226" y="-161" width="452" height="322" rx="22"/></clipPath>
+    <mask id="shape" maskUnits="userSpaceOnUse" x="150" y="152" width="720" height="720">
+      <g fill="#fff" stroke="#000" stroke-width="22">
+        <rect x="-260" y="-195" width="520" height="390" rx="48" transform="translate(486 470) rotate(-12)"/>
+        <rect x="-260" y="-195" width="520" height="390" rx="48" transform="translate(540 494) rotate(9)"/>
+      </g>
+      <g transform="translate(512 595)">
+        <rect x="-260" y="-195" width="520" height="390" rx="48" fill="#fff" stroke="#000" stroke-width="22"/>
+        <g clip-path="url(#photo)">
+          <circle cx="128" cy="-74" r="46"/>
+          <path d="M-226 161-102-10q22-27 44 0L46 118l48-55q22-25 44 0L226 161Z"/>
+        </g>
+      </g>
+    </mask>
+  </defs>
+  <rect x="150" y="152" width="720" height="720" mask="url(#shape)"/>
+</svg>

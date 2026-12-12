@@ -112,6 +112,9 @@ pub struct Settings {
     pub global_screenshot_shortcut: bool,
     /// Seconds Take Screenshot waits inside picos: 0, 3, 5, or 10.
     pub screenshot_delay: u32,
+    /// Whether picos shows its icon in the menu bar, notification area, or
+    /// tray while it runs (`tray.rs`).
+    pub tray_icon: bool,
 }
 
 impl Default for Settings {
@@ -130,6 +133,7 @@ impl Default for Settings {
             title_bar: None,
             global_screenshot_shortcut: true,
             screenshot_delay: 0,
+            tray_icon: true,
         }
     }
 }
@@ -166,6 +170,7 @@ impl Settings {
                 .get("screenshotDelay")
                 .and_then(Value::as_f64)
                 .map_or(defaults.screenshot_delay, nearest_screenshot_delay),
+            tray_icon: parse(fields.get("trayIcon")).unwrap_or(defaults.tray_icon),
         }
     }
 }
@@ -349,6 +354,7 @@ mod tests {
                 "titleBar": null,
                 "globalScreenshotShortcut": true,
                 "screenshotDelay": 0,
+                "trayIcon": true,
             })
         );
     }
@@ -382,6 +388,7 @@ mod tests {
             "titleBar": { "leading": ["open", 3, "copyImage"], "trailing": ["copyImage", "info"] },
             "globalScreenshotShortcut": "off",
             "screenshotDelay": 4,
+            "trayIcon": "hidden",
         }));
         assert_eq!(settings.language, Language::System);
         assert_eq!(settings.theme, Theme::System);
@@ -407,6 +414,7 @@ mod tests {
             })
         );
         assert!(settings.global_screenshot_shortcut);
+        assert!(settings.tray_icon);
         // Halfway between two delays: the shorter.
         assert_eq!(settings.screenshot_delay, 3);
 
@@ -479,6 +487,7 @@ mod tests {
             }),
             global_screenshot_shortcut: false,
             screenshot_delay: 5,
+            tray_icon: false,
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load(), settings);

@@ -191,8 +191,15 @@ export const en = {
     'Wayland doesn’t let apps have shortcuts that work in other apps. To capture another workspace, set a screenshot delay.',
   'settings.screenshotDelay': 'Screenshot delay',
   'settings.screenshotDelay.detail':
-    'Take Screenshot in picos waits this long, so you can switch to another app or desktop. Esc cancels. The system-wide shortcut captures at once.',
+    'Take Screenshot, in picos or from its icon, waits this long, so you can switch to another app or desktop. Cancel or Esc stops it. The system-wide shortcut captures at once.',
   'settings.screenshotDelay.off': 'Off',
+  'settings.trayIcon.macos': 'Show picos in the menu bar',
+  'settings.trayIcon.windows': 'Show picos in the notification area',
+  'settings.trayIcon.linux': 'Show picos in the system tray',
+  'settings.trayIcon.detail':
+    'While picos is open, its icon offers Take Screenshot, Scan QR Code on Screen, and Pick Color from Screen.',
+  'tray.show': 'Show picos',
+  'tray.quit': 'Quit picos',
   'settings.ocr': 'Text recognition',
   'settings.ocr.installed': 'Downloaded ({size}). Runs on this computer.',
   'settings.ocr.missing': 'Not downloaded: {size} from ModelScope. Your images never leave this computer.',

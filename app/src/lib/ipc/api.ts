@@ -125,6 +125,8 @@ export interface Settings {
   globalScreenshotShortcut: boolean;
   /** Seconds Take Screenshot waits when started inside picos: 0, 3, 5, or 10. */
   screenshotDelay: number;
+  /** Whether picos shows its icon in the menu bar, notification area, or tray while it runs (`tray.rs`). */
+  trayIcon: boolean;
 }
 
 export interface RecentFile {
@@ -426,6 +428,8 @@ export const api = {
   countdownSeconds: () => invoke<number>('countdown_seconds'),
   /** Sizes the countdown window to `width` × `height` CSS pixels and puts it in the middle of the screen the pointer is on. */
   placeCountdown: (width: number, height: number) => invoke<void>('place_countdown', { width, height }),
+  /** Shows the tray icon with a menu of `labels`, or removes it for null (`tray.rs`). */
+  setTray: (labels: TrayLabels | null) => invoke<void>('set_tray', { labels }),
   /** Registers `chord` as the system-wide screenshot shortcut in place of the one before; null for none. */
   setScreenshotShortcut: (chord: string | null) =>
     invoke<ScreenshotShortcutStatus>('set_screenshot_shortcut', { chord }),
@@ -867,7 +871,21 @@ export const CAPTURE_PICKED = 'capture-picked';
 /** Event from `capture.rs`, with the seconds left of the screenshot delay; 0, to the main window, when it is over. */
 export const CAPTURE_COUNTDOWN = 'capture-countdown';
 
-/** Event from `capture.rs`, with why a screenshot the system-wide shortcut asked for failed (`CommandError`). */
+/** The tray menu's labels, in the language picos shows (`tray::Labels`). */
+export interface TrayLabels {
+  screenshot: string;
+  scanScreenQr: string;
+  pickScreenColor: string;
+  show: string;
+  open: string;
+  settings: string;
+  quit: string;
+}
+
+/** Event from `tray.rs`, with the action ID of what was chosen in the tray menu for the main window to run. */
+export const TRAY_ACTION = 'tray-action';
+
+/** Event from `capture.rs`, with why a capture the system-wide shortcut or the tray asked for failed (`CommandError`). */
 export const CAPTURE_FAILED = 'capture-failed';
 
 /**

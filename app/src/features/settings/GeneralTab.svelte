@@ -9,7 +9,7 @@
   import Switch from '../../lib/design/Switch.svelte';
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import type { Language, UpscaleModel } from '../../lib/ipc/api';
-  import { offersOcr, offersUpscale } from '../../lib/platform';
+  import { offersOcr, offersUpscale, platform } from '../../lib/platform';
   import { settings } from '../../lib/settings.svelte';
   import { bindings, chordLabel } from '../../lib/shortcuts';
   import { screenshotShortcut } from '../capture/screenshot-shortcut.svelte';
@@ -147,6 +147,14 @@
 </Group>
 
 <Group>
+  <Row id="settings-tray" label={t(`settings.trayIcon.${platform}`)} detail={t('settings.trayIcon.detail')}>
+    <Switch
+      checked={settings.value.trayIcon}
+      onCheckedChange={(trayIcon) => settings.update({ trayIcon })}
+      labelledby="settings-tray"
+      describedby="settings-tray-detail"
+    />
+  </Row>
   <Row id="settings-global-screenshot" label={t('settings.globalScreenshot')} detail={globalDetail}>
     <Switch
       checked={settings.value.globalScreenshotShortcut && !globalUnavailable}

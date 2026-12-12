@@ -415,9 +415,13 @@ pixels.
 - [ ] `picos-capture` on `xcap`; macOS permission onboarding; Wayland portal path.
 - [ ] Per-monitor overlay windows with frozen frame, window snapping, HiDPI mapping.
 - [x] Take Screenshot from inside picos: `Mod+Shift+X`, the title bar's
-      camera button, or the palette. No tray icon (decided 2026-12-08):
-      picos quits with its last window. While it runs, the same chord
-      works system-wide (2026-12-11, P6 below).
+      camera button, or the palette. picos quits with its last window.
+      While it runs, the same chord works system-wide (2026-12-11, P6
+      below), and a tray icon offers it with the other screen captures
+      (2026-12-12, in place of no tray icon, decided 2026-12-08; DESIGN.md
+      §5.3). The delay counts down in a window of its own that follows the
+      user to another desktop, Space, or screen (§6.5). Checked on macOS;
+      Windows and Linux are on their lists.
 - [x] Pin windows (zoom, opacity, click-through). Pin to Screen floats the
       image as shown in a transparent, always-on-top window; scroll zooms
       around the pointer, Ctrl or ⌘ + scroll and the right-click menu fade
