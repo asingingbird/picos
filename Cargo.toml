@@ -162,7 +162,7 @@ objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 # renders over other apps' full-screen Spaces on macOS 27.2+.
 muda = "0.22.2"
 tao = "0.38.0"
-tray-icon = "0.27.0"
+tray-icon = "0.28.0"
 # Linux: GTK and WebKitGTK calls Tauri does not offer (DESIGN.md §6.1, §6.5,
 # §8.4): the clipboard for images too large for one X request, focus with
 # the X server's time for the capture overlay, and a reload when WebKit's
