@@ -1329,9 +1329,9 @@ sequenceDiagram
   Each line's text lies invisible over it, turned and stretched to its box,
   so a drag selects tilted lines as easily as level ones; the layer follows
   zoom, pan, and turns. A floating bar offers Show Text, Copy All, and
-  Done; it starts centered at the top, and a drag on it off its buttons
-  moves it off the text it covers, kept inside the canvas, where it stays
-  for the session. Show Text opens what OCR read below the bar, grouped
+  Done; it starts centered at the top as a rounded bar, and a drag on it off
+  its buttons moves it off the text it covers, kept inside the canvas, where
+  it stays for the session, with double-click returning it to top-center. Show Text opens what OCR read below the bar, grouped
   into paragraphs and list items a blank line apart, to read or to select
   part of. A block under the pointer shows its own copy button. Escape or
   running it again hides the layer. With reduced motion, nothing sweeps and

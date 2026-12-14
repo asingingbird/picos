@@ -257,11 +257,11 @@
     </Tooltip.Trigger>
     <TooltipContent text={t('viewer.hudDrag')} side="top" />
   </Tooltip.Root>
-  <IconButton shape="round" label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
+  <IconButton label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
     <ChevronLeft {...icon} />
   </IconButton>
   <span class="separator"></span>
-  <IconButton shape="round" label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
+  <IconButton label={t('viewer.zoomOut')} shortcut={key('zoomOut')} tooltipSide="top" onclick={onzoomout}>
     <ZoomOut {...icon} />
   </IconButton>
   {#if editingZoom}
@@ -290,14 +290,13 @@
       <TooltipContent text={t('viewer.zoomTooltip')} shortcut={key('actualSize')} side="top" />
     </Tooltip.Root>
   {/if}
-  <IconButton shape="round" label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
+  <IconButton label={t('viewer.zoomIn')} shortcut={key('zoomIn')} tooltipSide="top" onclick={onzoomin}>
     <ZoomIn {...icon} />
   </IconButton>
-  <IconButton shape="round" label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
+  <IconButton label={fitted ? t('viewer.fill') : t('viewer.fit')} shortcut={key('fit')} tooltipSide="top" onclick={ontogglefit}>
     {#if fitted}<Expand {...icon} />{:else}<Scan {...icon} />{/if}
   </IconButton>
   <IconButton
-    shape="round"
     label={t('action.rotateRight')}
     shortcut={key('rotateRight')}
     tooltipSide="top"
@@ -307,7 +306,7 @@
     <RotateCw {...icon} />
   </IconButton>
   <span class="separator"></span>
-  <IconButton shape="round" label={t('viewer.next')} shortcut={key('next')} tooltipSide="top" disabled={!canNext} onclick={onnext}>
+  <IconButton label={t('viewer.next')} shortcut={key('next')} tooltipSide="top" disabled={!canNext} onclick={onnext}>
     <ChevronRight {...icon} />
   </IconButton>
 </div>
@@ -319,10 +318,10 @@
     bottom: var(--space-5);
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-1);
+    gap: calc(6px * var(--ui-scale));
+    padding: calc(5px * var(--ui-scale)) calc(8px * var(--ui-scale));
     border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
+    border-radius: calc(12px * var(--ui-scale));
     background: var(--surface-raised);
     box-shadow: var(--shadow-floating);
     opacity: 0;
@@ -378,8 +377,7 @@
     align-items: center;
     justify-content: center;
     height: calc(var(--control-height) - 4px);
-    padding-left: calc(6px * var(--ui-scale));
-    padding-right: calc(2px * var(--ui-scale));
+    padding: 0 calc(4px * var(--ui-scale));
     color: var(--text-tertiary);
     transition: color var(--duration-fast) var(--ease);
   }
@@ -391,7 +389,7 @@
   .separator {
     width: 1px;
     height: 16px;
-    margin: 0 var(--space-1);
+    margin: 0 calc(4px * var(--ui-scale));
     background: var(--border);
   }
 
@@ -399,11 +397,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: calc(52px * var(--ui-scale));
+    min-width: calc(56px * var(--ui-scale));
     height: calc(var(--control-height) - 4px);
-    padding: 0 calc(10px * var(--ui-scale));
+    padding: 0 calc(12px * var(--ui-scale));
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-control);
     background: var(--surface-well);
     color: var(--text);
     font: var(--text-footnote);
@@ -428,7 +426,7 @@
     height: calc(var(--control-height) - 4px);
     padding: 0 calc(8px * var(--ui-scale));
     border: 1px solid var(--accent-text);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-control);
     background: var(--surface-card);
     color: var(--text);
     font: var(--text-footnote);
