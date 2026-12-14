@@ -856,6 +856,7 @@ export const en = {
   'stitch.previewTitle': 'Stitched Preview',
   'viewer.zoomInput': 'Zoom percentage',
   'viewer.zoomTooltip': 'Actual Size (Right-click to enter %)',
+  'viewer.hudDrag': 'Drag to move (Double-click to recenter)',
 } as const;
 
 export type MessageKey = keyof typeof en;

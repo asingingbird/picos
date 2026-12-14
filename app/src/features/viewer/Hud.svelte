@@ -1,13 +1,22 @@
+<script module lang="ts">
+  import type { HudPlace } from './hud';
+
+  /** Where the HUD was dragged in the viewer, kept for the rest of the session. */
+  let lastPlace: HudPlace | null = null;
+</script>
+
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, Expand, RotateCw, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Expand, GripVertical, RotateCw, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
   import { Tooltip } from 'bits-ui';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import IconButton from '../../lib/design/IconButton.svelte';
   import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { reducedMotion } from '../../lib/motion';
   import { settings } from '../../lib/settings.svelte';
   import { shortcutLabel, type ActionId } from '../../lib/shortcuts';
+  import { clampHudPlace, HUD_DRAG_THRESHOLD, pointInRect, recenterOffset } from './hud';
 
   interface Props {
     visible: boolean;
@@ -31,6 +40,8 @@
     /** Off while an edit tool holds the image. */
     canTurn: boolean;
     onhoverchange: (hovering: boolean) => void;
+    /** Fired after double-clicking the HUD returns it to bottom-center. */
+    onrecenter?: () => void;
   }
 
   let {
@@ -49,14 +60,142 @@
     onturn,
     canTurn,
     onhoverchange,
+    onrecenter,
   }: Props = $props();
 
   const icon = { size: 16, strokeWidth: 1.5 };
   const key = (id: ActionId) => shortcutLabel(id, settings.value.shortcuts);
 
+  let hud: HTMLDivElement;
+  /** The HUD's top-left in the viewer once dragged; null while centered at the bottom. */
+  let place = $state.raw(lastPlace);
+  let dragging = $state(false);
+  let recentering = $state(false);
+  let gripTipOpen = $state(false);
+  let recenterAnim: Animation | null = null;
+  /** Where in the HUD the pointer took hold, and whether it moved past the drag threshold. */
+  let grip = { id: -1, x: 0, y: 0, startX: 0, startY: 0, moved: false };
+
   let editingZoom = $state(false);
   let draftZoom = $state('');
   let zoomInput = $state<HTMLInputElement>();
+
+  function inside(x: number, y: number): HudPlace {
+    const frame = hud.offsetParent;
+    if (!(frame instanceof HTMLElement)) return { x, y };
+    return clampHudPlace(
+      { x, y },
+      { width: hud.offsetWidth, height: hud.offsetHeight },
+      { width: frame.clientWidth, height: frame.clientHeight },
+    );
+  }
+
+  // Keep a dragged HUD wholly inside the viewer when the window resizes or a side panel opens.
+  onMount(() => {
+    const observer = new ResizeObserver(() => {
+      if (!place) return;
+      const kept = inside(place.x, place.y);
+      if (kept.x !== place.x || kept.y !== place.y) {
+        place = kept;
+        lastPlace = kept;
+      }
+    });
+    observer.observe(hud);
+    if (hud.offsetParent) observer.observe(hud.offsetParent);
+    return () => {
+      observer.disconnect();
+      recenterAnim?.cancel();
+    };
+  });
+
+  function ondown(event: PointerEvent): void {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button, input'))) return;
+    const box = hud.getBoundingClientRect();
+    if (recenterAnim) {
+      // Catch a mid-flight recenter at its live on-screen position.
+      const frame = hud.offsetParent;
+      recenterAnim.cancel();
+      recenterAnim = null;
+      recentering = false;
+      if (frame instanceof HTMLElement) {
+        const origin = frame.getBoundingClientRect();
+        place = inside(
+          box.left - origin.left - frame.clientLeft,
+          box.top - origin.top - frame.clientTop,
+        );
+      }
+    }
+    grip = {
+      id: event.pointerId,
+      x: event.clientX - box.left,
+      y: event.clientY - box.top,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+    hud.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function onmove(event: PointerEvent): void {
+    const frame = hud.offsetParent;
+    if (event.pointerId !== grip.id || !(frame instanceof HTMLElement)) return;
+    if (!grip.moved) {
+      if (Math.hypot(event.clientX - grip.startX, event.clientY - grip.startY) < HUD_DRAG_THRESHOLD) return;
+      grip.moved = true;
+      dragging = true;
+      gripTipOpen = false;
+    }
+    const origin = frame.getBoundingClientRect();
+    place = inside(
+      event.clientX - grip.x - origin.left - frame.clientLeft,
+      event.clientY - grip.y - origin.top - frame.clientTop,
+    );
+  }
+
+  function onup(event: PointerEvent): void {
+    if (event.pointerId !== grip.id) return;
+    if (grip.moved) lastPlace = place;
+    dragging = false;
+    grip.id = -1;
+  }
+
+  async function ondblclick(event: MouseEvent): Promise<void> {
+    if (event.target instanceof Element && event.target.closest('button, input')) return;
+    if (place === null) return;
+    const before = hud.getBoundingClientRect();
+    recenterAnim?.cancel();
+    recenterAnim = null;
+    recentering = true;
+    place = null;
+    lastPlace = null;
+    gripTipOpen = false;
+    onrecenter?.();
+    await tick();
+    const after = hud.getBoundingClientRect();
+    if (!pointInRect(event.clientX, event.clientY, after)) onhoverchange(false);
+    const delta = recenterOffset(before, after);
+    if (reducedMotion() || (Math.abs(delta.x) <= 0.5 && Math.abs(delta.y) <= 0.5)) {
+      recentering = false;
+      return;
+    }
+    const anim = hud.animate(
+      [
+        { transform: `translate(calc(-50% + ${delta.x}px), ${delta.y}px)` },
+        { transform: 'translate(-50%, 0)' },
+      ],
+      { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
+    recenterAnim = anim;
+    const finish = () => {
+      if (recenterAnim === anim) {
+        recenterAnim = null;
+        recentering = false;
+      }
+    };
+    anim.onfinish = finish;
+    anim.oncancel = finish;
+  }
 
   async function openZoomInput(event: MouseEvent): Promise<void> {
     if (!onzoompercent) return;
@@ -90,13 +229,34 @@
 </script>
 
 <div
+  bind:this={hud}
   class="hud"
-  class:visible={visible || editingZoom}
+  class:visible={visible || editingZoom || dragging}
+  class:placed={place !== null}
+  class:dragging
+  class:recentering
+  style:left={place ? `${place.x}px` : undefined}
+  style:top={place ? `${place.y}px` : undefined}
   role="toolbar"
   tabindex="-1"
   onpointerenter={() => onhoverchange(true)}
   onpointerleave={() => onhoverchange(false)}
+  onpointerdown={ondown}
+  onpointermove={onmove}
+  onpointerup={onup}
+  onpointercancel={onup}
+  {ondblclick}
 >
+  <Tooltip.Root bind:open={gripTipOpen} disabled={dragging}>
+    <Tooltip.Trigger>
+      {#snippet child({ props })}
+        <span {...props} class="grip" aria-label={t('viewer.hudDrag')}>
+          <GripVertical size={14} strokeWidth={1.5} />
+        </span>
+      {/snippet}
+    </Tooltip.Trigger>
+    <TooltipContent text={t('viewer.hudDrag')} side="top" />
+  </Tooltip.Root>
   <IconButton shape="round" label={t('viewer.previous')} shortcut={key('previous')} tooltipSide="top" disabled={!canPrevious} onclick={onprevious}>
     <ChevronLeft {...icon} />
   </IconButton>
@@ -168,6 +328,8 @@
     opacity: 0;
     pointer-events: none;
     transform: translate(-50%, calc(6px * var(--motion)));
+    cursor: grab;
+    touch-action: none;
     transition:
       opacity var(--duration-medium) var(--ease),
       transform var(--duration-medium) var(--ease);
@@ -180,6 +342,50 @@
     opacity: 1;
     pointer-events: auto;
     transform: translate(-50%, 0);
+  }
+
+  .hud.placed {
+    bottom: auto;
+    transform: translateY(calc(6px * var(--motion)));
+  }
+
+  .hud.placed.visible,
+  .hud.placed:has(:global(:focus-visible)) {
+    transform: translateY(0);
+  }
+
+  .hud.dragging {
+    cursor: grabbing;
+    transition: none;
+  }
+
+  /* During FLIP recentering, Web Animations drives `transform` directly so the
+     CSS `transform` transition does not fight or shift the measured target. */
+  .hud.recentering {
+    transition: opacity var(--duration-medium) var(--ease);
+  }
+
+  .hud :global(button) {
+    cursor: default;
+  }
+
+  .hud :global(input) {
+    cursor: text;
+  }
+
+  .grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: calc(var(--control-height) - 4px);
+    padding-left: calc(6px * var(--ui-scale));
+    padding-right: calc(2px * var(--ui-scale));
+    color: var(--text-tertiary);
+    transition: color var(--duration-fast) var(--ease);
+  }
+
+  .grip:hover {
+    color: var(--text-secondary);
   }
 
   .separator {

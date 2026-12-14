@@ -2061,7 +2061,9 @@ By default the title bar holds Open (▭), Take Screenshot (⊡, §6.5), Scan
 QR Code in Image, and Recognize Text at the leading edge and, at the
 trailing edge, Copy Image, Move to Trash, the command palette (⌕), the edit
 toggle (✎, §6.2), and the info panel toggle (ⓘ), then the ⋯ menu; the HUD
-carries previous, zoom, fit or fill, rotate, and next. In full screen the
+carries previous, zoom, fit or fill, rotate, and next, and can be dragged by
+its grip (or off its buttons) anywhere inside the canvas and double-clicked to
+recenter, keeping its place for the session. In full screen the
 title bar, the filmstrip, and the info panel step aside (§6.1, item 10).
 
 **Customize Title Bar** (owner, 2026-12-10; Settings → Appearance, the ⋯

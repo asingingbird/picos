@@ -733,6 +733,7 @@
       onturn={onturn ?? (() => turn(1))}
       canTurn={turnable}
       onhoverchange={(hovering) => (hudHovered = hovering)}
+      onrecenter={revealHud}
     />
   {/if}
 </div>

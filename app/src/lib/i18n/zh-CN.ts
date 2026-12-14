@@ -851,4 +851,5 @@ export const zhCN: Messages = {
   'stitch.previewTitle': '拼接预览',
   'viewer.zoomInput': '缩放百分比',
   'viewer.zoomTooltip': '实际大小（右键输入百分比）',
+  'viewer.hudDrag': '拖动移动（双击居中）',
 };
