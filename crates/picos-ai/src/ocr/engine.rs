@@ -13,10 +13,12 @@ use ort::ep;
 use ort::session::{Session, SessionOutputs};
 use ort::value::TensorRef;
 
+use super::chains::{self, ChainLine};
 use super::geometry::{
     Choice, PageSense, Reading, needs_another_reading, pick_reading, read_best_way, rect_along,
 };
 use super::gutters::{self, GutterLine};
+use super::ink::{self, LineInk};
 use super::layout::{self, LayoutBlock};
 use super::order;
 use super::postprocess::{
@@ -25,6 +27,7 @@ use super::postprocess::{
     split_box_at_bands,
 };
 use super::raster::{self, Normalize, Rect};
+use super::rules;
 use super::{OcrBlock, OcrDocument, OcrError, OcrLine, OcrModels, OcrOptions, OcrTimings, trim};
 use crate::runtime;
 
@@ -251,6 +254,7 @@ struct LineRead {
     reading: Reading,
     angle: f64,
     column: Option<[f64; 8]>,
+    ink: Option<LineInk>,
 }
 
 /// A line read and placed, before the lines are ordered.
@@ -259,9 +263,13 @@ struct RawLine {
     confidence: f64,
     angle: f64,
     corners: [[f64; 2]; 4],
+    /// Normalized corners along the line's slant for non-level lines; `None`
+    /// for level lines.
+    quad: Option<[f64; 8]>,
     /// The padded rectangle as fractions of the picture: left, top, width,
     /// height.
     rect: [f64; 4],
+    ink: Option<LineInk>,
 }
 
 /// Covers an axis `length` long with strips `span` long, overlapping by
@@ -429,8 +437,22 @@ impl Run<'_> {
             } else {
                 [4, 6, 0, 2]
             };
-            let corners = match read.column.or(b.quad) {
-                Some(q) => pad_along(order.map(|k| [q[k] * sx, q[k + 1] * sy])),
+            let (corners, quad) = match read.column.or(b.quad) {
+                Some(q) => {
+                    let corners = pad_along(order.map(|k| [q[k] * sx, q[k + 1] * sy]));
+                    let (wf, hf) = (f64::from(w), f64::from(h));
+                    let norm = [
+                        corners[0][0] / wf,
+                        corners[0][1] / hf,
+                        corners[1][0] / wf,
+                        corners[1][1] / hf,
+                        corners[2][0] / wf,
+                        corners[2][1] / hf,
+                        corners[3][0] / wf,
+                        corners[3][1] / hf,
+                    ];
+                    (corners, Some(norm))
+                }
                 None => {
                     let (x0, y0, x1, y1) = (
                         f64::from(x),
@@ -439,7 +461,7 @@ impl Run<'_> {
                         f64::from(y + rh),
                     );
                     let q = [x0, y0, x1, y0, x1, y1, x0, y1];
-                    order.map(|k| [q[k], q[k + 1]])
+                    (order.map(|k| [q[k], q[k + 1]]), None)
                 }
             };
             raw_lines.push(RawLine {
@@ -447,12 +469,14 @@ impl Run<'_> {
                 confidence: read.reading.confidence,
                 angle: read.angle,
                 corners,
+                quad,
                 rect: [
                     f64::from(x) / f64::from(w),
                     f64::from(y) / f64::from(h),
                     f64::from(rw) / f64::from(w),
                     f64::from(rh) / f64::from(h),
                 ],
+                ink: read.ink,
             });
         }
         timings.recognize = clock.elapsed();
@@ -462,7 +486,10 @@ impl Run<'_> {
 
         let clock = Instant::now();
         let blocks = self.layout_blocks()?;
-        let document = self.arrange(raw_lines, &blocks);
+        self.check()?;
+        let line_rects: Vec<[f64; 4]> = raw_lines.iter().map(|l| l.rect).collect();
+        let walls = rules::rules_outside_text(rules::detect_rules(self.src), &line_rects);
+        let document = self.arrange(raw_lines, &blocks, &walls);
         timings.layout = clock.elapsed();
         Ok((document, timings))
     }
@@ -477,7 +504,12 @@ impl Run<'_> {
     /// rest are cut into regions at their widest empty bands
     /// ([`order::line_blocks`]), so a column stays one region however its
     /// rows interleave with the next column's.
-    fn arrange(&self, lines: Vec<RawLine>, blocks: &[LayoutBlock]) -> OcrDocument {
+    fn arrange(
+        &self,
+        lines: Vec<RawLine>,
+        blocks: &[LayoutBlock],
+        walls: &[[f64; 4]],
+    ) -> OcrDocument {
         let (w, h) = (self.width(), self.height());
         let across = f64::from(w) / f64::from(h);
         let block_rects: Vec<[f64; 4]> = blocks.iter().map(|b| b.rect).collect();
@@ -527,26 +559,45 @@ impl Run<'_> {
             regions.push((rect, members));
         }
 
-        // Regions top then left, then in reading order.
+        // Regions top then left, then in reading order; each region is then
+        // chained into paragraph flows and split on list markers (as buddy's
+        // OCR tool groups them).
         regions.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
         let region_rects: Vec<[f64; 4]> = regions.iter().map(|r| r.0).collect();
+        let ordered_regions: Vec<Vec<usize>> = order::order_regions(&region_rects, across)
+            .into_iter()
+            .map(|region| {
+                let mut members = std::mem::take(&mut regions[region].1);
+                members.sort_by(|&a, &b| {
+                    let (ra, rb) = (&lines[a].rect, &lines[b].rect);
+                    (ra[1] + ra[3] / 2.0)
+                        .total_cmp(&(rb[1] + rb[3] / 2.0))
+                        .then(ra[0].total_cmp(&rb[0]))
+                });
+                members
+            })
+            .collect();
+        let grouped = {
+            let chain_lines: Vec<ChainLine<'_>> = lines
+                .iter()
+                .map(|l| ChainLine {
+                    text: &l.text,
+                    rect: l.rect,
+                    quad: l.quad,
+                    angle: l.angle,
+                    ink: l.ink,
+                })
+                .collect();
+            chains::group_blocks(w as u32, h as u32, &chain_lines, &ordered_regions, walls)
+        };
+
         let mut slots: Vec<Option<RawLine>> = lines.into_iter().map(Some).collect();
         let mut out_lines = Vec::with_capacity(slots.len());
-        let mut out_blocks = Vec::with_capacity(regions.len());
-        for region in order::order_regions(&region_rects, across) {
-            let members = &mut regions[region].1;
-            let middle = |i: usize| {
-                let r = &slots[i].as_ref().expect("each line is in one region").rect;
-                (r[1] + r[3] / 2.0, r[0])
-            };
-            members.sort_by(|&a, &b| {
-                let (ay, ax) = middle(a);
-                let (by, bx) = middle(b);
-                ay.total_cmp(&by).then(ax.total_cmp(&bx))
-            });
+        let mut out_blocks = Vec::with_capacity(grouped.len());
+        for members in grouped {
             let mut block = Vec::with_capacity(members.len());
-            for &i in members.iter() {
-                let line = slots[i].take().expect("each line is in one region");
+            for i in members {
+                let line = slots[i].take().expect("each line is in one block");
                 block.push(out_lines.len());
                 out_lines.push(OcrLine {
                     text: line.text,
@@ -1072,9 +1123,14 @@ impl Run<'_> {
             let (r, bottom) = (f64::from(b.right) + 1.0, f64::from(b.bottom) + 1.0);
             let column = rect_along(&[l, t, r, t, r, bottom, l, bottom], 90.0);
             if let Some(strip) = self.strip_for_rec(&column.quad, sx, sy)? {
-                let down = self.read_ways(&Crop::Strip(strip))?;
+                let col_crop = Crop::Strip(strip);
+                let down = self.read_ways(&col_crop)?;
                 if pick_reading(&best.reading, [&down.reading]) == 1 {
                     let q = column.quad;
+                    let sampled = match &col_crop {
+                        Crop::Strip(strip) => ink::line_ink(strip, Rect::of(strip)),
+                        Crop::Rect(_) => unreachable!(),
+                    };
                     return Ok(Some(LineRead {
                         angle: if down.turned { -90.0 } else { 90.0 },
                         // Read upside down, the strip's top-left is the far
@@ -1085,10 +1141,15 @@ impl Run<'_> {
                             q
                         }),
                         reading: down.reading,
+                        ink: sampled,
                     }));
                 }
             }
         }
+        let sampled = match &crop {
+            Crop::Rect(rect) => ink::line_ink(self.src, *rect),
+            Crop::Strip(strip) => ink::line_ink(strip, Rect::of(strip)),
+        };
         let angle = if best.turned {
             b.angle + 180.0
         } else {
@@ -1098,6 +1159,7 @@ impl Run<'_> {
             reading: best.reading,
             angle: if angle > 180.0 { angle - 360.0 } else { angle },
             column: None,
+            ink: sampled,
         }))
     }
 

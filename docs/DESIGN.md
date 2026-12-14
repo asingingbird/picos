@@ -1331,13 +1331,14 @@ sequenceDiagram
   zoom, pan, and turns. A floating bar offers Show Text, Copy All, and
   Done; it starts centered at the top, and a drag on it off its buttons
   moves it off the text it covers, kept inside the canvas, where it stays
-  for the session. Show Text opens what OCR read below the bar, in blocks
-  a blank line apart, to read or to select part of. A block under the
-  pointer shows its own copy button. Escape or
+  for the session. Show Text opens what OCR read below the bar, grouped
+  into paragraphs and list items a blank line apart, to read or to select
+  part of. A block under the pointer shows its own copy button. Escape or
   running it again hides the layer. With reduced motion, nothing sweeps and
-  the outlines appear at once. Copying puts a line break between lines and
-  a blank line between blocks, because joining lines as running text ran a
-  block's separate lines together. **[verified on Linux, 2026-12-11]**,
+  the outlines appear at once. Show Text and copying join each paragraph's
+  wrapped lines into running text (undoing soft hyphenation and keeping CJK
+  tight, as buddy's OCR tool does), while columns of short labels keep
+  separate lines and blocks stay a blank line apart. **[verified on Linux, 2026-12-11]**,
   from the `.deb` on Ubuntu 22.04 and the AppImage on Ubuntu 24.04, on
   X11: on a screenshot with two English and two Chinese lines each line
   was outlined, and Copy All gave the four a blank line apart, each line

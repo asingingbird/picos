@@ -3,10 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { OcrDocument, OcrLine } from '../../lib/ipc/api';
 import {
   allText,
+  blockText,
   copiedText,
+  documentText,
   drawOrder,
   freeSpace,
   groupPieces,
+  joinLines,
+  keepsLines,
   lineBox,
   outlineCorners,
   revealDelay,
@@ -83,11 +87,19 @@ describe('groupPieces', () => {
   ];
 
   it('keeps a block’s selected lines together and the rest apart', () => {
-    expect(groupPieces(order, ['end of a', 'b', 'c', 'd', 'e'])).toEqual([['end of a', 'b'], ['c'], ['d'], ['e']]);
+    expect(groupPieces(order, ['end of a', 'b', 'c', 'd', 'e'])).toEqual([
+      { block: 0, lines: ['end of a', 'b'] },
+      { block: 1, lines: ['c'] },
+      { block: -1, lines: ['d'] },
+      { block: -1, lines: ['e'] },
+    ]);
   });
 
   it('leaves out lines with nothing selected', () => {
-    expect(groupPieces(order, [null, 'b', 'start of c', null, null])).toEqual([['b'], ['start of c']]);
+    expect(groupPieces(order, [null, 'b', 'start of c', null, null])).toEqual([
+      { block: 0, lines: ['b'] },
+      { block: 1, lines: ['start of c'] },
+    ]);
     expect(groupPieces(order, [null, '', null, null, null])).toEqual([]);
   });
 });
@@ -100,18 +112,92 @@ describe('allText', () => {
       lines: [level('第一行', 0, 0), level('第二行', 0, 30), level('Title', 0, 100)],
       blocks: [{ lines: [2] }, { lines: [0, 1] }],
     };
-    expect(allText(doc)).toEqual([['Title'], ['第一行', '第二行']]);
+    expect(allText(doc)).toEqual([
+      { block: 0, lines: ['Title'] },
+      { block: 1, lines: ['第一行', '第二行'] },
+    ]);
   });
 });
 
-describe('copiedText', () => {
-  it('keeps each line on its own, and blocks a blank line apart', () => {
-    const groups = [['Crop, resize, and scan QR codes.', '轻量、优雅的图片查看器。'], ['Order #2026']];
-    expect(copiedText(groups)).toBe('Crop, resize, and scan QR codes.\n轻量、优雅的图片查看器。\n\nOrder #2026');
+describe('joinLines', () => {
+  it('joins Latin and Hangul wraps with a space, CJK without, and undoes soft hyphenation', () => {
+    expect(joinLines(['Hello', 'world'])).toBe('Hello world');
+    expect(joinLines(['날씨가', '좋습니다'])).toBe('날씨가 좋습니다');
+    expect(joinLines(['一起去公园', '散步吧。'])).toBe('一起去公园散步吧。');
+    expect(joinLines(['日本語の', '文章です。'])).toBe('日本語の文章です。');
+    expect(joinLines(['transla-', 'tion works'])).toBe('translation works');
+    expect(joinLines(['soft\u00ad', 'hyphen'])).toBe('softhyphen');
+    expect(joinLines(['well-', 'Known'])).toBe('well- Known');
+  });
+});
+
+describe('copiedText & documentText', () => {
+  it('joins paragraphs and separates blocks by a blank line', () => {
+    const groups = [
+      { block: 0, lines: ['Hello', 'world'] },
+      { block: 1, lines: ['一起去公园', '散步吧。'] },
+      { block: 2, lines: ['Order #2026'] },
+    ];
+    expect(copiedText(groups)).toBe('Hello world\n\n一起去公园散步吧。\n\nOrder #2026');
+  });
+
+  it('keeps separate lines for blocks flagged by kept', () => {
+    const groups = [
+      { block: 0, lines: ['General', 'Appearance', 'Notifications', 'Privacy and security'] },
+      { block: 1, lines: ['Next'] },
+    ];
+    expect(copiedText(groups, new Set([0]))).toBe('General\nAppearance\nNotifications\nPrivacy and security\n\nNext');
+    expect(blockText([' a ', '  ', 'b'], true)).toBe('a\nb');
   });
 
   it('leaves out blank lines and empty blocks', () => {
-    expect(copiedText([[' a ', '  '], [], ['b']])).toBe('a\n\nb');
+    expect(
+      copiedText([
+        { block: 0, lines: [' a ', '  '] },
+        { block: 1, lines: [] },
+        { block: 2, lines: ['b'] },
+      ]),
+    ).toBe('a\n\nb');
+  });
+
+  it('keeps a sidebar’s short labels on separate lines while joining wrapped paragraphs', () => {
+    const sidebar: OcrDocument = {
+      width: 1000,
+      height: 1000,
+      lines: [
+        level('General', 100, 100, 80),
+        level('Appearance', 100, 130, 130),
+        level('Notifications', 100, 160, 150),
+        level('Privacy and security', 100, 190, 220),
+        level('A paragraph that', 100, 300, 600),
+        level('wraps over a few', 100, 330, 580),
+        level('lines of text and', 100, 360, 610),
+        level('ends', 100, 390, 100),
+      ],
+      blocks: [{ lines: [0, 1, 2, 3] }, { lines: [4, 5, 6, 7] }],
+    };
+    expect(documentText(sidebar)).toBe(
+      'General\nAppearance\nNotifications\nPrivacy and security\n\n' +
+        'A paragraph that wraps over a few lines of text and ends',
+    );
+  });
+
+  it('measures vertical columns along their reading length for keepsLines', () => {
+    const column = (text: string, top: number, length: number): OcrLine =>
+      line(text, [
+        [530, top],
+        [530, top + length],
+        [500, top + length],
+        [500, top],
+      ]);
+    const boxes = [
+      column('目录', 100, 60),
+      column('设置与隐私', 100, 150),
+      column('帮助', 100, 60),
+      column('关于本应用的说明', 100, 240),
+    ].map(lineBox);
+    expect(keepsLines(boxes)).toBe(true);
+    expect(keepsLines([lineBox(level('A line', 0, 0, 600)), lineBox(level('and', 0, 30, 100))])).toBe(false);
   });
 });
 

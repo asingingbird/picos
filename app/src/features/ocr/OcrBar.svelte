@@ -13,7 +13,7 @@
   import CopyIcon from '../../lib/design/CopyIcon.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { OcrDocument } from '../../lib/ipc/api';
-  import { allText, copiedText } from './text-layer';
+  import { documentText } from './text-layer';
 
   interface Props {
     /** What OCR read; null while it still reads, when the bar offers only Done. */
@@ -28,7 +28,7 @@
   const copied = new Copied<'all'>();
 
   async function copyAll(document: OcrDocument): Promise<void> {
-    if (await oncopy(copiedText(allText(document)))) copied.show('all');
+    if (await oncopy(documentText(document))) copied.show('all');
   }
 
   let bar: HTMLDivElement;
@@ -39,7 +39,7 @@
   /** Where in the bar the pointer took hold. */
   let grip = { id: -1, x: 0, y: 0 };
 
-  const text = $derived(result && showText ? copiedText(allText(result)) : '');
+  const text = $derived(result && showText ? documentText(result) : '');
 
   /** `x, y` moved as little as keeps the whole bar inside the canvas area. */
   function inside(x: number, y: number): { x: number; y: number } {

@@ -8,10 +8,13 @@
   import { transformPoint, type Matrix } from '../viewer/orientation';
   import type { View } from '../viewer/zoom';
   import {
+    blockText,
     bounds,
+    copiedText,
     drawOrder,
     freeSpace,
     groupPieces,
+    keptLineBlocks,
     lineBox,
     outlineCorners,
     OUTLINE_INFLATE,
@@ -33,11 +36,11 @@
     matrix: Matrix;
     view: View;
     /**
-     * Copies text grouped by block (`text-layer.ts`: `groupPieces`, then
-     * `copiedText`); `announce` tells it in a toast, for a copy with the
-     * keyboard that no button shows. Resolves whether it copied.
+     * Copies formatted OCR text (`text-layer.ts`: paragraphs joined per block,
+     * blocks a blank line apart); `announce` tells it in a toast, for a copy
+     * with the keyboard that no button shows. Resolves whether it copied.
      */
-    oncopy: (blocks: string[][], announce: boolean) => Promise<boolean>;
+    oncopy: (text: string, announce: boolean) => Promise<boolean>;
   }
 
   let { result, transform, matrix, view, oncopy }: Props = $props();
@@ -60,6 +63,7 @@
 
   const order = $derived(drawOrder(result));
   const boxes = $derived(result.lines.map(lineBox));
+  const keptBlocks = $derived(keptLineBlocks(result, boxes));
   const delays = $derived(result.lines.map((line) => revealDelay(line, result.height)));
   const family = getComputedStyle(document.documentElement).getPropertyValue('--font-ui');
   const measure = document.createElement('canvas').getContext('2d');
@@ -162,12 +166,12 @@
     const pieces = selectedPieces();
     if (!pieces) return;
     event.preventDefault();
-    void oncopy(groupPieces(order, pieces), true);
+    void oncopy(copiedText(groupPieces(order, pieces), keptBlocks), true);
   }
 
   async function copyBlock(index: number): Promise<void> {
-    const lines = result.blocks[index]?.lines ?? [];
-    if (await oncopy([lines.map((line) => result.lines[line]?.text ?? '')], false)) copied.show(index);
+    const lines = (result.blocks[index]?.lines ?? []).map((line) => result.lines[line]?.text ?? '');
+    if (await oncopy(blockText(lines, keptBlocks.has(index)), false)) copied.show(index);
   }
 
   /** Lines and the copy button take the pointer; dragging elsewhere still pans. */

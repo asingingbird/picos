@@ -19,16 +19,20 @@
 //!    CTC decoding, and read again turned 180° or by the Korean recognizer
 //!    when unsure ([`geometry::read_best_way`]).
 //! 5. The layout model's blocks, or geometric cuts where it found none,
-//!    group the lines into blocks, ordered by their empty bands ([`layout`],
-//!    [`order`]).
+//!    are ordered by their empty bands, split into paragraph flows and list
+//!    items by line spacing, ink, background, dividers and list markers
+//!    ([`layout`], [`order`], [`ink`], [`rules`], [`chains`]).
 
+mod chains;
 mod engine;
 mod geometry;
 mod gutters;
+mod ink;
 mod layout;
 mod order;
 mod postprocess;
 mod raster;
+mod rules;
 
 use std::path::PathBuf;
 use std::time::Duration;

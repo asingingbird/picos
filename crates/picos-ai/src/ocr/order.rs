@@ -146,7 +146,7 @@ fn widest_gap(spans: impl Iterator<Item = (f64, f64)>) -> Option<(f64, f64)> {
 /// How many line heights wide a gutter between columns of level text must
 /// be: measured in fractions of the width against fractions of the height,
 /// it was 0.45 of a line on a phone screenshot and 1.6 on a desktop one.
-const GUTTER_LINES: f64 = 1.6;
+pub(crate) const GUTTER_LINES: f64 = 1.6;
 
 /// `lines` cut into blocks in reading order at their widest empty bands: what
 /// a layout region would be where the layout model found none. Each column of
@@ -164,7 +164,7 @@ pub(crate) fn line_blocks(lines: &[[f64; 4]], across: f64) -> Vec<Vec<usize>> {
 
 /// The nearest line above `b` in its column among `lines`: ending above its
 /// middle and overlapping it side to side.
-fn line_above(rects: &[[f64; 4]], lines: &[usize], b: usize) -> Option<usize> {
+pub(crate) fn line_above(rects: &[[f64; 4]], lines: &[usize], b: usize) -> Option<usize> {
     let rb = &rects[b];
     let mut best: Option<usize> = None;
     for &a in lines {
@@ -186,7 +186,7 @@ fn line_above(rects: &[[f64; 4]], lines: &[usize], b: usize) -> Option<usize> {
 /// The usual gap from a line to the line under it, in line heights: the
 /// median over each line and the one above it in its column. None when no
 /// line has one above it.
-fn leading(rects: &[[f64; 4]], lines: &[usize]) -> Option<f64> {
+pub(crate) fn leading(rects: &[[f64; 4]], lines: &[usize]) -> Option<f64> {
     let mut gaps: Vec<f64> = lines
         .iter()
         .filter_map(|&b| {
@@ -205,7 +205,7 @@ fn leading(rects: &[[f64; 4]], lines: &[usize]) -> Option<f64> {
 /// wider than the usual line spacing `lead`, else a column gutter at least a
 /// line height wide; rows first unless a gutter is twice as wide. A width
 /// counts `across` heights.
-fn xy_cut(
+pub(crate) fn xy_cut(
     rects: &[[f64; 4]],
     lines: Vec<usize>,
     lead: f64,

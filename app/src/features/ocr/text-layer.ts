@@ -73,27 +73,33 @@ export function drawOrder(doc: OcrDocument): Drawn[] {
   return order;
 }
 
+/** Selected or extracted lines belonging to one block (`-1` for a line in no block). */
+export interface TextGroup {
+  block: number;
+  lines: string[];
+}
+
 /**
  * What a selection copies: `pieces[i]` is the selected part of `order[i]`'s
  * text, or null when none of it is selected. Pieces of one block go
- * together, so the copy can join them as running text; a line in no block
+ * together, so the copy can join them as a paragraph; a line in no block
  * stands alone.
  */
-export function groupPieces(order: readonly Drawn[], pieces: readonly (string | null)[]): string[][] {
-  const groups: string[][] = [];
+export function groupPieces(order: readonly Drawn[], pieces: readonly (string | null)[]): TextGroup[] {
+  const groups: TextGroup[] = [];
   let last: number | null = null;
   order.forEach((drawn, index) => {
     const piece = pieces[index];
     if (piece === null || piece === undefined || piece === '') return;
-    if (drawn.block >= 0 && drawn.block === last) groups[groups.length - 1]!.push(piece);
-    else groups.push([piece]);
+    if (drawn.block >= 0 && drawn.block === last) groups[groups.length - 1]!.lines.push(piece);
+    else groups.push({ block: drawn.block, lines: [piece] });
     last = drawn.block;
   });
   return groups;
 }
 
-/** The texts of every block's lines, for Copy All. */
-export function allText(doc: OcrDocument): string[][] {
+/** The texts of every block's lines, for Show Text and Copy All. */
+export function allText(doc: OcrDocument): TextGroup[] {
   const order = drawOrder(doc);
   return groupPieces(
     order,
@@ -101,16 +107,118 @@ export function allText(doc: OcrDocument): string[][] {
   );
 }
 
+const TRAILING_SOFT_HYPHEN = /\p{L}\s*[-\u00ad]$/u;
+const LEADING_LOWERCASE = /^\p{Ll}/u;
+const HYPHEN_SUFFIX = /[-\u00ad]\s*$/;
+
 /**
- * Copied text: a line break between lines, a blank line between blocks.
- * Lines are never joined into running text, which would run a block's
- * separate lines (a list, a table row) together.
+ * Whether a wrap beside code point `c` joins without a space (ported from
+ * buddy's `ocr_line_join.dart`): Han and Kana, CJK punctuation, and full-width
+ * forms. Hangul is written with spaces between words, so its wraps take one.
  */
-export function copiedText(groups: readonly (readonly string[])[]): string {
+function setTight(c: number): boolean {
+  return (
+    (c >= 0x3400 && c <= 0x9fff) ||
+    (c >= 0x3040 && c <= 0x30ff) ||
+    (c >= 0x3000 && c <= 0x303f) ||
+    (c >= 0xff00 && c <= 0xffef)
+  );
+}
+
+function lastCodePoint(text: string): number | undefined {
+  const last = Array.from(text).at(-1);
+  return last?.codePointAt(0);
+}
+
+function needsSpace(left: string, right: string): boolean {
+  const a = lastCodePoint(left);
+  const b = right.codePointAt(0);
+  if (a === undefined || b === undefined) return false;
+  return !setTight(a) && !setTight(b);
+}
+
+/**
+ * Joins one block's wrapped lines back into a paragraph, undoing soft
+ * hyphenation and omitting the space Chinese and Japanese never had.
+ */
+export function joinLines(lines: readonly string[]): string {
+  let result = '';
+  for (const raw of lines) {
+    const next = raw.trim();
+    if (next === '') continue;
+    if (result === '') {
+      result = next;
+    } else if (TRAILING_SOFT_HYPHEN.test(result) && LEADING_LOWERCASE.test(next)) {
+      result = result.replace(HYPHEN_SUFFIX, '') + next;
+    } else if (needsSpace(result, next)) {
+      result = `${result} ${next}`;
+    } else {
+      result += next;
+    }
+  }
+  return result.trim();
+}
+
+/**
+ * Whether a block whose lines have `boxes` keeps them on separate lines rather
+ * than joining them into one paragraph (ported from buddy's `ocrKeepsLines`):
+ * at least three lines, more than half shorter than 70 % of the longest, as in
+ * a menu, sidebar, or poster broken by hand. A paragraph's wrapped lines are
+ * mostly full, only its last one short.
+ */
+export function keepsLines(boxes: readonly LineBox[]): boolean {
+  if (boxes.length < 3) return false;
+  let longest = 0;
+  for (const box of boxes) {
+    if (box.length > longest) longest = box.length;
+  }
+  if (longest <= 0) return false;
+  let short = 0;
+  for (const box of boxes) {
+    if (box.length < 0.7 * longest) short++;
+  }
+  return short * 2 > boxes.length;
+}
+
+/** Indices of blocks in `doc` that keep separate lines (`keepsLines`). */
+export function keptLineBlocks(doc: OcrDocument, boxes: readonly LineBox[] = doc.lines.map(lineBox)): Set<number> {
+  const kept = new Set<number>();
+  doc.blocks.forEach((block, index) => {
+    const blockBoxes: LineBox[] = [];
+    for (const line of block.lines) {
+      const box = boxes[line];
+      if (box) blockBoxes.push(box);
+    }
+    if (keepsLines(blockBoxes)) kept.add(index);
+  });
+  return kept;
+}
+
+/** One block formatted as either separate lines or a joined paragraph. */
+export function blockText(lines: readonly string[], keepLines = false): string {
+  if (keepLines) {
+    return lines
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+      .join('\n');
+  }
+  return joinLines(lines);
+}
+
+/**
+ * Formatted OCR text: each block joined as a paragraph (or kept line by line
+ * when its index is in `kept`), with a blank line between blocks.
+ */
+export function copiedText(groups: readonly TextGroup[], kept?: ReadonlySet<number>): string {
   return groups
-    .map((lines) => lines.map((line) => line.trim()).filter((line) => line !== '').join('\n'))
+    .map((group) => blockText(group.lines, group.block >= 0 && (kept?.has(group.block) ?? false)))
     .filter((block) => block !== '')
     .join('\n\n');
+}
+
+/** The whole document formatted by paragraph, as Show Text and Copy All show it. */
+export function documentText(doc: OcrDocument): string {
+  return copiedText(allText(doc), keptLineBlocks(doc));
 }
 
 /** The upright box around `points`; null when there are none. */

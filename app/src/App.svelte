@@ -35,7 +35,6 @@
   import { ocrModels } from './features/ocr/ocr-models.svelte';
   import OcrBar from './features/ocr/OcrBar.svelte';
   import OcrDownloadSheet from './features/ocr/OcrDownloadSheet.svelte';
-  import { copiedText } from './features/ocr/text-layer';
   import CommandPalette from './features/palette/CommandPalette.svelte';
   import MoreMenu from './features/palette/MoreMenu.svelte';
   import type { PaletteItem } from './features/palette/types';
@@ -1364,8 +1363,7 @@
             turnable={!tool}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
-            oncopytext={(blocks, announce) =>
-              copyToClipboard(copiedText(blocks), announce ? t('toast.copiedText') : undefined)}
+            oncopytext={(text, announce) => copyToClipboard(text, announce ? t('toast.copiedText') : undefined)}
             picking={picking && !tool && !comparing}
             onpick={(target, pixel) => void pickAt(target, pixel)}
             keepView={tool?.kind === 'watermark' || tool?.kind === 'adjust'}
