@@ -9,15 +9,19 @@ import { currentFixtures } from '../launches.ts';
 // Launched with a JPEG whose EXIF holds CAMERA.
 const name = basename(currentFixtures().camera);
 
-/** The info panel's rows: each label with its value. */
+/** The info panel's rows and exposure telemetry chips: each label with its value. */
 async function rows(): Promise<Record<string, string>> {
   return browser.execute(() =>
-    Object.fromEntries(
-      [...document.querySelectorAll('aside.inspector .row')].map((row) => [
+    Object.fromEntries([
+      ...[...document.querySelectorAll('aside.inspector .row')].map((row) => [
         row.querySelector('dt')?.textContent?.trim() ?? '',
         row.querySelector('dd')?.textContent?.trim() ?? '',
       ]),
-    ),
+      ...[...document.querySelectorAll('aside.inspector .chip')].map((chip) => [
+        chip.querySelector('.chip-label')?.textContent?.trim() ?? '',
+        chip.querySelector('.chip-value')?.textContent?.trim() ?? '',
+      ]),
+    ]),
   );
 }
 
@@ -39,13 +43,14 @@ describe('the info panel', () => {
     };
     // The metadata arrives after the image.
     let shown: Record<string, string> = {};
-    await browser.waitUntil(
-      async () => {
+    try {
+      await browser.waitUntil(async () => {
         shown = await rows();
         return Object.entries(expected).every(([label, value]) => shown[label] === value);
-      },
-      { timeoutMsg: `expected rows ${JSON.stringify(expected)}; the panel shows ${JSON.stringify(shown)}` },
-    );
+      });
+    } catch {
+      throw new Error(`expected rows ${JSON.stringify(expected)}; the panel shows ${JSON.stringify(shown)}`);
+    }
   });
 
   it('closes on I', async () => {
