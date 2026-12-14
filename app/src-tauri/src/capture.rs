@@ -13,6 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -1218,6 +1219,8 @@ fn end<R: Runtime>(app: &AppHandle<R>, outcome: Option<Outcome>) {
     }
     #[cfg(target_os = "macos")]
     leave_accessory(app, &session, outcome.is_none());
+    #[cfg(not(target_os = "macos"))]
+    let _ = session;
     let Some(outcome) = outcome else {
         return;
     };
