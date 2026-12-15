@@ -229,6 +229,12 @@ impl Pattern {
         Ok(Self(parts))
     }
 
+    /// Whether the pattern contains a `{date}` token and therefore requires
+    /// probing EXIF/modification dates.
+    pub fn needs_date(&self) -> bool {
+        self.0.iter().any(|part| matches!(part, Part::Date))
+    }
+
     fn render(&self, fields: &Fields) -> String {
         let mut out = String::new();
         for part in &self.0 {
@@ -293,8 +299,9 @@ pub struct Source {
     pub height: u32,
     pub animated: bool,
     /// `YYYY-MM-DD`: the day taken (EXIF), else the day last modified, in
-    /// local time.
-    pub date: String,
+    /// local time. `None` when probed without date lookup (pattern does not
+    /// use `{date}`).
+    pub date: Option<String>,
 }
 
 /// A file whose header could not be read, and why.
@@ -304,12 +311,21 @@ pub struct Unreadable {
     pub message: String,
 }
 
-/// Reads what a batch needs of the file at `path` without decoding it.
+/// Reads what a batch needs of the file at `path` without decoding it,
+/// including its date.
 pub fn probe(path: &Path) -> Result<Source> {
+    probe_with_date(path, true)
+}
+
+/// Reads what a batch needs of the file at `path` without decoding it,
+/// optionally skipping EXIF/modification date probing when `{date}` is not
+/// used in the naming pattern.
+pub fn probe_with_date(path: &Path, include_date: bool) -> Result<Source> {
     let info = probe::probe_file(path)?;
-    let date = match metadata::day_taken(path)? {
-        Some(day) => day,
-        None => day_of(fs::metadata(path)?.modified()?),
+    let date = if include_date {
+        Some(probe_date(path)?)
+    } else {
+        None
     };
     Ok(Source {
         path: path.to_owned(),
@@ -318,6 +334,15 @@ pub fn probe(path: &Path) -> Result<Source> {
         height: info.height,
         animated: info.animated,
         date,
+    })
+}
+
+/// Reads the `YYYY-MM-DD` date of `path` (EXIF day taken, else file
+/// modification day in local time).
+pub fn probe_date(path: &Path) -> Result<String> {
+    Ok(match metadata::day_taken(path)? {
+        Some(day) => day,
+        None => day_of(fs::metadata(path)?.modified()?),
     })
 }
 
@@ -565,7 +590,7 @@ fn planned(
     let stem = pattern.render(&Fields {
         name: &text(source.path.file_stem()).unwrap_or_default(),
         ext: &text(source.path.extension()).unwrap_or_default(),
-        date: &source.date,
+        date: source.date.as_deref().unwrap_or_default(),
         width,
         height,
         counter,
@@ -805,7 +830,7 @@ mod tests {
             width,
             height,
             animated: false,
-            date: "2024-05-01".to_owned(),
+            date: Some("2024-05-01".to_owned()),
         })
     }
 
@@ -1211,7 +1236,8 @@ mod tests {
             with_exif(&jpeg, &exif_with_date("2019:12:31 23:59:00")),
         )
         .unwrap();
-        assert_eq!(probe(&taken).unwrap().date, "2019-12-31");
+        assert_eq!(probe(&taken).unwrap().date.as_deref(), Some("2019-12-31"));
+        assert_eq!(probe_with_date(&taken, false).unwrap().date, None);
 
         let plain = dir.path().join("plain.jpg");
         std::fs::write(&plain, &jpeg).unwrap();
@@ -1223,7 +1249,7 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        let date = probe(&plain).unwrap().date;
+        let date = probe(&plain).unwrap().date.unwrap();
         assert_eq!(date, day_of(modified));
         assert!(date.starts_with("2021-06-1"), "{date}");
         assert_ne!(date, day_of(SystemTime::now()));

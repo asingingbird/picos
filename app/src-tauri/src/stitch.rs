@@ -59,11 +59,15 @@ fn write(
     path: &Path,
     format: ExportOptions,
 ) -> Result<(), CommandError> {
-    let images = paths
+    let sizes = paths
         .iter()
-        .map(|path| render::decode_file(path))
+        .map(|path| {
+            let info = picos_core::probe::probe_file(path)?;
+            Ok((info.width, info.height))
+        })
         .collect::<picos_core::Result<Vec<_>>>()?;
-    let stitched = stitch::stitch(images, options)?;
+    let stitched =
+        stitch::stitch_stream(&sizes, options, |index| render::decode_file(&paths[index]))?;
     let bytes = export::encode(
         &stitched.image,
         stitched.icc_profile.as_deref(),

@@ -86,6 +86,15 @@ pub async fn save_image<R: Runtime>(
 /// the new file cannot take (a file system without them, privileged
 /// names) are left behind.
 pub(crate) fn write_image_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_image_file_with(path, |file| file.write_all(bytes))
+}
+
+/// Like [`write_image_file`], letting `write_fn` stream directly into the
+/// temporary file before syncing and atomically renaming it over `path`.
+pub(crate) fn write_image_file_with<E: From<io::Error>>(
+    path: &Path,
+    write_fn: impl FnOnce(&mut File) -> Result<(), E>,
+) -> Result<(), E> {
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
@@ -101,7 +110,7 @@ pub(crate) fn write_image_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut file = builder.tempfile_in(folder)?;
-    file.write_all(bytes)?;
+    write_fn(file.as_file_mut())?;
     if let Some(replaced) = &replaced {
         keep_attributes(replaced, path, file.as_file(), file.path())?;
     }

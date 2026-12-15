@@ -255,6 +255,7 @@ fn exif_of(format: ImageFormat, reader: &mut BufReader<File>) -> Result<Option<E
             Err(_) => None,
         },
         ImageFormat::Raw(raw) => raw::exif(reader, raw)?,
+        ImageFormat::Tiff => raw::extract_tiff_exif(reader)?,
         ImageFormat::Webp => {
             if let Some(exif) = read_exif(reader)? {
                 return Ok(Some(exif));

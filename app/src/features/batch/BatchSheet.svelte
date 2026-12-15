@@ -85,6 +85,78 @@
   let failedToRun = $state(false);
   let asking = $state(false);
   let patternInput = $state<HTMLInputElement | null>(null);
+  let filesEl = $state<HTMLUListElement | null>(null);
+  let filesScrollTop = $state(0);
+  let filesWidth = $state(440);
+  let filesHeight = $state(176);
+  let tableEl = $state<HTMLDivElement | null>(null);
+  let tableScrollTop = $state(0);
+  let tableHeight = $state(240);
+
+  const VIRTUAL_GRID_MIN = 60;
+  const VIRTUAL_TABLE_MIN = 80;
+
+  $effect(() => {
+    const el = filesEl;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) filesWidth = el.clientWidth;
+      if (el.clientHeight > 0) filesHeight = el.clientHeight;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    const el = tableEl;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientHeight > 0) tableHeight = el.clientHeight;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  const fileWindow = $derived.by(() => {
+    if (entries.length <= VIRTUAL_GRID_MIN) {
+      return { items: entries, topPad: 0, bottomPad: 0 };
+    }
+    const minTile = 76;
+    const gap = 8;
+    const innerWidth = Math.max(minTile, filesWidth - 4);
+    const cols = Math.max(1, Math.floor((innerWidth + gap) / (minTile + gap)));
+    const tileWidth = (innerWidth - gap * (cols - 1)) / cols;
+    const rowStride = Math.max(48, tileWidth * 0.75 + 20 + gap);
+    const totalRows = Math.ceil(entries.length / cols);
+    const overscan = 2;
+    const startRow = Math.max(0, Math.floor(filesScrollTop / rowStride) - overscan);
+    const endRow = Math.min(totalRows, Math.ceil((filesScrollTop + filesHeight) / rowStride) + overscan);
+    return {
+      items: entries.slice(startRow * cols, Math.min(entries.length, endRow * cols)),
+      topPad: startRow * rowStride,
+      bottomPad: Math.max(0, (totalRows - endRow) * rowStride),
+    };
+  });
+
+  const previewWindow = $derived.by(() => {
+    const items = plan?.items ?? [];
+    if (items.length <= VIRTUAL_TABLE_MIN) {
+      return { items, topPad: 0, bottomPad: 0 };
+    }
+    const rowHeight = 32;
+    const overscan = 12;
+    const start = Math.max(0, Math.floor(tableScrollTop / rowHeight) - overscan);
+    const end = Math.min(items.length, Math.ceil((tableScrollTop + tableHeight) / rowHeight) + overscan);
+    return {
+      items: items.slice(start, end),
+      topPad: start * rowHeight,
+      bottomPad: Math.max(0, (items.length - end) * rowHeight),
+    };
+  });
 
   const chosenSet = $derived(new Set(chosen));
   const carriesMetadata = $derived(formatChoice !== 'tiff');
@@ -262,8 +334,15 @@
           <Button variant="plain" size="sm" onclick={() => (chosen = entries.map((entry) => entry.path))}>{t('batch.selectAll')}</Button>
           <Button variant="plain" size="sm" onclick={() => (chosen = [])}>{t('batch.selectNone')}</Button>
         </div>
-        <ul class="files" aria-labelledby="{uid}-files">
-          {#each entries as entry (entry.path)}
+        <ul
+          bind:this={filesEl}
+          class="files"
+          aria-labelledby="{uid}-files"
+          style:padding-top="{2 + fileWindow.topPad}px"
+          style:padding-bottom="{2 + fileWindow.bottomPad}px"
+          onscroll={(event) => (filesScrollTop = event.currentTarget.scrollTop)}
+        >
+          {#each fileWindow.items as entry (entry.path)}
             {@const checked = chosenSet.has(entry.path)}
             <li>
               <button
@@ -426,7 +505,11 @@
         {:else if plan?.error}
           <p class="error" role="alert">{say(planErrorMessage(plan.error))}</p>
         {:else if plan}
-          <div class="table">
+          <div
+            bind:this={tableEl}
+            class="table"
+            onscroll={(event) => (tableScrollTop = event.currentTarget.scrollTop)}
+          >
             <table>
               <thead>
                 <tr>
@@ -436,7 +519,12 @@
                 </tr>
               </thead>
               <tbody>
-                {#each plan.items as item (item.source)}
+                {#if previewWindow.topPad > 0}
+                  <tr class="spacer-row" aria-hidden="true">
+                    <td colspan="3" style:height="{previewWindow.topPad}px"></td>
+                  </tr>
+                {/if}
+                {#each previewWindow.items as item (item.source)}
                   {@const state = rowState(item)}
                   <tr class={state}>
                     <td><span class="name" title={item.source}>{fileName(item.source)}</span></td>
@@ -459,6 +547,11 @@
                     <td class="size tabular">{item.name ? t('batch.size', { width: item.width, height: item.height }) : ''}</td>
                   </tr>
                 {/each}
+                {#if previewWindow.bottomPad > 0}
+                  <tr class="spacer-row" aria-hidden="true">
+                    <td colspan="3" style:height="{previewWindow.bottomPad}px"></td>
+                  </tr>
+                {/if}
               </tbody>
             </table>
           </div>
@@ -788,6 +881,11 @@
     padding: calc(5px * var(--ui-scale)) var(--space-2);
     border-top: 1px solid var(--border);
     vertical-align: top;
+  }
+
+  tr.spacer-row td {
+    padding: 0;
+    border-top: 0;
   }
 
   .size {

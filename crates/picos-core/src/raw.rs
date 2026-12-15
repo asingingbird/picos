@@ -74,6 +74,7 @@ mod tag {
     pub const JPEG_INTERCHANGE_FORMAT: u16 = 0x0201;
     pub const JPEG_INTERCHANGE_FORMAT_LENGTH: u16 = 0x0202;
     pub const EXIF_IFD: u16 = 0x8769;
+    pub const GPS_IFD: u16 = 0x8825;
     pub const MAKER_NOTE: u16 = 0x927C;
     pub const DNG_VERSION: u16 = 0xC612;
     /// Olympus maker note: the camera settings directory.
@@ -169,8 +170,10 @@ pub(crate) fn exif<R: Read + Seek>(reader: &mut R, format: RawFormat) -> Result<
                 Err(Error::Io(error)) => return Err(Error::Io(error)),
                 Err(_) => return Ok(None),
             };
-            let jpeg = read_preview(reader, &preview)?;
-            if let Some(tiff) = jpeg_exif(&jpeg) {
+            let head_len = preview.length.min(LONG_JPEG_HEAD as u64) as usize;
+            if let Some(head) = Source::new(reader)?.read(preview.offset, head_len)?
+                && let Some(tiff) = jpeg_exif(&head)
+            {
                 fields.extend(parse_exif(tiff.to_vec(), None));
             }
         }
@@ -194,17 +197,9 @@ pub(crate) fn exif<R: Read + Seek>(reader: &mut R, format: RawFormat) -> Result<
             }
         }
         _ => {
-            reader.seek(SeekFrom::Start(0))?;
-            let mut data = Vec::new();
-            reader.read_to_end(&mut data)?;
-            // ORF's and RW2's own magic numbers, which `kamadak-exif`
-            // refuses, become TIFF's.
-            match data.get(..4) {
-                Some(b"IIRO" | b"IIRS" | b"IIU\0") => data[2..4].copy_from_slice(&[42, 0]),
-                Some(b"MMOR") => data[2..4].copy_from_slice(&[0, 42]),
-                _ => {}
+            if let Some(compact) = extract_tiff_exif(reader)? {
+                fields.extend(parse_exif(compact, None));
             }
-            fields.extend(parse_exif(data, None));
         }
     }
 
@@ -227,6 +222,206 @@ pub(crate) fn exif<R: Read + Seek>(reader: &mut R, format: RawFormat) -> Result<
         .write(&mut out, false)
         .ok()
         .map(|()| out.into_inner()))
+}
+
+/// Seeks through a TIFF (or TIFF-based RAW) file to read only IFD0's
+/// descriptive tags, the EXIF IFD (without maker notes), and the GPS IFD,
+/// repacking them into a compact self-contained TIFF buffer (at most 1 MiB).
+/// Avoids reading multi-hundred-MB image strips or RAW sensor payloads.
+pub(crate) fn extract_tiff_exif<R: Read + Seek>(reader: &mut R) -> Result<Option<Vec<u8>>> {
+    const MAX_TAG_BYTES: u64 = 64 * 1024;
+    const MAX_TOTAL_BYTES: usize = 1024 * 1024;
+
+    let mut source = Source::new(reader)?;
+    let Some(header) = source.read(0, 8)? else {
+        return Ok(None);
+    };
+    let Some((tiff, first)) = Tiff::at(&header, 0) else {
+        return Ok(None);
+    };
+    let Some(ifd0) = read_directory(&mut source, tiff, first)? else {
+        return Ok(None);
+    };
+
+    let mut budget = MAX_TOTAL_BYTES;
+    let collect_ifd = |source: &mut Source<'_, R>,
+                       budget: &mut usize,
+                       dir: &Directory,
+                       keep_tag: &dyn Fn(u16) -> bool|
+     -> Result<Vec<(Entry, Option<Vec<u8>>)>> {
+        let mut out = Vec::new();
+        for &entry in &dir.entries {
+            if !keep_tag(entry.tag) {
+                continue;
+            }
+            let Some(unit_size) = entry.value_size() else {
+                continue;
+            };
+            let Some(len) = u64::from(entry.count).checked_mul(unit_size) else {
+                continue;
+            };
+            if len <= 4 {
+                out.push((entry, None));
+            } else if len <= MAX_TAG_BYTES && (len as usize) <= *budget {
+                let Some(span) = entry.data(tiff) else {
+                    continue;
+                };
+                if let Some(bytes) = source.read(span.offset, len as usize)? {
+                    *budget = budget.saturating_sub(bytes.len());
+                    out.push((entry, Some(bytes)));
+                }
+            }
+        }
+        out.sort_by_key(|(entry, _)| entry.tag);
+        out.dedup_by_key(|(entry, _)| entry.tag);
+        Ok(out)
+    };
+
+    let mut ifd0_entries = collect_ifd(&mut source, &mut budget, &ifd0, &is_descriptive_ifd0_tag)?;
+    let exif_entries = match ifd0.number(tag::EXIF_IFD, tiff) {
+        Some(offset) => match read_directory(&mut source, tiff, u64::from(offset))? {
+            Some(dir) => collect_ifd(&mut source, &mut budget, &dir, &|t| t != tag::MAKER_NOTE)?,
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let gps_entries = match ifd0.number(tag::GPS_IFD, tiff) {
+        Some(offset) => match read_directory(&mut source, tiff, u64::from(offset))? {
+            Some(dir) => collect_ifd(&mut source, &mut budget, &dir, &|_| true)?,
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+
+    if ifd0_entries.is_empty() && exif_entries.is_empty() && gps_entries.is_empty() {
+        return Ok(None);
+    }
+
+    let has_exif = !exif_entries.is_empty();
+    let has_gps = !gps_entries.is_empty();
+    if has_exif {
+        ifd0_entries.push((
+            Entry {
+                tag: tag::EXIF_IFD,
+                kind: 4,
+                count: 1,
+                value: [0; 4],
+            },
+            None,
+        ));
+    }
+    if has_gps {
+        ifd0_entries.push((
+            Entry {
+                tag: tag::GPS_IFD,
+                kind: 4,
+                count: 1,
+                value: [0; 4],
+            },
+            None,
+        ));
+    }
+    ifd0_entries.sort_by_key(|(entry, _)| entry.tag);
+    ifd0_entries.dedup_by_key(|(entry, _)| entry.tag);
+
+    let push_u16 = |buf: &mut Vec<u8>, value: u16| {
+        buf.extend_from_slice(&if tiff.big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    };
+    let push_u32 = |buf: &mut Vec<u8>, value: u32| {
+        buf.extend_from_slice(&if tiff.big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    };
+    let write_u32_at = |buf: &mut [u8], pos: usize, value: u32| {
+        let bytes = if tiff.big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        };
+        buf[pos..pos + 4].copy_from_slice(&bytes);
+    };
+
+    let mut buf = Vec::new();
+    // Standard TIFF header (normalizes ORF/RW2 magic to 42).
+    buf.extend_from_slice(if tiff.big_endian { b"MM" } else { b"II" });
+    push_u16(&mut buf, 42);
+    push_u32(&mut buf, 8);
+
+    let write_ifd = |buf: &mut Vec<u8>,
+                     entries: &[(Entry, Option<Vec<u8>>)]|
+     -> (u32, Option<usize>, Option<usize>) {
+        if !buf.len().is_multiple_of(2) {
+            buf.push(0);
+        }
+        let ifd_offset = buf.len() as u32;
+        push_u16(buf, entries.len() as u16);
+        let mut exif_ptr_pos = None;
+        let mut gps_ptr_pos = None;
+        let mut patches = Vec::new();
+        for (entry, data) in entries {
+            push_u16(buf, entry.tag);
+            push_u16(buf, entry.kind);
+            push_u32(buf, entry.count);
+            let value_pos = buf.len();
+            if entry.tag == tag::EXIF_IFD && data.is_none() {
+                exif_ptr_pos = Some(value_pos);
+            } else if entry.tag == tag::GPS_IFD && data.is_none() {
+                gps_ptr_pos = Some(value_pos);
+            }
+            buf.extend_from_slice(&entry.value);
+            if let Some(bytes) = data {
+                patches.push((value_pos, bytes.as_slice()));
+            }
+        }
+        push_u32(buf, 0);
+        for (value_pos, bytes) in patches {
+            if !buf.len().is_multiple_of(2) {
+                buf.push(0);
+            }
+            let data_offset = buf.len() as u32;
+            write_u32_at(buf, value_pos, data_offset);
+            buf.extend_from_slice(bytes);
+        }
+        (ifd_offset, exif_ptr_pos, gps_ptr_pos)
+    };
+
+    let (_, exif_ptr_pos, gps_ptr_pos) = write_ifd(&mut buf, &ifd0_entries);
+    if has_exif {
+        let (exif_offset, _, _) = write_ifd(&mut buf, &exif_entries);
+        if let Some(pos) = exif_ptr_pos {
+            write_u32_at(&mut buf, pos, exif_offset);
+        }
+    }
+    if has_gps {
+        let (gps_offset, _, _) = write_ifd(&mut buf, &gps_entries);
+        if let Some(pos) = gps_ptr_pos {
+            write_u32_at(&mut buf, pos, gps_offset);
+        }
+    }
+    Ok(Some(buf))
+}
+
+fn is_descriptive_ifd0_tag(tag: u16) -> bool {
+    matches!(
+        tag,
+        0x010E // ImageDescription
+            | 0x010F // Make
+            | 0x0110 // Model
+            | 0x0112 // Orientation
+            | 0x011A // XResolution
+            | 0x011B // YResolution
+            | 0x0128 // ResolutionUnit
+            | 0x0131 // Software
+            | 0x0132 // DateTime
+            | 0x013B // Artist
+            | 0x8298 // Copyright
+    )
 }
 
 /// The fields of IFD0 and its EXIF and GPS IFDs in the TIFF structure

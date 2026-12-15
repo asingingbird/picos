@@ -40,6 +40,43 @@
   );
   /** The folder's images other than the first, which comparing with itself would not show anything. */
   const choices = $derived(entries.filter((entry) => entry.path !== first.path));
+
+  const VIRTUAL_PICKER_MIN = 60;
+  let pickerOpen = $state(false);
+  let pickerListEl = $state<HTMLDivElement | null>(null);
+  let pickerScrollTop = $state(0);
+  let pickerHeight = $state(320);
+
+  $effect(() => {
+    if (!pickerOpen) {
+      pickerScrollTop = 0;
+      return;
+    }
+    const el = pickerListEl;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientHeight > 0) pickerHeight = el.clientHeight;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  const choiceWindow = $derived.by(() => {
+    if (choices.length <= VIRTUAL_PICKER_MIN) {
+      return { items: choices, topPad: 0, bottomPad: 0 };
+    }
+    const rowHeight = 32;
+    const overscan = 10;
+    const start = Math.max(0, Math.floor(pickerScrollTop / rowHeight) - overscan);
+    const end = Math.min(choices.length, Math.ceil((pickerScrollTop + pickerHeight) / rowHeight) + overscan);
+    return {
+      items: choices.slice(start, end),
+      topPad: start * rowHeight,
+      bottomPad: Math.max(0, (choices.length - end) * rowHeight),
+    };
+  });
 </script>
 
 <!-- Compare mode's controls (DESIGN.md §6.10, "Compare"), floating over the images like the HUD. -->
@@ -60,7 +97,7 @@
         <ArrowLeftRight size={15} strokeWidth={1.5} />
       </IconButton>
       <span class="picos-pill-badge">B</span>
-      <DropdownMenu.Root>
+      <DropdownMenu.Root bind:open={pickerOpen}>
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props: tooltipProps })}
@@ -79,17 +116,29 @@
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="compare-picker" align="center" sideOffset={6}>
           {#if choices.length > 0}
-            <DropdownMenu.RadioGroup value={second.path} onValueChange={onpick}>
-              {#each choices as entry (entry.path)}
-                <DropdownMenu.RadioItem value={entry.path} class="compare-choice">
-                  {#snippet children({ checked })}
-                    <img src={thumbUrl(entry.thumb)} alt="" loading="lazy" draggable="false" />
-                    <span class="choice-name">{entry.name}</span>
-                    <span class="check">{#if checked}<Check size={14} strokeWidth={1.5} />{/if}</span>
-                  {/snippet}
-                </DropdownMenu.RadioItem>
-              {/each}
-            </DropdownMenu.RadioGroup>
+            <div
+              bind:this={pickerListEl}
+              class="compare-list"
+              onscroll={(event) => (pickerScrollTop = event.currentTarget.scrollTop)}
+            >
+              <DropdownMenu.RadioGroup value={second.path} onValueChange={onpick}>
+                {#if choiceWindow.topPad > 0}
+                  <div aria-hidden="true" style:height="{choiceWindow.topPad}px"></div>
+                {/if}
+                {#each choiceWindow.items as entry (entry.path)}
+                  <DropdownMenu.RadioItem value={entry.path} class="compare-choice">
+                    {#snippet children({ checked })}
+                      <img src={thumbUrl(entry.thumb)} alt="" loading="lazy" draggable="false" />
+                      <span class="choice-name">{entry.name}</span>
+                      <span class="check">{#if checked}<Check size={14} strokeWidth={1.5} />{/if}</span>
+                    {/snippet}
+                  </DropdownMenu.RadioItem>
+                {/each}
+                {#if choiceWindow.bottomPad > 0}
+                  <div aria-hidden="true" style:height="{choiceWindow.bottomPad}px"></div>
+                {/if}
+              </DropdownMenu.RadioGroup>
+            </div>
             <DropdownMenu.Separator class="compare-separator" />
           {/if}
           <DropdownMenu.Item class="compare-choice" onSelect={onpickfile}>
@@ -232,15 +281,18 @@
   :global(.compare-picker) {
     z-index: 90;
     width: calc(280px * var(--ui-scale));
-    max-height: min(calc(360px * var(--ui-scale)), 60vh);
     padding: var(--space-1);
-    overflow-y: auto;
-    scrollbar-gutter: stable;
     border: 1px solid var(--border);
     border-radius: var(--radius-popover);
     background: var(--surface-raised);
     box-shadow: var(--shadow-floating);
     outline: none;
+  }
+
+  :global(.compare-list) {
+    max-height: min(calc(320px * var(--ui-scale)), 54vh);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
   }
 

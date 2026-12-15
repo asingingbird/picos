@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
-use image::{DynamicImage, ImageBuffer, Pixel, Rgb, Rgba};
+use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
 use moxcms::ColorProfile;
 use serde::{Deserialize, Serialize};
 
@@ -282,82 +282,174 @@ fn starts(lengths: &[u32], options: &StitchOptions) -> Vec<u32> {
 /// are. Otherwise each image is converted to sRGB from its profile (none
 /// is sRGB), as the viewer shows it, and the output carries an sRGB
 /// profile.
-pub fn stitch(mut images: Vec<Decoded>, options: &StitchOptions) -> Result<Decoded> {
+pub fn stitch(images: Vec<Decoded>, options: &StitchOptions) -> Result<Decoded> {
     let sizes: Vec<_> = images
         .iter()
         .map(|decoded| (decoded.image.width(), decoded.image.height()))
         .collect();
-    let plan = plan(&sizes, options)?;
-    let same_profile = images
-        .windows(2)
-        .all(|pair| pair[0].icc_profile == pair[1].icc_profile);
+    let mut iter = images.into_iter();
+    stitch_stream(&sizes, options, |_| {
+        Ok(iter.next().expect("sizes matches images length"))
+    })
+}
+
+/// Joins images decoded one at a time by `decode` from their planned
+/// `sizes`, so memory holds only the output canvas and one decoded image
+/// at a time rather than all inputs at once.
+pub fn stitch_stream(
+    sizes: &[(u32, u32)],
+    options: &StitchOptions,
+    mut decode: impl FnMut(usize) -> Result<Decoded>,
+) -> Result<Decoded> {
+    let plan = plan(sizes, options)?;
+    let mut canvas: Option<Canvas> = None;
+    let mut same_profile = true;
+    let mut first_profile: Option<Vec<u8>> = None;
+
+    for (index, &place) in plan.placements.iter().enumerate() {
+        let decoded = decode(index)?;
+        let has_alpha =
+            options.background == Background::Transparent || decoded.image.color().has_alpha();
+        let canvas = match &mut canvas {
+            Some(existing) => {
+                if has_alpha {
+                    existing.ensure_rgba();
+                }
+                existing
+            }
+            None => canvas.insert(Canvas::new(
+                plan.width,
+                plan.height,
+                options.background,
+                has_alpha,
+            )),
+        };
+
+        if index == 0 {
+            first_profile = decoded.icc_profile.clone();
+        } else if same_profile && decoded.icc_profile != first_profile {
+            same_profile = false;
+            if let Some(profile) = first_profile.as_deref() {
+                canvas.convert_placements_to_srgb(&plan.placements[..index], profile);
+            }
+        }
+
+        let to_srgb = !same_profile;
+        canvas.blit(
+            decoded.image,
+            decoded.icc_profile.as_deref().filter(|_| to_srgb),
+            place,
+            options.filter,
+        )?;
+    }
+
     let icc_profile = if same_profile {
-        images[0].icc_profile.take()
+        first_profile
     } else {
         // moxcms writes its own sRGB profile; without one, the output
         // would be taken as sRGB all the same.
         ColorProfile::new_srgb().encode().ok()
     };
-    let to_srgb = !same_profile;
-    let alpha = options.background == Background::Transparent
-        || images
-            .iter()
-            .any(|decoded| decoded.image.color().has_alpha());
-    let image = match options.background {
-        Background::Color([red, green, blue]) if !alpha => DynamicImage::ImageRgb8(compose(
-            images,
-            &plan,
-            Rgb([red, green, blue]),
-            options.filter,
-            to_srgb,
-            |image| DynamicImage::ImageRgb8(image.into_rgb8()),
-        )?),
-        background => {
-            let fill = match background {
-                Background::Color([red, green, blue]) => Rgba([red, green, blue, u8::MAX]),
-                Background::Transparent => Rgba([0; 4]),
-            };
-            DynamicImage::ImageRgba8(compose(
-                images,
-                &plan,
-                fill,
-                options.filter,
-                to_srgb,
-                |image| DynamicImage::ImageRgba8(image.into_rgba8()),
-            )?)
-        }
-    };
+    let image = canvas
+        .expect("plan requires at least two images")
+        .into_image();
     Ok(Decoded { image, icc_profile })
 }
 
-/// Fills a canvas of `plan`'s size with `fill`, then copies each image
-/// over its placement, after `convert` turns it into `P` pixels (converting
-/// before scaling keeps the resizer on its fast 8-bit paths) and, with
-/// `to_srgb`, converting its colors to sRGB from its profile on the way
-/// into the canvas (after scaling, which leaves fewer pixels to convert).
-fn compose<P>(
-    images: Vec<Decoded>,
-    plan: &Plan,
-    fill: P,
-    filter: Filter,
-    to_srgb: bool,
-    convert: impl Fn(DynamicImage) -> DynamicImage,
-) -> Result<ImageBuffer<P, Vec<u8>>>
-where
-    P: Pixel<Subpixel = u8>,
-{
-    let channels = usize::from(P::CHANNEL_COUNT);
-    let colors = if channels == 4 {
-        ToSrgb::new
-    } else {
-        ToSrgb::rgb
-    };
-    let stride = plan.width as usize * channels;
-    let mut canvas = ImageBuffer::from_pixel(plan.width, plan.height, fill);
-    let bytes: &mut [u8] = &mut canvas;
-    for (decoded, place) in images.into_iter().zip(&plan.placements) {
-        let colors = colors(decoded.icc_profile.as_deref().filter(|_| to_srgb));
-        let mut image = convert(decoded.image);
+enum Canvas {
+    Rgb(ImageBuffer<Rgb<u8>, Vec<u8>>),
+    Rgba(ImageBuffer<Rgba<u8>, Vec<u8>>),
+}
+
+impl Canvas {
+    fn new(width: u32, height: u32, background: Background, alpha: bool) -> Self {
+        match background {
+            Background::Color([red, green, blue]) if !alpha => Self::Rgb(ImageBuffer::from_pixel(
+                width,
+                height,
+                Rgb([red, green, blue]),
+            )),
+            Background::Color([red, green, blue]) => Self::Rgba(ImageBuffer::from_pixel(
+                width,
+                height,
+                Rgba([red, green, blue, u8::MAX]),
+            )),
+            Background::Transparent => {
+                Self::Rgba(ImageBuffer::from_pixel(width, height, Rgba([0; 4])))
+            }
+        }
+    }
+
+    fn ensure_rgba(&mut self) {
+        if let Self::Rgb(rgb) = self {
+            let (width, height) = rgb.dimensions();
+            let raw = std::mem::take(rgb).into_raw();
+            let mut rgba = Vec::with_capacity(raw.len() / 3 * 4);
+            for &[r, g, b] in raw.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[r, g, b, u8::MAX]);
+            }
+            *self = Self::Rgba(
+                ImageBuffer::from_raw(width, height, rgba)
+                    .expect("upgraded canvas matches RGB dimensions"),
+            );
+        }
+    }
+
+    /// Retroactively converts already-placed (disjoint) tiles in-place from
+    /// `profile` to sRGB, leaving background pixels untouched.
+    fn convert_placements_to_srgb(&mut self, placements: &[Placement], profile: &[u8]) {
+        let (channels, width, bytes): (usize, u32, &mut [u8]) = match self {
+            Self::Rgb(buf) => (3, buf.width(), buf.as_mut()),
+            Self::Rgba(buf) => (4, buf.width(), buf.as_mut()),
+        };
+        let colors = if channels == 4 {
+            ToSrgb::new(Some(profile))
+        } else {
+            ToSrgb::rgb(Some(profile))
+        };
+        let stride = width as usize * channels;
+        let max_row = placements
+            .iter()
+            .map(|place| place.width as usize * channels)
+            .max()
+            .unwrap_or(0);
+        let mut scratch = vec![0u8; max_row];
+        for &place in placements {
+            let row = place.width as usize * channels;
+            let start = place.y as usize * stride + place.x as usize * channels;
+            for target in bytes[start..]
+                .chunks_mut(stride)
+                .take(place.height as usize)
+            {
+                let dst = &mut target[..row];
+                scratch[..row].copy_from_slice(dst);
+                colors.convert_into(&scratch[..row], dst);
+            }
+        }
+    }
+
+    fn blit(
+        &mut self,
+        image: DynamicImage,
+        convert_profile: Option<&[u8]>,
+        place: Placement,
+        filter: Filter,
+    ) -> Result<()> {
+        let (channels, width, bytes, mut image): (usize, u32, &mut [u8], DynamicImage) = match self
+        {
+            Self::Rgb(buf) => (
+                3,
+                buf.width(),
+                buf.as_mut(),
+                DynamicImage::ImageRgb8(image.into_rgb8()),
+            ),
+            Self::Rgba(buf) => (
+                4,
+                buf.width(),
+                buf.as_mut(),
+                DynamicImage::ImageRgba8(image.into_rgba8()),
+            ),
+        };
         if (image.width(), image.height()) != (place.width, place.height) {
             let resize = Op::Resize {
                 width: place.width,
@@ -366,6 +458,12 @@ where
             };
             image = edit::apply(image, &[resize])?;
         }
+        let colors = if channels == 4 {
+            ToSrgb::new(convert_profile)
+        } else {
+            ToSrgb::rgb(convert_profile)
+        };
+        let stride = width as usize * channels;
         let row = place.width as usize * channels;
         let start = place.y as usize * stride + place.x as usize * channels;
         for (target, source) in bytes[start..]
@@ -374,8 +472,15 @@ where
         {
             colors.convert_into(source, &mut target[..row]);
         }
+        Ok(())
     }
-    Ok(canvas)
+
+    fn into_image(self) -> DynamicImage {
+        match self {
+            Self::Rgb(buf) => DynamicImage::ImageRgb8(buf),
+            Self::Rgba(buf) => DynamicImage::ImageRgba8(buf),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1018,5 +1123,44 @@ mod tests {
             ToSrgb::rgb(Some(&profile)).convert(&mut shown);
             assert!(within_a_level(&shown, &expected), "{case}");
         }
+    }
+
+    #[test]
+    fn streaming_stitch_upgrades_alpha_late_and_preserves_background_on_profile_mismatch() {
+        let p3 = ColorProfile::new_display_p3().encode().unwrap();
+        let mut glass = RgbaImage::from_pixel(2, 2, Rgba([20, 40, 60, 255]));
+        glass.put_pixel(1, 1, Rgba([20, 40, 60, 0]));
+        let row = StitchOptions {
+            spacing: 2,
+            padding: 1,
+            background: Background::Color([12, 34, 56]),
+            ..options(Layout::Horizontal, Align::Start, false)
+        };
+        let result = stitch_stream(&[(2, 2), (2, 2)], &row, |index| {
+            Ok(match index {
+                0 => Decoded {
+                    image: DynamicImage::ImageRgb8(RgbImage::from_pixel(2, 2, Rgb([220, 30, 30]))),
+                    icc_profile: Some(p3.clone()),
+                },
+                _ => Decoded {
+                    image: DynamicImage::ImageRgba8(glass.clone()),
+                    icc_profile: None,
+                },
+            })
+        })
+        .unwrap();
+        let rgba = result.image.as_rgba8().unwrap();
+        // Background pixels in padding/spacing remain untouched [12, 34, 56, 255].
+        assert_eq!(rgba.get_pixel(0, 0).0, [12, 34, 56, 255]);
+        assert_eq!(rgba.get_pixel(3, 1).0, [12, 34, 56, 255]);
+        // Second image keeps its transparency.
+        assert_eq!(rgba.get_pixel(6, 2).0, [20, 40, 60, 0]);
+        // First image was retroactively converted from P3 to sRGB.
+        let expected_first = p3_to_srgb(&[220, 30, 30]);
+        assert!(within_a_level(
+            &rgba.get_pixel(1, 1).0[..3],
+            &expected_first
+        ));
+        assert_eq!(rgba.get_pixel(1, 1).0[3], 255);
     }
 }

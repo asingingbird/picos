@@ -69,13 +69,18 @@ pub async fn pdf_reveal(made: State<'_, MadePdf>) -> Result<(), CommandError> {
 /// The PDF goes to a temporary file renamed over `path` only once it is
 /// whole, as every image picos writes does.
 fn write(paths: &[PathBuf], options: &PdfOptions, path: &Path) -> Result<(), CommandError> {
+    use std::io::{BufWriter, Write};
+
     let title = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let bytes = pdf::make(paths, options, &title)?;
-    crate::export::write_image_file(path, &bytes)?;
-    Ok(())
+    crate::export::write_image_file_with(path, |file| -> Result<(), CommandError> {
+        let mut writer = BufWriter::new(file);
+        pdf::write_to(paths, options, &title, &mut writer)?;
+        writer.flush()?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]

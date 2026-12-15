@@ -12,6 +12,7 @@
 //! mask. An RGB ICC profile goes in with the pixels it describes
 //! (`ICCBased`); without one the pixels are taken as sRGB.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -21,10 +22,8 @@ use flate2::write::ZlibEncoder;
 use image::codecs::jpeg::JpegDecoder;
 use image::metadata::Orientation as ImageOrientation;
 use image::{DynamicImage, ImageDecoder};
-use printpdf::{
-    CurTransMat, DateTime, DictItem, ExternalStream, ExternalXObject, Op, PdfDocument, PdfPage,
-    PdfSaveOptions, Pt, Rect, XObject, XObjectId, XObjectTransform,
-};
+use lopdf::{Dictionary as PdfDict, Object, ObjectId, Stream as PdfStream, dictionary};
+use printpdf::{DateTime, PdfDocument, PdfSaveOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::probe::{probe_file, swaps_axes};
@@ -331,11 +330,24 @@ fn exif_dpi<R: BufRead + Seek>(reader: &mut R) -> Result<Option<f64>> {
 /// Builds a PDF of the images at `paths`, one page each in that order,
 /// laid out as [`plan`] lays them out, and returns its bytes. `title`
 /// names the document in its properties.
-///
-/// Images are read one at a time, and each one's pixels are dropped once
-/// its stream is made, so memory holds one decoded image and the streams
-/// made so far; writing the file copies the streams once more.
 pub fn make(paths: &[PathBuf], options: &PdfOptions, title: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    write_to(paths, options, title, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Builds a PDF of the images at `paths`, one page each in that order,
+/// laid out as [`plan`] lays them out, and streams it directly to `writer`.
+///
+/// Images are read one at a time and moved directly into the PDF object
+/// table (with identical ICC profiles deduplicated into a single shared
+/// stream object), avoiding duplicate in-memory copies of image streams.
+pub fn write_to<W: Write>(
+    paths: &[PathBuf],
+    options: &PdfOptions,
+    title: &str,
+    writer: &mut W,
+) -> Result<()> {
     if paths.is_empty() {
         return Err(Error::InvalidEdit("a PDF needs at least one image"));
     }
@@ -348,20 +360,6 @@ pub fn make(paths: &[PathBuf], options: &PdfOptions, title: &str) -> Result<Vec<
     info.modification_date = now;
     info.metadata_date = now;
 
-    let mut size = 0;
-    for (index, path) in paths.iter().enumerate() {
-        let image = embed(path)?;
-        size += image.size;
-        let id = XObjectId(format!("Im{}", index + 1));
-        let page = pdf_page(&plan(image.source, options), id.clone(), image.orientation);
-        document
-            .resources
-            .xobjects
-            .map
-            .insert(id, XObject::External(image.xobject));
-        document.pages.push(page);
-    }
-
     let save = PdfSaveOptions {
         optimize: false,
         subset_fonts: false,
@@ -373,42 +371,162 @@ pub fn make(paths: &[PathBuf], options: &PdfOptions, title: &str) -> Result<Vec<
     // printpdf heads every file 1.3; soft masks arrived in 1.4.
     pdf.version = "1.4".into();
     tidy_info(&mut pdf);
-    // Compresses the page contents; image streams are compressed already.
-    pdf.compress();
-    let mut bytes = Vec::with_capacity(size + 1024 * paths.len() + 4096);
-    pdf.save_to(&mut bytes)
+
+    let pages_id = pages_root_id(&mut pdf)?;
+    let mut icc_objects: HashMap<Vec<u8>, ObjectId> = HashMap::new();
+    let mut kids = Vec::with_capacity(paths.len());
+
+    for (index, path) in paths.iter().enumerate() {
+        let embedded = embed(path)?;
+        let image_id = add_embedded(&mut pdf, &mut icc_objects, embedded.stream);
+        let page = plan(embedded.source, options);
+        let page_id = add_page(
+            &mut pdf,
+            pages_id,
+            &page,
+            index + 1,
+            image_id,
+            embedded.orientation,
+        )?;
+        kids.push(Object::Reference(page_id));
+    }
+
+    let pages_dict = pdf
+        .get_dictionary_mut(pages_id)
         .map_err(|error| Error::Encode(error.to_string()))?;
-    Ok(bytes)
+    pages_dict.set("Count", kids.len() as i64);
+    pages_dict.set("Kids", Object::Array(kids));
+
+    pdf.save_to(writer)
+        .map_err(|error| Error::Encode(error.to_string()))?;
+    Ok(())
 }
 
-/// The page `page` describes, drawing the image `id`, whose stored pixels
-/// `orientation` turns upright.
-fn pdf_page(page: &Page, id: XObjectId, orientation: ImageOrientation) -> PdfPage {
-    let size = Rect::from_wh(Pt(page.width as f32), Pt(page.height as f32));
+/// Returns the `/Pages` root dictionary's object ID, creating one and
+/// linking it from the catalog if the empty skeleton does not yet have one.
+fn pages_root_id(pdf: &mut lopdf::Document) -> Result<ObjectId> {
+    if let Ok(catalog) = pdf.catalog()
+        && let Ok(id) = catalog.get(b"Pages").and_then(Object::as_reference)
+    {
+        return Ok(id);
+    }
+    let pages_id = pdf.add_object(dictionary! {
+        "Type" => "Pages",
+        "Kids" => Object::Array(Vec::new()),
+        "Count" => 0i64,
+    });
+    let catalog = pdf
+        .catalog_mut()
+        .map_err(|error| Error::Encode(error.to_string()))?;
+    catalog.set("Pages", pages_id);
+    Ok(pages_id)
+}
+
+/// Inserts an image stream (and its optional soft mask and deduplicated ICC
+/// profile) directly into `pdf`, returning the image XObject's ID.
+fn add_embedded(
+    pdf: &mut lopdf::Document,
+    icc_objects: &mut HashMap<Vec<u8>, ObjectId>,
+    image: ImageStream,
+) -> ObjectId {
+    let color_space = match image.icc_profile {
+        Some(profile) => {
+            let icc_id = match icc_objects.get(&profile) {
+                Some(&id) => id,
+                None => {
+                    let mut stream = PdfStream::new(
+                        dictionary! {
+                            "N" => 3i64,
+                            "Alternate" => Object::Name(b"DeviceRGB".to_vec()),
+                        },
+                        profile.clone(),
+                    );
+                    let _ = stream.compress();
+                    let id = pdf.add_object(Object::Stream(stream));
+                    icc_objects.insert(profile, id);
+                    id
+                }
+            };
+            Object::Array(vec![
+                Object::Name(b"ICCBased".to_vec()),
+                Object::Reference(icc_id),
+            ])
+        }
+        None if image.gray => Object::Name(b"DeviceGray".to_vec()),
+        None => Object::Name(b"DeviceRGB".to_vec()),
+    };
+
+    let mut dict = image_dict(image.width, image.height, color_space, image.filter);
+    if let Some(parms) = image.decode_parms {
+        dict.set("DecodeParms", parms);
+    }
+    if let Some(mask) = image.smask {
+        let mut mask_dict = image_dict(
+            image.width,
+            image.height,
+            Object::Name(b"DeviceGray".to_vec()),
+            "FlateDecode",
+        );
+        mask_dict.set("DecodeParms", mask.decode_parms);
+        let mask_id = pdf.add_object(Object::Stream(PdfStream::new(mask_dict, mask.content)));
+        dict.set("SMask", mask_id);
+    }
+    pdf.add_object(Object::Stream(PdfStream::new(dict, image.content)))
+}
+
+/// Adds one page drawing `image_id` at `page`, turned by `orientation`.
+fn add_page(
+    pdf: &mut lopdf::Document,
+    pages_id: ObjectId,
+    page: &Page,
+    number: usize,
+    image_id: ObjectId,
+    orientation: ImageOrientation,
+) -> Result<ObjectId> {
     // PDF measures up from the bottom edge.
     let area = Area {
         y: page.height - page.image.y - page.image.height,
         ..page.image
     };
-    PdfPage {
-        media_box: size.clone(),
-        trim_box: size.clone(),
-        crop_box: size,
-        ops: vec![
-            Op::SaveGraphicsState,
-            Op::SetTransformationMatrix {
-                matrix: CurTransMat::Raw(placement(area, orientation)),
-            },
-            Op::UseXobject {
-                id,
-                transform: XObjectTransform {
-                    no_auto_scale: true,
-                    ..XObjectTransform::default()
-                },
-            },
-            Op::RestoreGraphicsState,
+    let matrix = placement(area, orientation);
+    let xobject_name = format!("Im{number}");
+    let content = lopdf::content::Content {
+        operations: vec![
+            lopdf::content::Operation::new("q", Vec::new()),
+            lopdf::content::Operation::new("cm", matrix.into_iter().map(Object::Real).collect()),
+            lopdf::content::Operation::new(
+                "Do",
+                vec![Object::Name(xobject_name.as_bytes().to_vec())],
+            ),
+            lopdf::content::Operation::new("Q", Vec::new()),
         ],
-    }
+    };
+    let encoded = content
+        .encode()
+        .map_err(|error| Error::Encode(error.to_string()))?;
+    let mut content_stream = PdfStream::new(PdfDict::new(), encoded);
+    let _ = content_stream.compress();
+    let content_id = pdf.add_object(Object::Stream(content_stream));
+    let rect = Object::Array(vec![
+        Object::Real(0.0),
+        Object::Real(0.0),
+        Object::Real(page.width as f32),
+        Object::Real(page.height as f32),
+    ]);
+    let mut xobjects = PdfDict::new();
+    xobjects.set(xobject_name, image_id);
+    let page_id = pdf.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => rect.clone(),
+        "TrimBox" => rect.clone(),
+        "CropBox" => rect,
+        "Resources" => dictionary! {
+            "XObject" => xobjects,
+        },
+        "Contents" => content_id,
+    });
+    Ok(page_id)
 }
 
 /// The matrix `[a b c d e f]` that maps the unit square an image is drawn
@@ -466,13 +584,28 @@ fn tidy_info(pdf: &mut lopdf::Document) {
 
 /// An image's stream, and what places it on its page.
 struct Embedded {
-    xobject: ExternalXObject,
+    stream: ImageStream,
     /// The image upright, as [`plan`] takes it.
     source: Source,
     /// How the page's transform turns the stored pixels upright.
     orientation: ImageOrientation,
-    /// Bytes in the image's streams.
-    size: usize,
+}
+
+/// Encoded PDF stream payload for one image, before insertion into `lopdf`.
+struct ImageStream {
+    width: u32,
+    height: u32,
+    gray: bool,
+    icc_profile: Option<Vec<u8>>,
+    filter: &'static str,
+    decode_parms: Option<Object>,
+    content: Vec<u8>,
+    smask: Option<SoftMask>,
+}
+
+struct SoftMask {
+    decode_parms: Object,
+    content: Vec<u8>,
 }
 
 /// The image at `path`, ready for its page: a JPEG that
@@ -557,22 +690,23 @@ fn jpeg(bytes: Vec<u8>, components: u8) -> Result<Embedded> {
     } else {
         (width, height)
     };
-    let size = bytes.len() + profile.as_ref().map_or(0, Vec::len);
-    let dict = image_dict(
-        width,
-        height,
-        color_space(components == 1, profile),
-        "DCTDecode",
-    );
     Ok(Embedded {
-        xobject: xobject(dict, bytes),
+        stream: ImageStream {
+            width,
+            height,
+            gray: components == 1,
+            icc_profile: profile,
+            filter: "DCTDecode",
+            decode_parms: None,
+            content: bytes,
+            smask: None,
+        },
         source: Source {
             width: upright_width,
             height: upright_height,
             dpi,
         },
         orientation,
-        size,
     })
 }
 
@@ -620,33 +754,28 @@ fn pixels(decoded: Decoded, dpi: Option<f64>) -> Result<Embedded> {
     }
     drop(image);
 
-    let profile_size = icc_profile.as_ref().map_or(0, Vec::len);
-    let mut dict = image_dict(width, height, color_space(gray, icc_profile), "FlateDecode");
-    dict.insert("DecodeParms".into(), color.decode_parms());
-    let mut size = profile_size;
-    if let Some(mask) = mask.filter(|_| !opaque) {
-        let mut mask_dict = image_dict(width, height, name("DeviceGray"), "FlateDecode");
-        mask_dict.insert("DecodeParms".into(), mask.decode_parms());
-        let content = mask.finish()?;
-        size += content.len();
-        dict.insert(
-            "SMask".into(),
-            DictItem::Stream {
-                stream: ExternalStream {
-                    dict: mask_dict,
-                    content,
-                    compress: false,
-                },
-            },
-        );
-    }
+    let smask = match mask.filter(|_| !opaque) {
+        Some(mask) => Some(SoftMask {
+            decode_parms: mask.decode_parms(),
+            content: mask.finish()?,
+        }),
+        None => None,
+    };
+    let decode_parms = color.decode_parms();
     let content = color.finish()?;
-    size += content.len();
     Ok(Embedded {
-        xobject: xobject(dict, content),
+        stream: ImageStream {
+            width,
+            height,
+            gray,
+            icc_profile,
+            filter: "FlateDecode",
+            decode_parms: Some(decode_parms),
+            content,
+            smask,
+        },
         source: Source { width, height, dpi },
         orientation: ImageOrientation::NoTransforms,
-        size,
     })
 }
 
@@ -698,18 +827,13 @@ impl Predicted {
     }
 
     /// What a reader needs to undo the predictor.
-    fn decode_parms(&self) -> DictItem {
-        DictItem::Dict {
-            map: [
-                ("Predictor", DictItem::Int(15)),
-                ("Colors", DictItem::Int(self.colors as i64)),
-                ("BitsPerComponent", DictItem::Int(8)),
-                ("Columns", DictItem::Int(i64::from(self.columns))),
-            ]
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect(),
-        }
+    fn decode_parms(&self) -> Object {
+        Object::Dictionary(dictionary! {
+            "Predictor" => 15i64,
+            "Colors" => self.colors as i64,
+            "BitsPerComponent" => 8i64,
+            "Columns" => i64::from(self.columns),
+        })
     }
 
     fn finish(self) -> Result<Vec<u8>> {
@@ -734,67 +858,15 @@ fn paeth(left: u8, up: u8, up_left: u8) -> u8 {
 
 /// The dictionary of an 8-bit image stream of `width` × `height` samples
 /// in `color_space`, encoded with `filter`.
-fn image_dict(
-    width: u32,
-    height: u32,
-    color_space: DictItem,
-    filter: &str,
-) -> std::collections::BTreeMap<String, DictItem> {
-    [
-        ("Type", name("XObject")),
-        ("Subtype", name("Image")),
-        ("Width", DictItem::Int(i64::from(width))),
-        ("Height", DictItem::Int(i64::from(height))),
-        ("BitsPerComponent", DictItem::Int(8)),
-        ("ColorSpace", color_space),
-        ("Filter", name(filter)),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value))
-    .collect()
-}
-
-/// Gray, or RGB in the colors `profile` describes (sRGB without one).
-fn color_space(gray: bool, profile: Option<Vec<u8>>) -> DictItem {
-    match profile {
-        Some(profile) => DictItem::Array(vec![
-            name("ICCBased"),
-            DictItem::Stream {
-                stream: ExternalStream {
-                    dict: [
-                        ("N".to_owned(), DictItem::Int(3)),
-                        ("Alternate".to_owned(), name("DeviceRGB")),
-                    ]
-                    .into_iter()
-                    .collect(),
-                    content: profile,
-                    compress: true,
-                },
-            },
-        ]),
-        None if gray => name("DeviceGray"),
-        None => name("DeviceRGB"),
-    }
-}
-
-fn name(value: &str) -> DictItem {
-    DictItem::Name(value.as_bytes().to_vec())
-}
-
-/// An image XObject of `dict` holding `content`, encoded already.
-fn xobject(
-    dict: std::collections::BTreeMap<String, DictItem>,
-    content: Vec<u8>,
-) -> ExternalXObject {
-    ExternalXObject {
-        stream: ExternalStream {
-            dict,
-            content,
-            compress: false,
-        },
-        width: None,
-        height: None,
-        dpi: None,
+fn image_dict(width: u32, height: u32, color_space: Object, filter: &str) -> PdfDict {
+    dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Image",
+        "Width" => i64::from(width),
+        "Height" => i64::from(height),
+        "BitsPerComponent" => 8i64,
+        "ColorSpace" => color_space,
+        "Filter" => Object::Name(filter.as_bytes().to_vec()),
     }
 }
 
@@ -1396,14 +1468,19 @@ mod tests {
         let options = options(PageSize::A4, Orientation::Portrait, Margin::None);
         let pdf = make(&[png_path, jpeg_path], &options, "Profiles").unwrap();
         let doc = Document::load_mem(&pdf).unwrap();
-        for page in drawn(&doc) {
+        let pages = drawn(&doc);
+        let mut icc_refs = Vec::new();
+        for page in pages {
             let space = entry(page.image, b"ColorSpace").as_array().unwrap();
             assert_eq!(space[0].as_name().unwrap(), b"ICCBased");
+            icc_refs.push(space[1].as_reference().unwrap());
             let (_, stream) = doc.dereference(&space[1]).unwrap();
             let stream = stream.as_stream().unwrap();
             assert_eq!(entry(stream, b"N").as_i64().unwrap(), 3);
             assert_eq!(stream.decompressed_content().unwrap(), profile);
         }
+        // Identical ICC profiles share a single deduplicated PDF stream object.
+        assert_eq!(icc_refs[0], icc_refs[1]);
     }
 
     #[test]

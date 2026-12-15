@@ -49,8 +49,9 @@ struct Probed {
 
 impl Batch {
     /// What each of `paths` is. Files read before and unchanged since are
-    /// not read again; files not in `paths` are forgotten.
-    fn sources(&self, paths: &[PathBuf]) -> Vec<Result<Source, Unreadable>> {
+    /// not read again; files not in `paths` are forgotten. EXIF/mtime date
+    /// lookup is deferred until `needs_date` is true.
+    fn sources(&self, paths: &[PathBuf], needs_date: bool) -> Vec<Result<Source, Unreadable>> {
         let mut probed = self.probed.lock().unwrap_or_else(PoisonError::into_inner);
         let mut kept = HashMap::with_capacity(paths.len());
         let sources = paths
@@ -60,12 +61,30 @@ impl Batch {
                     .ok()
                     .map(|metadata| (metadata.len(), metadata.modified().ok()));
                 let entry = match probed.remove(path) {
-                    Some(entry) if stamp.is_some() && entry.stamp == stamp => entry,
+                    Some(mut entry) if stamp.is_some() && entry.stamp == stamp => {
+                        if needs_date
+                            && let Ok(source) = &mut entry.source
+                            && source.date.is_none()
+                        {
+                            match batch::probe_date(path) {
+                                Ok(date) => source.date = Some(date),
+                                Err(error) => {
+                                    entry.source = Err(Unreadable {
+                                        path: path.clone(),
+                                        message: error.to_string(),
+                                    });
+                                }
+                            }
+                        }
+                        entry
+                    }
                     _ => Probed {
                         stamp,
-                        source: batch::probe(path).map_err(|error| Unreadable {
-                            path: path.clone(),
-                            message: error.to_string(),
+                        source: batch::probe_with_date(path, needs_date).map_err(|error| {
+                            Unreadable {
+                                path: path.clone(),
+                                message: error.to_string(),
+                            }
                         }),
                     },
                 };
@@ -95,12 +114,22 @@ impl Batch {
             };
         };
         let rules = Rules::native();
+        let pattern = match batch::Pattern::parse(&options.pattern, rules) {
+            Ok(pattern) => pattern,
+            Err(error) => {
+                return BatchPlan {
+                    folder: Some(folder),
+                    error: Some(error),
+                    items: Vec::new(),
+                };
+            }
+        };
         let existing = Existing::read(&folder, rules);
-        let (items, error) =
-            match batch::plan(&self.sources(paths), options, &folder, &existing, rules) {
-                Ok(items) => (items, None),
-                Err(error) => (Vec::new(), Some(error)),
-            };
+        let sources = self.sources(paths, pattern.needs_date());
+        let (items, error) = match batch::plan(&sources, options, &folder, &existing, rules) {
+            Ok(items) => (items, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         BatchPlan {
             folder: Some(folder),
             error,
