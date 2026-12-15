@@ -170,13 +170,6 @@ pub fn get_window_cf_dictionary(window_id: u32) -> XCapResult<CFRetained<CFDicti
 }
 
 impl ImplWindow {
-    pub fn new(window_id: u32) -> ImplWindow {
-        ImplWindow {
-            window_id,
-            snapshot: None,
-        }
-    }
-
     pub fn all() -> XCapResult<Vec<ImplWindow>> {
         if !CGPreflightScreenCaptureAccess() {
             log::warn!(
