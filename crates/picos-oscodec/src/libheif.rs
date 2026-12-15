@@ -12,7 +12,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use libloading::Library;
 
@@ -56,11 +56,14 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     let handle = Handle(heif, handle);
 
     // SAFETY: plain queries of a live handle.
-    let (alpha, deep) = unsafe {
-        (
-            (heif.has_alpha_channel)(handle.1) != 0,
-            (heif.luma_bits_per_pixel)(handle.1) > 8,
-        )
+    let (alpha, premultiplied, deep) = unsafe {
+        let alpha = (heif.has_alpha_channel)(handle.1) != 0;
+        let premultiplied = alpha
+            && heif
+                .is_premultiplied_alpha
+                .is_some_and(|query| query(handle.1) != 0);
+        let deep = (heif.luma_bits_per_pixel)(handle.1) > 8;
+        (alpha, premultiplied, deep)
     };
     let chroma = match (deep, alpha) {
         (false, false) => CHROMA_INTERLEAVED_RGB,
@@ -123,11 +126,39 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
             ((value * 65535 + max / 2) / max) as u16
         }));
         if alpha {
+            if premultiplied {
+                for px in samples.as_chunks_mut::<4>().0 {
+                    let a = u32::from(px[3]);
+                    if a == 0 {
+                        px[0] = 0;
+                        px[1] = 0;
+                        px[2] = 0;
+                    } else if a < 65535 {
+                        for c in &mut px[..3] {
+                            *c = ((u32::from(*c) * 65535 + a / 2) / a).min(65535) as u16;
+                        }
+                    }
+                }
+            }
             Pixels::Rgba16(samples)
         } else {
             Pixels::Rgb16(samples)
         }
     } else if alpha {
+        if premultiplied {
+            for px in bytes.as_chunks_mut::<4>().0 {
+                let a = u32::from(px[3]);
+                if a == 0 {
+                    px[0] = 0;
+                    px[1] = 0;
+                    px[2] = 0;
+                } else if a < 255 {
+                    for c in &mut px[..3] {
+                        *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                    }
+                }
+            }
+        }
         Pixels::Rgba8(bytes)
     } else {
         Pixels::Rgb8(bytes)
@@ -135,10 +166,13 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     Image::new(width, height, pixels, icc_profile(heif, &handle), 1)
 }
 
+/// Maximum ICC profile size accepted from libheif (64 MiB).
+const MAX_ICC_BYTES: usize = 64 * 1024 * 1024;
+
 /// The ICC profile the file gives its primary picture, if any.
 fn icc_profile(heif: &Libheif, handle: &Handle) -> Option<Vec<u8>> {
     // SAFETY: plain queries of a live handle; the profile is copied into a
-    // buffer of the size libheif reports for it.
+    // non-empty fallibly allocated buffer of the size libheif reports for it.
     unsafe {
         if !matches!(
             (heif.color_profile_type)(handle.1),
@@ -147,7 +181,11 @@ fn icc_profile(heif: &Libheif, handle: &Handle) -> Option<Vec<u8>> {
             return None;
         }
         let length = (heif.raw_color_profile_size)(handle.1);
-        let mut profile = vec![0u8; length];
+        if length == 0 || length > MAX_ICC_BYTES {
+            return None;
+        }
+        let mut profile = try_vec::<u8>(length).ok()?;
+        profile.resize(length, 0);
         heif.check((heif.raw_color_profile)(
             handle.1,
             profile.as_mut_ptr().cast(),
@@ -191,6 +229,7 @@ struct Libheif {
     primary_image_handle: unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> HeifError,
     handle_release: unsafe extern "C" fn(*const c_void),
     has_alpha_channel: unsafe extern "C" fn(*const c_void) -> c_int,
+    is_premultiplied_alpha: Option<unsafe extern "C" fn(*const c_void) -> c_int>,
     luma_bits_per_pixel: unsafe extern "C" fn(*const c_void) -> c_int,
     color_profile_type: unsafe extern "C" fn(*const c_void) -> u32,
     raw_color_profile_size: unsafe extern "C" fn(*const c_void) -> usize,
@@ -213,13 +252,18 @@ struct Libheif {
 /// libheif once loaded, kept until picos exits. A failed load is not kept:
 /// the user may install libheif while picos runs.
 static LIBHEIF: OnceLock<Libheif> = OnceLock::new();
+/// Serializes `dlopen`/`heif_init` so concurrent threads cannot race library init.
+static LOAD_LOCK: Mutex<()> = Mutex::new(());
 
 impl Libheif {
     fn get() -> Result<&'static Self, Error> {
         if let Some(heif) = LIBHEIF.get() {
             return Ok(heif);
         }
-        // Two threads may both load it; the library stays loaded once.
+        let _guard = LOAD_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(heif) = LIBHEIF.get() {
+            return Ok(heif);
+        }
         let heif = Self::load()?;
         Ok(LIBHEIF.get_or_init(|| heif))
     }
@@ -254,6 +298,12 @@ impl Libheif {
                 has_alpha_channel: *library
                     .get("heif_image_handle_has_alpha_channel")
                     .map_err(missing)?,
+                is_premultiplied_alpha: library
+                    .get::<unsafe extern "C" fn(*const c_void) -> c_int>(
+                        "heif_image_handle_is_premultiplied_alpha",
+                    )
+                    .ok()
+                    .map(|sym| *sym),
                 luma_bits_per_pixel: *library
                     .get("heif_image_handle_get_luma_bits_per_pixel")
                     .map_err(missing)?,

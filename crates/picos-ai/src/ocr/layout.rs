@@ -58,7 +58,14 @@ pub(crate) fn decode(outputs: &[Output<'_>]) -> Vec<LayoutBlock> {
     let mut blocks = Vec::new();
     for ((stride, cls), reg) in STRIDES.into_iter().zip(scores).zip(boxes) {
         let columns = (INPUT_W as usize).div_ceil(stride);
+        if cls.shape[1] != reg.shape[1] || cls.shape[1] < 0 {
+            continue;
+        }
         let n = cls.shape[1] as usize;
+        if cls.data.len() < n.saturating_mul(CLASSES) || reg.data.len() < n.saturating_mul(4 * BINS)
+        {
+            continue;
+        }
         for i in 0..n {
             let row = &cls.data[i * CLASSES..(i + 1) * CLASSES];
             let mut best = 0;
@@ -67,20 +74,35 @@ pub(crate) fn decode(outputs: &[Output<'_>]) -> Vec<LayoutBlock> {
                     best = c;
                 }
             }
-            if f64::from(row[best]) < SCORE_THRESHOLD {
+            if !row[best].is_finite() || f64::from(row[best]) < SCORE_THRESHOLD {
                 continue;
             }
             let cx = ((i % columns) as f64 + 0.5) * stride as f64;
             let cy = ((i / columns) as f64 + 0.5) * stride as f64;
             let d: [f64; 4] = std::array::from_fn(|side| {
                 let bins = &reg.data[i * 4 * BINS + side * BINS..][..BINS];
-                let exps: [f64; BINS] = std::array::from_fn(|b| f64::from(bins[b]).exp());
-                let sum: f64 = exps.iter().sum();
-                let dist: f64 = exps
+                // Log-sum-exp stabilized softmax so extreme logits never overflow to NaN.
+                let max = bins
                     .iter()
-                    .enumerate()
-                    .map(|(b, e)| b as f64 * (e / sum))
-                    .sum();
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f32::NEG_INFINITY, f32::max);
+                if !max.is_finite() {
+                    return 0.0;
+                }
+                let exps: [f64; BINS] = std::array::from_fn(|b| {
+                    let v = f64::from(bins[b] - max);
+                    if v.is_finite() { v.exp() } else { 0.0 }
+                });
+                let sum: f64 = exps.iter().sum();
+                let dist: f64 = if sum > 0.0 && sum.is_finite() {
+                    exps.iter()
+                        .enumerate()
+                        .map(|(b, e)| b as f64 * (e / sum))
+                        .sum()
+                } else {
+                    0.0
+                };
                 dist * stride as f64
             });
             let (x1, y1) = (
@@ -315,5 +337,63 @@ mod tests {
         for (got, want) in blocks[0].rect.iter().zip(expected) {
             assert!((got - want).abs() < 1e-6, "{:?}", blocks[0].rect);
         }
+    }
+
+    #[test]
+    fn decoding_handles_extreme_logits_and_mismatched_shapes() {
+        let grid = |stride: usize| {
+            INPUT_W.div_ceil(stride as u32) as usize * INPUT_H.div_ceil(stride as u32) as usize
+        };
+        let sizes: Vec<usize> = STRIDES.iter().map(|&s| grid(s)).collect();
+        let mut scores: Vec<Vec<f32>> = sizes.iter().map(|&n| vec![0.0; n * CLASSES]).collect();
+        let mut boxes: Vec<Vec<f32>> = sizes.iter().map(|&n| vec![0.0; n * 4 * BINS]).collect();
+        let anchor = 2 * 76 + 3;
+        scores[0][anchor * CLASSES + 1] = 0.9;
+        // Extreme logits (> 710) would overflow unstabilized f64::exp() to Inf/NaN.
+        for side in 0..4 {
+            for b in 0..BINS {
+                boxes[0][anchor * 4 * BINS + side * BINS + b] = if b == 3 { 1000.0 } else { 0.0 };
+            }
+        }
+        let shapes: Vec<[i64; 3]> = sizes
+            .iter()
+            .flat_map(|&n| {
+                [
+                    [1, n as i64, CLASSES as i64],
+                    [1, n as i64, (4 * BINS) as i64],
+                ]
+            })
+            .collect();
+        let outputs: Vec<Output<'_>> = (0..4)
+            .flat_map(|s| {
+                [
+                    Output {
+                        shape: &shapes[2 * s],
+                        data: &scores[s],
+                    },
+                    Output {
+                        shape: &shapes[2 * s + 1],
+                        data: &boxes[s],
+                    },
+                ]
+            })
+            .collect();
+        let blocks = decode(&outputs);
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].rect.iter().all(|v| v.is_finite()));
+
+        // Mismatched/truncated data lengths must skip safely without panicking.
+        let bad_shape = [1i64, 100, CLASSES as i64];
+        let bad_reg_shape = [1i64, 50, (4 * BINS) as i64];
+        let mut bad_outputs = outputs;
+        bad_outputs[0] = Output {
+            shape: &bad_shape,
+            data: &scores[0][..10],
+        };
+        bad_outputs[1] = Output {
+            shape: &bad_reg_shape,
+            data: &boxes[0][..10],
+        };
+        assert!(decode(&bad_outputs).is_empty());
     }
 }

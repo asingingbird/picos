@@ -129,14 +129,38 @@ fn cut_regions(rects: &[[f64; 4]], regions: Vec<usize>, across: f64, depth: usiz
 
 /// The widest empty band between `spans` (start, end) along one axis, from
 /// where one ends to where the next begins; None when they overlap.
+/// Equal-width ties prefer the gap closest to the center so evenly spaced rows
+/// split into balanced halves rather than hitting the recursion depth cap.
 fn widest_gap(spans: impl Iterator<Item = (f64, f64)>) -> Option<(f64, f64)> {
     let mut spans: Vec<(f64, f64)> = spans.collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let first_start = spans.first()?.0;
+    let last_end = spans
+        .iter()
+        .map(|&(_, end)| end)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let center = (first_start + last_end) / 2.0;
     let mut best: Option<(f64, f64)> = None;
     let mut reach = spans.first()?.1;
     for &(start, end) in &spans[1..] {
-        if start > reach && best.is_none_or(|(a, b)| start - reach > b - a) {
-            best = Some((reach, start));
+        if start > reach {
+            let width = start - reach;
+            let better = match best {
+                None => true,
+                Some((a, b)) => {
+                    let best_width = b - a;
+                    if (width - best_width).abs() <= 1e-6 {
+                        let mid = (reach + start) / 2.0;
+                        let best_mid = (a + b) / 2.0;
+                        (mid - center).abs() < (best_mid - center).abs()
+                    } else {
+                        width > best_width
+                    }
+                }
+            };
+            if better {
+                best = Some((reach, start));
+            }
         }
         reach = reach.max(end);
     }
@@ -366,5 +390,18 @@ mod tests {
             .map(|&top| [0.1, top / 400.0, 0.6, 20.0 / 400.0])
             .collect();
         assert_eq!(line_blocks(&lines, 1.0), [vec![0, 1, 2], vec![3, 4, 5]]);
+    }
+
+    #[test]
+    fn widest_gap_splits_evenly_spaced_spans_near_center() {
+        let spans: Vec<(f64, f64)> = (0..50)
+            .map(|i| (f64::from(i) * 0.02, f64::from(i) * 0.02 + 0.01))
+            .collect();
+        let (a, b) = widest_gap(spans.into_iter()).unwrap();
+        let mid = (a + b) / 2.0;
+        assert!(
+            (mid - 0.5).abs() < 0.05,
+            "expected balanced midpoint near 0.5, got {mid}"
+        );
     }
 }

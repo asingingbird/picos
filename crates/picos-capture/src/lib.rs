@@ -272,6 +272,13 @@ pub fn sample_patch(monitor_id: u32, px: u32, py: u32, grid: u32) -> Result<Rgba
         .ok_or(Error::NoMonitor)?;
     let mw = monitor.width()?;
     let mh = monitor.height()?;
+    if grid == 0 || mw == 0 || mh == 0 {
+        return Ok(RgbaImage::from_pixel(
+            grid,
+            grid,
+            image::Rgba([0, 0, 0, 255]),
+        ));
+    }
     let scale_f = f64::from(monitor.scale_factor().unwrap_or(1.0).max(1.0));
     let half = (grid / 2) as i64;
     let req_left = i64::from(px) - half;
@@ -293,12 +300,19 @@ pub fn sample_patch(monitor_id: u32, px: u32, py: u32, grid: u32) -> Result<Rgba
             let req_bottom = req_top + i64::from(grid);
             let reg_x = ((req_left as f64) / scale).floor().max(0.0) as u32;
             let reg_y = ((req_top as f64) / scale).floor().max(0.0) as u32;
+            if reg_x >= mw || reg_y >= mh {
+                return Ok(RgbaImage::from_pixel(
+                    grid,
+                    grid,
+                    image::Rgba([0, 0, 0, 255]),
+                ));
+            }
             let reg_x2 = ((req_right as f64) / scale)
                 .ceil()
-                .clamp(1.0, f64::from(mw)) as u32;
+                .clamp(f64::from(reg_x) + 1.0, f64::from(mw)) as u32;
             let reg_y2 = ((req_bottom as f64) / scale)
                 .ceil()
-                .clamp(1.0, f64::from(mh)) as u32;
+                .clamp(f64::from(reg_y) + 1.0, f64::from(mh)) as u32;
             let reg_w = reg_x2
                 .saturating_sub(reg_x)
                 .max(1)

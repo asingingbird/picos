@@ -268,6 +268,9 @@ impl Upscaler {
         let (width, height) = image.dimensions();
         let size =
             output_size((width, height), scale).ok_or(UpscaleError::TooLarge { width, height })?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(UpscaleError::Cancelled);
+        }
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         let options = RunOptions::new().map_err(UpscaleError::Inference)?;
         let tile = self.tiling.tile as usize;
@@ -309,6 +312,9 @@ impl Upscaler {
             };
             tiles::upscale_rgb(image, scale, self.tiling, &mut infer, &mut progress, cancel)
         })?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(UpscaleError::Cancelled);
+        }
         if !image.color().has_alpha() {
             return Ok(rgb);
         }

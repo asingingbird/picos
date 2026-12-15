@@ -75,7 +75,7 @@ pub(crate) fn group_blocks(
                 let lead = order::leading(&all_rects, &level).unwrap_or(page_lead);
                 order::xy_cut(&all_rects, level, lead, across / GUTTER_LINES, 0)
                     .into_iter()
-                    .flat_map(|block| chains_in(&all_rects, block, lead, lines, rules))
+                    .flat_map(|block| chains_in(&all_rects, block, lead, lines, rules, across))
                     .collect()
             } else {
                 let deskewed: Vec<[f64; 4]> = level
@@ -87,7 +87,7 @@ pub(crate) fn group_blocks(
                 order::xy_cut(&deskewed, local, lead, 1.0 / GUTTER_LINES, 0)
                     .into_iter()
                     .flat_map(|block| {
-                        chains_in_mapped(&deskewed, block, lead, &level, lines, &[])
+                        chains_in_mapped(&deskewed, block, lead, &level, lines, &[], 1.0)
                             .into_iter()
                             .map(|chain| chain.into_iter().map(|k| level[k]).collect())
                     })
@@ -116,7 +116,7 @@ pub(crate) fn group_blocks(
             let mut chains: Vec<Vec<usize>> = order::xy_cut(&turned, local, lead, 1.0, 0)
                 .into_iter()
                 .flat_map(|block| {
-                    chains_in_mapped(&turned, block, lead, &columns, lines, &[])
+                    chains_in_mapped(&turned, block, lead, &columns, lines, &[], 1.0)
                         .into_iter()
                         .map(|chain| chain.into_iter().map(|k| columns[k]).collect())
                 })
@@ -235,9 +235,10 @@ fn chains_in(
     lead: f64,
     lines: &[ChainLine<'_>],
     walls: &[[f64; 4]],
+    across: f64,
 ) -> Vec<Vec<usize>> {
     let identity: Vec<usize> = (0..lines.len()).collect();
-    chains_in_mapped(rects, block, lead, &identity, lines, walls)
+    chains_in_mapped(rects, block, lead, &identity, lines, walls, across)
 }
 
 /// Chains one block of local indices into `rects`, looking up original line
@@ -249,6 +250,7 @@ fn chains_in_mapped(
     orig: &[usize],
     lines: &[ChainLine<'_>],
     walls: &[[f64; 4]],
+    across: f64,
 ) -> Vec<Vec<usize>> {
     block.sort_by(|&a, &b| {
         rects[a][1]
@@ -270,7 +272,7 @@ fn chains_in_mapped(
                 lines[orig[line]].ink,
                 lead,
             )
-            && !walled_across(&rects[a], &rects[line], walls)
+            && !walled_across(&rects[a], &rects[line], walls, across)
         {
             followed[a] = true;
             chain_of[a]
@@ -317,7 +319,7 @@ fn alike(ha: f64, hb: f64, ink_a: Option<LineInk>, ink_b: Option<LineInk>) -> bo
 
 /// Whether a level wall lies between `a` and `b` below it, clear of both by a
 /// tenth of a line, across at least half of where they overlap.
-fn walled_across(a: &[f64; 4], b: &[f64; 4], walls: &[[f64; 4]]) -> bool {
+fn walled_across(a: &[f64; 4], b: &[f64; 4], walls: &[[f64; 4]], across: f64) -> bool {
     let left_edge = a[0].max(b[0]);
     let right_edge = right(a).min(right(b));
     if right_edge <= left_edge {
@@ -325,7 +327,7 @@ fn walled_across(a: &[f64; 4], b: &[f64; 4], walls: &[[f64; 4]]) -> bool {
     }
     let clear = 0.1 * (a[3] + b[3]) / 2.0;
     for w in walls {
-        if w[2] < w[3] {
+        if w[2] * across < w[3] {
             continue;
         }
         if w[1] < bottom(a) + clear || bottom(w) > b[1] - clear {
@@ -349,7 +351,7 @@ fn walled_between(l: &[f64; 4], r: &[f64; 4], walls: &[[f64; 4]], across: f64) -
     }
     let clear = 0.1 * l[3].min(r[3]) / across;
     for w in walls {
-        if w[3] < w[2] {
+        if w[3] < w[2] * across {
             continue;
         }
         if w[0] < right(l) + clear || right(w) > r[0] - clear {

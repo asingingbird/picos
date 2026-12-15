@@ -27,12 +27,16 @@ pub(crate) fn decode(path: &Path, _codec: Codec) -> Result<Image, Error> {
     // SAFETY: no options dictionary is passed.
     let source = unsafe { CGImageSource::with_url(&url, None) }
         .ok_or_else(|| Error::Damaged("ImageIO could not open the file".to_owned()))?;
-    // SAFETY: no options dictionary is passed; a missing first picture
-    // makes ImageIO return `None`, not fail.
-    let image = unsafe { source.image_at_index(0, None) }.ok_or_else(|| refused(&source))?;
+    // SAFETY: `source` is a valid `CGImageSource`; query the container's
+    // primary picture index rather than hardcoding 0 (thumbnails or auxiliary
+    // items may precede the primary image in HEIC/HEIF containers).
+    let index = unsafe { source.primary_image_index() };
+    // SAFETY: no options dictionary is passed; a missing picture makes ImageIO
+    // return `None`, not fail.
+    let image = unsafe { source.image_at_index(index, None) }.ok_or_else(|| refused(&source))?;
     let image: &CGImage = &image;
     // SAFETY: as above.
-    let orientation = unsafe { source.properties_at_index(0, None) }
+    let orientation = unsafe { source.properties_at_index(index, None) }
         .and_then(|properties| orientation(&properties))
         .unwrap_or(1);
 

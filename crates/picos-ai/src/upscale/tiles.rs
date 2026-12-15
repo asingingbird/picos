@@ -192,6 +192,9 @@ fn upscale_pass(
     tile_done: &mut dyn FnMut(),
     cancel: &AtomicBool,
 ) -> Result<DynamicImage, UpscaleError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(UpscaleError::Cancelled);
+    }
     let (width, height) = image.dimensions();
     let columns = Axis::new(width, tiling);
     let rows = Axis::new(height, tiling);

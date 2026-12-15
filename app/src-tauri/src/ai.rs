@@ -141,7 +141,7 @@ impl Inner {
 
 /// Loads ONNX Runtime from the models folder, once per process.
 pub(crate) fn load_runtime(store: &Store) -> Result<(), CommandError> {
-    let library = store.installed_files(ONNX_RUNTIME)?;
+    let library = store.verified_installed_files(ONNX_RUNTIME)?;
     runtime::load(file(&library, ONNX_RUNTIME, runtime_name())?)?;
     Ok(())
 }

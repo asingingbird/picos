@@ -122,6 +122,36 @@ impl Store {
         Ok(files.iter().map(|file| dir.join(&file.name)).collect())
     }
 
+    /// The paths of an installed artifact's files, after re-verifying each
+    /// file's size and SHA-256 digest against the compiled-in catalog. Used
+    /// before dynamically loading executable libraries (e.g. ONNX Runtime)
+    /// from user-writable AppData.
+    pub fn verified_installed_files(&self, id: &str) -> Result<Vec<PathBuf>, ModelError> {
+        let artifact = self.catalog.get(id)?;
+        let files = artifact.files()?;
+        let dir = self.dir(artifact);
+        if !is_verified(&dir, files) {
+            return Err(ModelError::NotInstalled { id: id.to_owned() });
+        }
+        let mut paths = Vec::with_capacity(files.len());
+        for file in files {
+            let path = dir.join(&file.name);
+            let ok = fs::metadata(&path).is_ok_and(|meta| meta.len() == file.size)
+                && has_digest(&path, &file.sha256)?;
+            if !ok {
+                return Err(ModelError::Damaged {
+                    file: file.name.clone(),
+                    site: file
+                        .sources
+                        .first()
+                        .map_or(Site::ModelScopeAi, |source| source.site),
+                });
+            }
+            paths.push(path);
+        }
+        Ok(paths)
+    }
+
     /// Deletes every version of an artifact, partial downloads included.
     /// Waits for a running download to finish, so cancel it first.
     pub fn delete(&self, id: &str) -> Result<(), ModelError> {
@@ -290,7 +320,11 @@ impl Store {
                     let order = match &mut order {
                         Some(order) => order,
                         None => {
-                            let (ranked, probes) = mirror::rank(&agent, &file.sources, file.size);
+                            let (ranked, probes) =
+                                mirror::rank(&agent, &file.sources, file.size, cancel);
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err(ModelError::Cancelled);
+                            }
                             report.probes = probes;
                             order.insert(ranked)
                         }

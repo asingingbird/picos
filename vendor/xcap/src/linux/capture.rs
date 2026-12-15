@@ -43,7 +43,12 @@ pub fn capture_region(
     let monitor_info_buf = get_monitor_info_buf(impl_monitor.output)?;
 
     if wayland_detect() {
-        wayland_capture(x as i32, y as i32, width as i32, height as i32)
+        wayland_capture(
+            monitor_info_buf.x() as i32 + x as i32,
+            monitor_info_buf.y() as i32 + y as i32,
+            width as i32,
+            height as i32,
+        )
     } else {
         let screen_buf = get_current_screen_buf()?;
 

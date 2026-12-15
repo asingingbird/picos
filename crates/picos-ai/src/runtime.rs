@@ -27,6 +27,9 @@ pub enum RuntimeError {
     /// The library loaded but would not create its environment.
     #[error("ONNX Runtime could not create its environment: {0}")]
     Environment(#[source] ort::Error),
+    /// The library path was relative, which would allow OS library search-path hijacking.
+    #[error("ONNX Runtime library path must be absolute: {}", .0.display())]
+    RelativePath(PathBuf),
     /// Another library is already loaded in this process.
     #[error(
         "ONNX Runtime is already loaded from {}; it cannot be replaced by {} without restarting",
@@ -58,6 +61,9 @@ static STATE: Mutex<State> = Mutex::new(State {
 /// file after one loaded is [`RuntimeError::AlreadyLoaded`]. Paths compare as
 /// given, component by component.
 pub fn load(library: &Path) -> Result<(), RuntimeError> {
+    if !library.is_absolute() {
+        return Err(RuntimeError::RelativePath(library.to_path_buf()));
+    }
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     match &state.library {
         Some(loaded) if loaded != library => {
@@ -109,11 +115,17 @@ mod tests {
     // nothing behind, so a later call may still name another file.
     #[test]
     fn a_missing_library_is_an_error_and_loads_nothing() {
-        let missing = Path::new("no-such-dir/onnxruntime-missing.dll");
-        assert!(matches!(load(missing), Err(RuntimeError::Library { .. })));
+        let base = std::env::temp_dir().join("picos-no-such-dir");
+        let missing = base.join("onnxruntime-missing.dll");
+        assert!(matches!(load(&missing), Err(RuntimeError::Library { .. })));
         assert!(!is_loaded());
         assert!(environment().is_none());
-        let other = Path::new("no-such-dir/another-missing.dll");
-        assert!(matches!(load(other), Err(RuntimeError::Library { .. })));
+        let other = base.join("another-missing.dll");
+        assert!(matches!(load(&other), Err(RuntimeError::Library { .. })));
+        // Relative paths are rejected up front to prevent DLL search-order hijacking.
+        assert!(matches!(
+            load(Path::new("onnxruntime.dll")),
+            Err(RuntimeError::RelativePath(_))
+        ));
     }
 }

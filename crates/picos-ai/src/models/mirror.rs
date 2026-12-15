@@ -88,11 +88,26 @@ pub(super) fn agent() -> Agent {
 /// order to try them: usable ones fastest first, then the rest in catalog
 /// order, which stay as fallbacks. Only what the network does decides;
 /// nothing guesses where the user is.
-pub(super) fn rank(agent: &Agent, sources: &[Source], size: u64) -> (Vec<Site>, Vec<Probe>) {
+pub(super) fn rank(
+    agent: &Agent,
+    sources: &[Source],
+    size: u64,
+    cancel: &AtomicBool,
+) -> (Vec<Site>, Vec<Probe>) {
+    if cancel.load(Ordering::Relaxed) {
+        let probes = sources
+            .iter()
+            .map(|source| Probe {
+                site: source.site,
+                bytes_per_second: None,
+            })
+            .collect();
+        return (sources.iter().map(|source| source.site).collect(), probes);
+    }
     let probes: Vec<Probe> = std::thread::scope(|scope| {
         let running: Vec<_> = sources
             .iter()
-            .map(|source| scope.spawn(move || probe(agent, source, size)))
+            .map(|source| scope.spawn(move || probe(agent, source, size, cancel)))
             .collect();
         running
             .into_iter()
@@ -114,7 +129,10 @@ pub(super) fn rank(agent: &Agent, sources: &[Source], size: u64) -> (Vec<Site>, 
 
 /// Asks a source for the first [`PROBE_BYTES`] of the file and returns how
 /// fast they came, or `None` if the source cannot serve the download.
-fn probe(agent: &Agent, source: &Source, size: u64) -> Option<f64> {
+fn probe(agent: &Agent, source: &Source, size: u64, cancel: &AtomicBool) -> Option<f64> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     let started = Instant::now();
     let last = PROBE_BYTES.min(size).checked_sub(1)?;
     let mut response = get(
@@ -141,6 +159,9 @@ fn probe(agent: &Agent, source: &Source, size: u64) -> Option<f64> {
     let mut buffer = [0; 16 * 1024];
     let mut received = 0;
     while received < PROBE_BYTES {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => received += n as u64,
@@ -182,6 +203,9 @@ pub(super) fn fetch(
     if offset > size {
         offset = 0;
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Fatal(ModelError::Cancelled));
+    }
     let mut response = get(
         agent,
         url,
@@ -189,6 +213,9 @@ pub(super) fn fetch(
         None,
     )
     .map_err(network)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Fatal(ModelError::Cancelled));
+    }
     let status = response.status();
     offset = match (status, content_range(&response)) {
         (StatusCode::OK | StatusCode::PARTIAL_CONTENT, Some((start, total)))
@@ -200,7 +227,13 @@ pub(super) fn fetch(
         (StatusCode::OK, None) => 0,
         (StatusCode::OK | StatusCode::PARTIAL_CONTENT, _) => {
             drop(response);
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Failure::Fatal(ModelError::Cancelled));
+            }
             response = get(agent, url, None, None).map_err(network)?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Failure::Fatal(ModelError::Cancelled));
+            }
             if response.status() != StatusCode::OK {
                 return Err(Failure::Network {
                     detail: format!("answered {} for the whole file", response.status()),
@@ -216,6 +249,9 @@ pub(super) fn fetch(
             });
         }
     };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Fatal(ModelError::Cancelled));
+    }
     file.set_len(offset)?;
     file.seek(SeekFrom::Start(offset))?;
     on_bytes(offset);
@@ -268,6 +304,10 @@ fn get(
         request = request.header(header::RANGE, range);
     }
     let mut config = request.config();
+    // Never allow an HTTPS mirror request to downgrade to plaintext HTTP on redirect.
+    if url.starts_with("https://") {
+        config = config.https_only(true);
+    }
     // A proxy cannot reach this machine's own addresses.
     if is_loopback(url) {
         config = config.proxy(None);

@@ -1,4 +1,10 @@
-use std::{env::temp_dir, fs, sync::Mutex};
+use std::{
+    env::{self, temp_dir},
+    fs::{self, DirBuilder},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::PathBuf,
+    sync::Mutex,
+};
 
 use ashpd::{
     desktop::screenshot::Screenshot,
@@ -29,13 +35,20 @@ async fn org_gnome_shell_screenshot(
     .await
     .map_err(|e| XCapError::new(e.to_string()))?;
 
-    let filename = rand::random::<u32>();
+    let filename = rand::random::<u64>();
 
-    let dirname = temp_dir().join("screenshot");
-    fs::create_dir_all(&dirname)?;
+    let base = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(temp_dir);
+    let dirname = base.join(format!("xcap-screenshot-{}", std::process::id()));
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dirname)?;
+    let _ = fs::set_permissions(&dirname, fs::Permissions::from_mode(0o700));
 
-    let mut path = dirname.join(filename.to_string());
-    path.set_extension("png");
+    let mut path = dirname.join(format!("{filename:016x}.png"));
     defer!({
         let _ = fs::remove_file(&path);
     });

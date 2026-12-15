@@ -54,6 +54,11 @@ recorder, picos neither builds against nor loads libpipewire.
   the prior `HGDIOBJ` via a `scopeguard` before `GetDIBits` and
   `DeleteObject`, and uses checked arithmetic + fallible allocation for
   the DIB buffer.
+- `src/linux/capture.rs` and `src/linux/wayland_capture.rs`: `capture_region`
+  adds the monitor origin `(x, y)` on Wayland multi-monitor setups;
+  `org_gnome_shell_screenshot` writes to a `0o700` per-process directory
+  under `XDG_RUNTIME_DIR` (or `temp_dir()`) instead of world-readable
+  `/tmp/screenshot`.
 
 Everything else is as published. To update xcap, copy the new release's
 `src`, `Cargo.toml`, `LICENSE`, `README.md`, and `build.rs` here and make
