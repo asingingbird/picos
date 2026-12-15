@@ -9,7 +9,7 @@ use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGColorSpaceModel, CGContext, CGImage, CGImageAlphaInfo,
-    CGImageByteOrderInfo, kCGColorSpaceSRGB,
+    CGImageByteOrderInfo, kCGColorSpaceDisplayP3, kCGColorSpaceSRGB,
 };
 use objc2_image_io::{CGImageSource, CGImageSourceStatus, kCGImagePropertyOrientation};
 
@@ -43,19 +43,34 @@ pub(crate) fn decode(path: &Path, _codec: Codec) -> Result<Image, Error> {
         CGImage::alpha_info(Some(image)),
         CGImageAlphaInfo::None | CGImageAlphaInfo::NoneSkipLast | CGImageAlphaInfo::NoneSkipFirst
     );
-    // Drawn in the picture's own color space, so that nothing is converted
-    // and its profile describes the pixels; one that is not RGB (gray) is
-    // drawn in sRGB.
-    let space = CGImage::color_space(Some(image))
-        .filter(|space| CGColorSpace::model(Some(space)) == CGColorSpaceModel::RGB)
+    // Drawn in the picture's own RGB output space when integer CGBitmapContext
+    // accepts it; HDR (PQ/HLG), extended-range, input-only, or non-RGB spaces
+    // fall back to Display P3 (for wide gamut / HDR) or sRGB so valid iPhone
+    // HDR HEICs never fail `CGBitmapContextCreate`.
+    let orig_space = CGImage::color_space(Some(image));
+    let fallback_name = if orig_space
+        .as_deref()
+        .is_some_and(|s| s.is_wide_gamut_rgb() || s.uses_itur_2100_tf())
+    {
+        // SAFETY: `kCGColorSpaceDisplayP3` is a constant CoreGraphics defines.
+        unsafe { kCGColorSpaceDisplayP3 }
+    } else {
+        // SAFETY: `kCGColorSpaceSRGB` is a constant CoreGraphics defines.
+        unsafe { kCGColorSpaceSRGB }
+    };
+    let mut space = orig_space
+        .filter(|space| {
+            CGColorSpace::model(Some(space)) == CGColorSpaceModel::RGB
+                && space.supports_output()
+                && !space.uses_extended_range()
+                && !space.uses_itur_2100_tf()
+        })
+        .or_else(|| CGColorSpace::with_name(Some(fallback_name)))
         .or_else(|| {
-            // SAFETY: `kCGColorSpaceSRGB` is a constant CoreGraphics
-            // defines.
+            // SAFETY: `kCGColorSpaceSRGB` is a constant CoreGraphics defines.
             CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
         })
         .ok_or_else(|| Error::Unsupported("no RGB color space".to_owned()))?;
-    let space: &CGColorSpace = &space;
-    let icc_profile = CGColorSpace::icc_data(Some(space)).map(|data| data.to_vec());
 
     let (width_u32, height_u32) = (
         u32::try_from(width).map_err(|_| too_large())?,
@@ -80,18 +95,39 @@ pub(crate) fn decode(path: &Path, _codec: Codec) -> Result<Image, Error> {
     // SAFETY: `buffer` holds `height` rows of `row` bytes and outlives the
     // context, which is dropped before the buffer is read; the format is
     // one CoreGraphics supports for bitmap contexts.
-    let context = unsafe {
+    let mut context = unsafe {
         CGBitmapContextCreate(
             buffer.as_mut_ptr().cast(),
             width,
             height,
             8 * channel_bytes,
             row,
-            Some(space),
+            Some(&space),
             alpha_info.0 | byte_order.0,
         )
+    };
+    if context.is_none() {
+        // Retry once with sRGB if CoreGraphics refused the image's space.
+        // SAFETY: `kCGColorSpaceSRGB` is a constant CoreGraphics defines.
+        if let Some(srgb) = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })) {
+            space = srgb;
+            // SAFETY: same buffer invariants as above.
+            context = unsafe {
+                CGBitmapContextCreate(
+                    buffer.as_mut_ptr().cast(),
+                    width,
+                    height,
+                    8 * channel_bytes,
+                    row,
+                    Some(&space),
+                    alpha_info.0 | byte_order.0,
+                )
+            };
+        }
     }
-    .ok_or_else(|| Error::Unsupported("CoreGraphics refused the pixel format".to_owned()))?;
+    let context = context
+        .ok_or_else(|| Error::Unsupported("CoreGraphics refused the pixel format".to_owned()))?;
+    let icc_profile = CGColorSpace::icc_data(Some(&space)).map(|data| data.to_vec());
     let rect = CGRect::new(
         CGPoint::new(0.0, 0.0),
         CGSize::new(width as f64, height as f64),

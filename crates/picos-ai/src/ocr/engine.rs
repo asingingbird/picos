@@ -959,8 +959,12 @@ impl Run<'_> {
             },
         );
         let mut lines = region.lines.clone();
+        // Banded re-detection drops boxes within `height` of an inner seam
+        // across `overlap = SMALL_TEXT_BAND / 3`, so only lines shorter than
+        // `overlap / 3` are guaranteed clear of seams in at least one band.
+        let seam_safe_height = f64::from(SMALL_TEXT_BAND / 3) / 3.0;
         for (i, b) in det.lines.iter().enumerate() {
-            let inside = f64::from(b.height()) * det.sy < f64::from(SMALL_TEXT_BAND) / 3.0
+            let inside = f64::from(b.height()) * det.sy < seam_safe_height
                 && f64::from(b.left) * det.sx >= f64::from(region.x)
                 && f64::from(b.top) * det.sy >= f64::from(top)
                 && f64::from(b.right + 1) * det.sx <= f64::from(region.x + region.w)
@@ -1073,8 +1077,19 @@ impl Run<'_> {
                 top += band_height - overlap;
             }
             if any {
+                let seam_safe = f64::from(overlap) / 3.0;
                 for &i in &r.lines {
-                    replaced[i] = true;
+                    let b = &det.lines[i];
+                    let height = f64::from(b.height()) * det.sy;
+                    // In banded regions, preserve lines tall enough to hit the
+                    // seam dead zone (`3 * height > overlap`) unless they were
+                    // actually re-detected.
+                    if whole
+                        || height < seam_safe
+                        || found.iter().any(|f| centred_in(f, b, det.sx, det.sy))
+                    {
+                        replaced[i] = true;
+                    }
                 }
             }
         }

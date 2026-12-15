@@ -219,7 +219,11 @@ impl Watermark {
             _ => {}
         }
         match &self.mark {
-            Mark::Text { text, color, .. } => {
+            Mark::Text {
+                text, color, font, ..
+            } => {
+                const MAX_FONT: usize = 200;
+                let invalid_xml = |c: char| c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}');
                 if text.trim().is_empty() {
                     return Err(Error::InvalidEdit("the watermark's text is empty"));
                 }
@@ -228,10 +232,22 @@ impl Watermark {
                         "the watermark's text is over 500 characters",
                     ));
                 }
-                if text.chars().any(char::is_control) {
+                if text.chars().any(invalid_xml) {
                     return Err(Error::InvalidEdit(
                         "the watermark's text holds a line break or another control character",
                     ));
+                }
+                if let Some(font) = font {
+                    if font.chars().count() > MAX_FONT {
+                        return Err(Error::InvalidEdit("the watermark's font name is too long"));
+                    }
+                    if font.chars().any(|c| {
+                        invalid_xml(c) || matches!(c, '\'' | '"' | '\\' | ';' | ',' | '{' | '}')
+                    }) {
+                        return Err(Error::InvalidEdit(
+                            "the watermark's font name holds an unsupported character",
+                        ));
+                    }
                 }
                 rgb(color).map(drop)
             }
@@ -740,10 +756,18 @@ fn image_size((source_width, source_height): (u32, u32), width: f64) -> (f64, f6
     (width.round().max(1.0), height.round().max(1.0))
 }
 
-/// Escapes a font family name for an SVG single-quoted attribute string.
-fn escape_attr(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
+/// Escapes a CSS single-quoted font family string, then escapes XML attribute characters.
+fn escape_css_attr(value: &str) -> String {
+    let mut css = String::with_capacity(value.len());
     for c in value.chars() {
+        match c {
+            '\\' => css.push_str(r"\\"),
+            '\'' => css.push_str(r"\'"),
+            _ => css.push(c),
+        }
+    }
+    let mut out = String::with_capacity(css.len());
+    for c in css.chars() {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -778,7 +802,7 @@ fn text_svg(
         .map(str::trim)
         .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("Inter"));
     let family = match custom {
-        Some(name) => format!("'{}', '{inter}', {FALLBACKS}", escape_attr(name)),
+        Some(name) => format!("'{}', '{inter}', {FALLBACKS}", escape_css_attr(name)),
         None => format!("'{inter}', {FALLBACKS}"),
     };
     let style = if italic {
@@ -795,10 +819,9 @@ fn text_svg(
         ""
     };
     let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">"#);
-    let mut filter = "";
     if let Some((under, region)) = shadow {
         svg.push_str(&format!(
-            r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{}" y="{}" width="{}" height="{}" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="{}" stdDeviation="{}" flood-color="{under}" flood-opacity="{SHADOW_OPACITY}"/></filter>"#,
+            r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{}" y="{}" width="{}" height="{}" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="{}" stdDeviation="{}" flood-color="{under}" flood-opacity="{SHADOW_OPACITY}"/></filter><g filter="url(#shadow)">"#,
             region.left(),
             region.top(),
             region.width(),
@@ -806,10 +829,11 @@ fn text_svg(
             SHADOW_DROP * TEXT_SIZE,
             SHADOW_BLUR * TEXT_SIZE,
         ));
-        filter = r#" filter="url(#shadow)""#;
     }
+    // Wrap `<text transform="skewX(-11)">` inside `<g filter="url(#shadow)">`
+    // so `feDropShadow` runs in post-skew coordinates matching `region`.
     svg.push_str(&format!(
-        r#"<text x="0" y="0" xml:space="preserve" font-family="{family}" font-weight="{weight}"{style} font-size="{TEXT_SIZE}" fill="{color}"{transform}{filter}>"#
+        r#"<text x="0" y="0" xml:space="preserve" font-family="{family}" font-weight="{weight}"{style} font-size="{TEXT_SIZE}" fill="{color}"{transform}>"#
     ));
     for c in text.chars() {
         match c {
@@ -819,7 +843,11 @@ fn text_svg(
             _ => svg.push(c),
         }
     }
-    svg.push_str("</text></svg>");
+    svg.push_str("</text>");
+    if shadow.is_some() {
+        svg.push_str("</g>");
+    }
+    svg.push_str("</svg>");
     svg
 }
 
@@ -1682,5 +1710,40 @@ mod tests {
             img.width(),
             img.height()
         );
+    }
+
+    #[test]
+    fn watermark_validates_font_and_wraps_shadowed_synthetic_italic_in_group() {
+        for bad_font in [
+            "Inter', 'Evil",
+            r"Inter\",
+            "Inter;font-size:99",
+            "Inter\u{FFFE}",
+            &"A".repeat(201),
+        ] {
+            let mut mark = watermark(text("Hello", "#ffffff"), Placement::Center, 200);
+            if let Mark::Text { font, .. } = &mut mark.mark {
+                *font = Some(bad_font.to_owned());
+            }
+            assert!(mark.validate().is_err(), "accepted bad font {bad_font:?}");
+        }
+        assert!(
+            watermark(text("Bad\u{FFFF}", "#ffffff"), Placement::Center, 200)
+                .validate()
+                .is_err()
+        );
+
+        let region = Rect::from_ltrb(-10.0, -50.0, 200.0, 20.0).unwrap();
+        let svg = text_svg(
+            "Top",
+            Weight::Regular,
+            "#ffffff",
+            None,
+            true,
+            Some(("#000000", region)),
+        );
+        assert!(svg.contains(r#"<g filter="url(#shadow)"><text "#), "{svg}");
+        assert!(svg.contains(r#"transform="skewX(-11)""#), "{svg}");
+        assert!(svg.contains("</text></g></svg>"), "{svg}");
     }
 }

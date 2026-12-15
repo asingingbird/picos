@@ -414,22 +414,39 @@ fn skew_missing_italics(svg: &str) -> String {
             return out;
         };
         let tag = &after[..=end];
-        if tag.contains(r#"font-style="italic""#) && !tag.contains("transform=") {
-            let primary = attr_value(tag, "font-family")
+        if attr_value(tag, "font-style") == Some("italic") && attr_value(tag, "transform").is_none()
+        {
+            let decoded_family = attr_value(tag, "font-family").map(unescape_xml_attr);
+            let primary = decoded_family
+                .as_deref()
                 .and_then(|list| list.split(',').next())
                 .map(|part| part.trim().trim_matches('\'').trim_matches('"'))
                 .unwrap_or(INTER_FAMILY);
             if !family_has_italic(primary) {
-                let x = attr_value(tag, "x").unwrap_or("0");
-                let y = attr_value(tag, "y").unwrap_or("0");
-                let skew = if x == "0" && y == "0" {
+                let x = attr_value(tag, "x")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0);
+                let y = attr_value(tag, "y")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0);
+                let skew = if x == 0.0 && y == 0.0 {
                     r#" transform="skewX(-11)""#.to_owned()
                 } else {
-                    format!(r#" transform="translate({x} {y}) skewX(-11) translate(-{x} -{y})""#)
+                    let nx = if x == 0.0 { 0.0 } else { -x };
+                    let ny = if y == 0.0 { 0.0 } else { -y };
+                    format!(r#" transform="translate({x} {y}) skewX(-11) translate({nx} {ny})""#)
                 };
-                out.push_str(&tag[..end]);
-                out.push_str(&skew);
-                out.push('>');
+                if tag[..end].ends_with('/') {
+                    out.push_str(&tag[..end - 1]);
+                    out.push_str(&skew);
+                    out.push_str("/>");
+                } else {
+                    out.push_str(&tag[..end]);
+                    out.push_str(&skew);
+                    out.push('>');
+                }
                 rest = &after[end + 1..];
                 continue;
             }
@@ -441,11 +458,71 @@ fn skew_missing_italics(svg: &str) -> String {
     out
 }
 
+/// Finds an XML attribute `name="..."` preceded by ASCII whitespace so `y=`
+/// never matches inside `font-family=`.
 fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let needle = format!(r#"{name}=""#);
-    let start = tag.find(&needle)? + needle.len();
-    let end = tag[start..].find('"')?;
-    Some(&tag[start..start + end])
+    let mut offset = 0;
+    while let Some(pos) = tag[offset..].find(&needle) {
+        let abs = offset + pos;
+        let preceded_by_ws = abs > 0 && tag.as_bytes()[abs - 1].is_ascii_whitespace();
+        let value_start = abs + needle.len();
+        if preceded_by_ws {
+            let end = tag[value_start..].find('"')?;
+            return Some(&tag[value_start..value_start + end]);
+        }
+        offset = value_start;
+    }
+    None
+}
+
+/// Decodes standard XML character entities in an attribute value so
+/// `font-family="&#39;Georgia&#39;, ..."` resolves to `'Georgia', ...`.
+fn unescape_xml_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ if entity.starts_with('#') => {
+                let code = if let Some(hex) = entity
+                    .strip_prefix("#x")
+                    .or_else(|| entity.strip_prefix("#X"))
+                {
+                    u32::from_str_radix(hex, 16).ok()
+                } else {
+                    entity[1..].parse::<u32>().ok()
+                };
+                if let Some(ch) = code.and_then(char::from_u32) {
+                    out.push(ch);
+                } else {
+                    out.push('&');
+                    out.push_str(entity);
+                    out.push(';');
+                }
+            }
+            _ => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Parses `svg` as [`render`] does, its text laid out with the fonts
@@ -1819,6 +1896,36 @@ mod tests {
             assert!(parse(&document, None).unwrap().root().children().is_empty());
             let drawn = render(white(4, 4), &[], &document).unwrap();
             assert_eq!(drawn, white(4, 4), "{href}");
+        }
+    }
+
+    #[test]
+    fn skew_missing_italics_decodes_entities_handles_negative_coords_and_self_closing() {
+        // Negative coordinates must negate cleanly (no `--10`) and `y=` must not match `font-family=`.
+        let neg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text font-family="&#39;Inter&#39;, sans-serif" x="-10" y="-20" font-style="italic">Hi</text></svg>"#;
+        let rewritten = skew_missing_italics(neg);
+        assert!(
+            rewritten.contains(r#"transform="translate(-10 -20) skewX(-11) translate(10 20)""#),
+            "{rewritten}"
+        );
+        assert!(parse_with_fonts(&rewritten).is_ok());
+
+        // Self-closing `<text .../>` stays valid XML.
+        let self_closing = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text font-family="Inter" x="5" y="10" font-style="italic"/></svg>"#;
+        let rewritten_sc = skew_missing_italics(self_closing);
+        assert!(rewritten_sc.ends_with("/></svg>"), "{rewritten_sc}");
+        assert!(parse_with_fonts(&rewritten_sc).is_ok());
+
+        // Entity-encoded real italic font (if installed on the host) is NOT double-skewed.
+        if let Some(real_italic) = font_families().into_iter().find(|f| family_has_italic(f)) {
+            let escaped = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text font-family="&#39;{real_italic}&#39;, Inter" x="10" y="20" font-style="italic">Hi</text></svg>"#
+            );
+            let out = skew_missing_italics(&escaped);
+            assert!(
+                !out.contains("skewX(-11)"),
+                "double-skewed {real_italic}: {out}"
+            );
         }
     }
 }

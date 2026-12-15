@@ -185,6 +185,12 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
     let format = image.pixel_format();
     let metadata = &image.image_header().metadata;
     let deep = metadata.bit_depth.bits_per_sample() > 8;
+    let associated_alpha = format.has_alpha()
+        && metadata
+            .ec_info
+            .iter()
+            .find_map(|ec| ec.alpha_associated())
+            .unwrap_or(false);
 
     let render = image.render_frame(0).map_err(jxl_error)?;
     let mut stream = render.stream();
@@ -198,7 +204,13 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
             .try_reserve_exact(samples)
             .map_err(|_| decoding("the image is too large"))?;
         pixels.resize(samples, 0u16);
-        write(&mut stream, wide.as_ref(), &mut pixels)?;
+        write(
+            &mut stream,
+            wide.as_ref(),
+            associated_alpha,
+            channels,
+            &mut pixels,
+        )?;
         match format {
             PixelFormat::Gray => {
                 DynamicImage::ImageLuma16(buffer::<Luma<u16>>(width, height, pixels)?)
@@ -220,7 +232,13 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
             .try_reserve_exact(samples)
             .map_err(|_| decoding("the image is too large"))?;
         pixels.resize(samples, 0u8);
-        write(&mut stream, wide.as_ref(), &mut pixels)?;
+        write(
+            &mut stream,
+            wide.as_ref(),
+            associated_alpha,
+            channels,
+            &mut pixels,
+        )?;
         match format {
             PixelFormat::Gray => {
                 DynamicImage::ImageLuma8(buffer::<Luma<u8>>(width, height, pixels)?)
@@ -348,11 +366,19 @@ impl WideGamut {
     /// Writes the pixels `stream` renders into `pixels`, converted. The
     /// floating-point samples are streamed a band at a time, which keeps
     /// their copy small, and each band is converted on every core.
-    fn write<S: Sample>(&self, stream: &mut ImageStream<'_>, pixels: &mut [S]) -> Result<()> {
+    fn write<S: Sample>(
+        &self,
+        stream: &mut ImageStream<'_>,
+        associated_alpha: bool,
+        pixels: &mut [S],
+    ) -> Result<()> {
         let mut band = vec![0f32; BAND.min(pixels.len())];
         for pixels in pixels.chunks_mut(BAND) {
             let band = &mut band[..pixels.len()];
             stream.write_to_buffer(band);
+            if associated_alpha {
+                unpremultiply_f32_rgba(band);
+            }
             band.par_chunks(TASK)
                 .zip(pixels.par_chunks_mut(TASK))
                 .try_for_each_init(
@@ -372,16 +398,54 @@ impl WideGamut {
     }
 }
 
+/// Unpremultiplies associated linear-light RGBA floats before `moxcms`
+/// applies nonlinear transfer functions.
+fn unpremultiply_f32_rgba(buf: &mut [f32]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a > 0.0 && a < 1.0 {
+            let inv = 1.0 / a;
+            px[0] *= inv;
+            px[1] *= inv;
+            px[2] *= inv;
+        } else if a <= 0.0 {
+            px[0] = 0.0;
+            px[1] = 0.0;
+            px[2] = 0.0;
+        }
+    }
+}
+
 /// A sample type of decoded pixels.
 trait Sample: FrameBufferSample + Send {
     /// `value`, from 0 to 1, rounded to the nearest sample as `jxl-oxide`
     /// rounds its own.
     fn quantize(value: f32) -> Self;
+
+    /// Converts premultiplied (associated) alpha pixels in `pixels` to
+    /// straight alpha in place.
+    fn unpremultiply(pixels: &mut [Self], channels: usize);
 }
 
 impl Sample for u8 {
     fn quantize(value: f32) -> Self {
         (value * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    }
+
+    fn unpremultiply(pixels: &mut [Self], channels: usize) {
+        if channels < 2 {
+            return;
+        }
+        for px in pixels.chunks_exact_mut(channels) {
+            let a = u32::from(px[channels - 1]);
+            if a == 0 {
+                px[..channels - 1].fill(0);
+            } else if a < 255 {
+                for c in &mut px[..channels - 1] {
+                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
     }
 }
 
@@ -389,19 +453,40 @@ impl Sample for u16 {
     fn quantize(value: f32) -> Self {
         (value * 65535.0 + 0.5).clamp(0.0, 65535.0) as u16
     }
+
+    fn unpremultiply(pixels: &mut [Self], channels: usize) {
+        if channels < 2 {
+            return;
+        }
+        for px in pixels.chunks_exact_mut(channels) {
+            let a = u32::from(px[channels - 1]);
+            if a == 0 {
+                px[..channels - 1].fill(0);
+            } else if a < 65535 {
+                for c in &mut px[..channels - 1] {
+                    *c = ((u32::from(*c) * 65535 + a / 2) / a).min(65535) as u16;
+                }
+            }
+        }
+    }
 }
 
 /// Writes the pixels `stream` renders into `pixels`, converted by `wide`
-/// when it is set.
+/// when it is set, unpremultiplying associated alpha into straight alpha.
 fn write<S: Sample>(
     stream: &mut ImageStream<'_>,
     wide: Option<&WideGamut>,
+    associated_alpha: bool,
+    channels: usize,
     pixels: &mut [S],
 ) -> Result<()> {
     match wide {
-        Some(wide) => wide.write(stream, pixels),
+        Some(wide) => wide.write(stream, associated_alpha, pixels),
         None => {
             stream.write_to_buffer(pixels);
+            if associated_alpha {
+                S::unpremultiply(pixels, channels);
+            }
             Ok(())
         }
     }
@@ -744,5 +829,19 @@ pub(crate) mod tests {
                 let _ = decode(flipped.as_slice());
             }
         }
+    }
+
+    #[test]
+    fn unpremultiply_restores_straight_alpha() {
+        let mut floats = [0.5f32, 0.25, 0.0, 0.5, 0.2, 0.3, 0.4, 0.0];
+        unpremultiply_f32_rgba(&mut floats);
+        assert!((floats[0] - 1.0).abs() < 1e-6);
+        assert!((floats[1] - 0.5).abs() < 1e-6);
+        assert_eq!(floats[4..8], [0.0, 0.0, 0.0, 0.0]);
+
+        let mut bytes = [64u8, 128, 0, 128, 10, 20, 30, 0];
+        u8::unpremultiply(&mut bytes, 4);
+        assert_eq!(bytes[0..4], [128, 255, 0, 128]);
+        assert_eq!(bytes[4..8], [0, 0, 0, 0]);
     }
 }

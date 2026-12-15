@@ -810,7 +810,7 @@ impl Drawing {
         }
         let data = payload(content)?;
         let mut drawing = match logo {
-            Some(logo) => Self::readable_with_logo(&data, logo.area)?,
+            Some(logo) => Self::readable_with_logo(&data, logo)?,
             None => Self::plain(symbol(data.as_bytes(), options.ecc.level(), 1)?, None),
         };
         if let (Some(logo), Some(square)) = (logo, drawing.square) {
@@ -825,15 +825,16 @@ impl Drawing {
         })
     }
 
-    /// `code` black on white, with the standard's quiet zone, at 2 pixels a
-    /// module: plenty for rxing to read it back.
+    /// `code` black on white, with the standard's quiet zone, at 4 pixels a
+    /// module: crisp enough for rxing to detect alignment patterns and logo
+    /// contrast accurately during read-back.
     fn plain(code: QrCode, square: Option<Square>) -> Self {
         Self {
             // At most 177.
             modules: code.width() as u32,
             code,
             quiet_zone: 4,
-            module: 2,
+            module: 4,
             dark: [0; 3],
             light: Some([u8::MAX; 3]),
             square,
@@ -842,18 +843,18 @@ impl Drawing {
     }
 
     /// The smallest code for `data` at level H that rxing still reads with
-    /// a logo's square of `area` in the middle. The square can hide more of
-    /// a code than level H restores, depending on how the version spreads
-    /// codewords over its error-correction blocks, so codes are read back
-    /// version by version. The logo's picture is left out: it only covers
-    /// modules the square already hides.
-    fn readable_with_logo(data: &str, area: f64) -> Result<Self> {
+    /// the actual fitted `logo` composited in the middle. Testing the real
+    /// logo pixels (and decoding without `PureBarcode`) ensures dark logos
+    /// that flip light modules or obscure alignment patterns are caught and
+    /// bumped to a readable version.
+    fn readable_with_logo(data: &str, logo: Logo<'_>) -> Result<Self> {
         let mut first = 1;
         while first <= 40 {
             let code = symbol(data.as_bytes(), EcLevel::H, first)?;
             let (Version::Normal(version) | Version::Micro(version)) = code.version();
-            let square = Square::new(area, code.width() as u32);
-            let drawing = Self::plain(code, Some(square));
+            let square = Square::new(logo.area, code.width() as u32);
+            let mut drawing = Self::plain(code, Some(square));
+            drawing.picture = Some(square.fit(logo.image, drawing.module)?);
             if drawing.reads_back(data) {
                 return Ok(drawing);
             }
@@ -864,15 +865,29 @@ impl Drawing {
         ))
     }
 
-    /// Whether rxing reads `data` back from the drawing's modules.
+    /// Whether rxing reads `data` back from the drawing with its logo pixels
+    /// composited, using full detector/alignment-pattern decoding.
     fn reads_back(&self, data: &str) -> bool {
         let width = self.span() * self.module;
-        let mut hints = DecodeHints {
-            PureBarcode: Some(true),
-            ..DecodeHints::default()
-        };
+        let mut luma = self.raster(&[0], &[u8::MAX]);
+        if let (Some(square), Some(picture)) = (self.square, &self.picture) {
+            let (first, side) = square.picture_box();
+            let start = (self.quiet_zone + first) * self.module;
+            let room = side * self.module;
+            let left = start + (room - picture.width()) / 2;
+            let top = start + (room - picture.height()) / 2;
+            for (x, y, &Rgba([r, g, b, a])) in picture.enumerate_pixels() {
+                let alpha = u32::from(a);
+                let over_white = |c: u8| (u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255;
+                let lum =
+                    (77 * over_white(r) + 150 * over_white(g) + 29 * over_white(b) + 128) >> 8;
+                let at = (top + y) as usize * width as usize + (left + x) as usize;
+                luma[at] = lum as u8;
+            }
+        }
+        let mut hints = DecodeHints::default();
         rxing::helpers::detect_in_luma_with_hints(
-            self.raster(&[0], &[u8::MAX]),
+            luma,
             width,
             width,
             Some(BarcodeFormat::QR_CODE),
@@ -1684,5 +1699,31 @@ mod tests {
         });
         assert!(decode(&DynamicImage::ImageRgb8(image)).is_empty());
         assert!(decode(&DynamicImage::new_rgb8(0, 0)).is_empty());
+    }
+
+    #[test]
+    fn dark_logo_qr_code_still_reads_back() {
+        let dark_logo =
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255])));
+        let content = Content::Url {
+            url: "https://example.com/dark-logo-test".to_owned(),
+        };
+        let options = EncodeOptions {
+            module: 6,
+            ..EncodeOptions::default()
+        };
+        let encoded = encode_png(
+            &content,
+            &options,
+            Some(Logo {
+                image: &dark_logo,
+                area: 0.16,
+            }),
+        )
+        .unwrap();
+        let image = image::load_from_memory(&encoded.data).unwrap();
+        let found = decode(&image);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].content, content);
     }
 }
