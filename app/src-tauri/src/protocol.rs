@@ -27,6 +27,9 @@
 //! rendition encoding. Raw RGBA responses report their size in
 //! `X-Picos-Width` and `X-Picos-Height`.
 
+use std::fs::File;
+use std::io::Read;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
@@ -38,14 +41,19 @@ use tauri::http::{Request, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::edits::Edits;
+use crate::pin::{PIN, Pins};
 use crate::registry::{Entry, Registry};
 use crate::thumbnails::Thumbnails;
 use crate::tiles::TileCache;
+use crate::window::MAIN;
 
 pub const SCHEME: &str = "picos";
 
 /// Memory for cached display renditions.
 const CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
+/// Maximum original file size served directly over `picos://`.
+const MAX_ORIGINAL_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Largest display rendition side accepted, in device pixels.
 const MAX_DISPLAY_SIDE: u32 = 16_384;
@@ -54,24 +62,37 @@ const WIDTH_HEADER: HeaderName = HeaderName::from_static("x-picos-width");
 const HEIGHT_HEADER: HeaderName = HeaderName::from_static("x-picos-height");
 
 /// Entry point registered with Tauri. Work runs on the blocking pool so
-/// decoding never stalls the webview's request thread.
+/// decoding never stalls the webview's request thread, and panics are caught
+/// so `responder` is always fulfilled (DESIGN.md §8.2).
 pub fn handle<R: Runtime>(
     context: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
     let app = context.app_handle().clone();
+    let webview_label = context.webview_label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        let response = serve(&app, request.uri()).unwrap_or_else(ProtocolError::into_response);
+        let response = catch_unwind(AssertUnwindSafe(|| {
+            serve(&app, &webview_label, request.uri()).unwrap_or_else(ProtocolError::into_response)
+        }))
+        .unwrap_or_else(|_| ProtocolError::Internal.into_response());
         responder.respond(response);
     });
 }
 
-fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Result<Response<Vec<u8>>, ProtocolError> {
+fn serve<R: Runtime>(
+    app: &AppHandle<R>,
+    webview_label: &str,
+    uri: &Uri,
+) -> Result<Response<Vec<u8>>, ProtocolError> {
     if let Some(id) = thumb_id(uri) {
+        if webview_label != MAIN {
+            return Err(ProtocolError::Forbidden);
+        }
         return thumbnail(app, id?);
     }
     let route = Route::parse(uri)?;
+    authorize_image(app, webview_label, route.id)?;
     let entry = app
         .state::<Registry>()
         .get(route.id)
@@ -166,13 +187,55 @@ fn display_serves_original(
     encoding.is_none() && entry.shows_original() && (fits || info.animated)
 }
 
+/// Only the main window may read arbitrary registered images; a pin window may
+/// read only the single image it was created to display; capture overlays and
+/// unknown webviews may read none (DESIGN.md §8.2).
+fn authorize_image<R: Runtime>(
+    app: &AppHandle<R>,
+    webview_label: &str,
+    image_id: u64,
+) -> Result<(), ProtocolError> {
+    if webview_label == MAIN {
+        return Ok(());
+    }
+    if webview_label.starts_with(PIN)
+        && app.state::<Pins>().image_for(webview_label) == Some(image_id)
+    {
+        return Ok(());
+    }
+    Err(ProtocolError::Forbidden)
+}
+
 fn original(entry: &Entry) -> Result<Response<Vec<u8>>, ProtocolError> {
-    let bytes = std::fs::read(&entry.path).map_err(picos_core::Error::from)?;
+    let bytes = read_bounded_file(&entry.path, MAX_ORIGINAL_BYTES)?;
     Ok(response(
         StatusCode::OK,
         entry.info.format.mime_type(),
         bytes,
     ))
+}
+
+fn read_bounded_file(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ProtocolError> {
+    let file = File::open(path).map_err(picos_core::Error::from)?;
+    let meta = file.metadata().map_err(picos_core::Error::from)?;
+    if !meta.is_file() {
+        return Err(ProtocolError::BadRequest("not a regular file"));
+    }
+    if meta.len() > limit {
+        return Err(ProtocolError::PayloadTooLarge);
+    }
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(meta.len().min(limit)).unwrap_or(0);
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| ProtocolError::PayloadTooLarge)?;
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(picos_core::Error::from)?;
+    if bytes.len() as u64 > limit {
+        return Err(ProtocolError::PayloadTooLarge);
+    }
+    Ok(bytes)
 }
 
 fn rendition(encoded: Encoded) -> Response<Vec<u8>> {
@@ -298,10 +361,16 @@ fn tile_number(value: Option<&str>) -> Result<u32, ProtocolError> {
 
 #[derive(Debug, thiserror::Error)]
 enum ProtocolError {
+    #[error("forbidden")]
+    Forbidden,
     #[error("not found")]
     NotFound,
     #[error("bad request: {0}")]
     BadRequest(&'static str),
+    #[error("file too large")]
+    PayloadTooLarge,
+    #[error("internal protocol error")]
+    Internal,
     #[error(transparent)]
     Failed(#[from] picos_core::Error),
 }
@@ -309,8 +378,11 @@ enum ProtocolError {
 impl ProtocolError {
     fn into_response(self) -> Response<Vec<u8>> {
         let status = match &self {
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Failed(picos_core::Error::UnsupportedFormat) => {
                 StatusCode::UNSUPPORTED_MEDIA_TYPE
             }
@@ -591,5 +663,18 @@ mod tests {
         cache.insert(key(1), encoded(11));
         assert!(cache.get(&key(1)).is_none());
         assert_eq!(cache.lock().bytes, 0);
+    }
+
+    #[test]
+    fn read_bounded_file_rejects_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.bin");
+        std::fs::write(&path, [0u8; 64]).unwrap();
+        assert_eq!(read_bounded_file(&path, 64).unwrap().len(), 64);
+        assert!(matches!(
+            read_bounded_file(&path, 63),
+            Err(ProtocolError::PayloadTooLarge)
+        ));
+        assert!(read_bounded_file(dir.path(), 64).is_err());
     }
 }

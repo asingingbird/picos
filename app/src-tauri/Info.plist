@@ -14,6 +14,9 @@
 	<dict>
 		<key>MallocLargeCache</key>
 		<string>0</string>
+		<!-- Microsoft's ONNX Runtime builds send telemetry unless disabled (§8.3). -->
+		<key>ORT_DISABLE_TELEMETRY</key>
+		<string>1</string>
 	</dict>
 </dict>
 </plist>

@@ -27,10 +27,23 @@ pub(crate) struct Header {
     pub alpha: bool,
 }
 
-/// Reads a whole file; AVIF is parsed from memory.
-pub(crate) fn read_all(mut reader: impl Read) -> io::Result<Vec<u8>> {
+/// Maximum AVIF input file size read into memory (256 MiB).
+const MAX_AVIF_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum decoded pixel buffer budget (512 MiB, matching `image::Limits::default()`).
+const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Reads an AVIF file into memory, refusing files over [`MAX_AVIF_FILE_BYTES`].
+pub(crate) fn read_all(reader: impl Read) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    reader.read_to_end(&mut data)?;
+    reader
+        .take(MAX_AVIF_FILE_BYTES + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_AVIF_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIF file exceeds maximum supported size",
+        ));
+    }
     Ok(data)
 }
 
@@ -42,6 +55,7 @@ pub(crate) fn read_header(data: &[u8]) -> Result<Header> {
     let properties = Properties::of_primary_item(data);
     let (width, height) = properties
         .size
+        .filter(|&(w, h)| w > 0 && h > 0)
         .unwrap_or((av1.max_frame_width.get(), av1.max_frame_height.get()));
     Ok(Header {
         width,
@@ -53,8 +67,56 @@ pub(crate) fn read_header(data: &[u8]) -> Result<Header> {
     })
 }
 
+/// Rejects an AVIF frame whose decoded RGBA/RGB/Gray pixel buffer would exceed
+/// [`MAX_DECODE_BYTES`].
+fn check_decode_budget(
+    width: u32,
+    height: u32,
+    bit_depth: u8,
+    monochrome: bool,
+    alpha: bool,
+) -> Result<()> {
+    let channels = (if monochrome { 1u64 } else { 3u64 }) + u64::from(alpha);
+    let bytes_per_sample = if bit_depth > 8 { 2u64 } else { 1u64 };
+    let total = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|px| px.checked_mul(channels))
+        .and_then(|s| s.checked_mul(bytes_per_sample));
+    if total.is_none_or(|bytes| bytes > MAX_DECODE_BYTES) {
+        return Err(decoding("the image is too large"));
+    }
+    Ok(())
+}
+
 /// Decodes the AVIF file `data` with its rotation and mirroring applied.
 pub(crate) fn decode(data: &[u8]) -> Result<DynamicImage> {
+    // Parse container and AV1 sequence headers first and enforce the decode
+    // memory cap before handing the bitstream to `rav1d` (whose
+    // `frame_size_limit` defaults to 0 / unlimited).
+    let avif = avif_parse::read_avif(&mut &data[..]).map_err(parse_error)?;
+    let av1 = avif.primary_item_metadata().map_err(parse_error)?;
+    let has_alpha = avif.alpha_item.is_some();
+    check_decode_budget(
+        av1.max_frame_width.get(),
+        av1.max_frame_height.get(),
+        av1.bit_depth,
+        av1.monochrome,
+        has_alpha,
+    )?;
+    if let Ok(Some(alpha_meta)) = avif.alpha_item_metadata() {
+        check_decode_budget(
+            alpha_meta.max_frame_width.get(),
+            alpha_meta.max_frame_height.get(),
+            alpha_meta.bit_depth,
+            true,
+            false,
+        )?;
+    }
+    let properties = Properties::of_primary_item(data);
+    if let Some((w, h)) = properties.size.filter(|&(w, h)| w > 0 && h > 0) {
+        check_decode_budget(w, h, av1.bit_depth, av1.monochrome, has_alpha)?;
+    }
+
     let decoded = avif_decode::Decoder::from_avif(data)
         .and_then(avif_decode::Decoder::to_image)
         .map_err(decode_error)?;
@@ -66,7 +128,7 @@ pub(crate) fn decode(data: &[u8]) -> Result<DynamicImage> {
         Image::Gray8(image) => DynamicImage::ImageLuma8(buffer(image.into_contiguous_buf())?),
         Image::Gray16(image) => DynamicImage::ImageLuma16(buffer(image.into_contiguous_buf())?),
     };
-    image.apply_orientation(Properties::of_primary_item(data).orientation);
+    image.apply_orientation(properties.orientation);
     Ok(image)
 }
 

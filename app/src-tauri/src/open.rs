@@ -5,6 +5,7 @@
 //! Requests wait here until the UI takes them, so a request that arrives
 //! while the window is still loading is not lost.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -35,19 +36,25 @@ impl PendingOpen {
 /// The first path among `args` (program name already removed). Flags such
 /// as macOS's `-psn_…` are skipped, `file://` URLs become paths, and
 /// relative paths are resolved against `cwd`, the caller's directory.
-pub fn path_from_args<I>(args: I, cwd: &Path) -> Option<PathBuf>
+pub fn path_from_args<I, S>(args: I, cwd: &Path) -> Option<PathBuf>
 where
-    I: IntoIterator<Item = String>,
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
 {
-    args.into_iter()
-        .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
-        .find_map(|arg| {
-            if arg.starts_with("file://") {
-                Url::parse(&arg).ok()?.to_file_path().ok()
-            } else {
-                Some(cwd.join(arg))
+    args.into_iter().map(Into::into).find_map(|arg| {
+        if arg.is_empty() {
+            return None;
+        }
+        if let Some(text) = arg.to_str() {
+            if text.starts_with('-') {
+                return None;
             }
-        })
+            if text.starts_with("file://") {
+                return Url::parse(text).ok()?.to_file_path().ok();
+            }
+        }
+        Some(cwd.join(PathBuf::from(arg)))
+    })
 }
 
 /// Handles a second launch: queue its file and bring the window forward.
@@ -97,7 +104,7 @@ mod tests {
             Some(cwd.join("a.jpg"))
         );
         assert_eq!(path_from_args(args(&["--verbose"]), cwd), None);
-        assert_eq!(path_from_args(Vec::new(), cwd), None);
+        assert_eq!(path_from_args(Vec::<String>::new(), cwd), None);
     }
 
     #[test]

@@ -97,6 +97,11 @@ impl Pins {
             click_through: inner.open.values().filter(|pin| pin.click_through).count(),
         }
     }
+
+    /// The registry image ID shown by pin window `label`, if that pin is open.
+    pub(crate) fn image_for(&self, label: &str) -> Option<u64> {
+        self.lock().open.get(label).map(|pin| pin.image)
+    }
 }
 
 /// Pins the image `id` as it shows (its edits applied), at one screen pixel
@@ -167,11 +172,8 @@ pub async fn pin_image<R: Runtime>(
         Some(dir) => builder.data_directory(dir.clone()),
         None => builder,
     };
-    let window = builder.build()?;
-    window.set_size(size)?;
-    if let Some(position) = position {
-        window.set_position(position)?;
-    }
+    // Insert the pin record BEFORE building the webview so an early `pin_info`
+    // call during mount never races ahead of state insertion (#38).
     pins.lock().open.insert(
         label.clone(),
         Pin {
@@ -182,6 +184,24 @@ pub async fn pin_image<R: Runtime>(
             click_through: false,
         },
     );
+    let setup = (|| -> tauri::Result<WebviewWindow<R>> {
+        let window = builder.build()?;
+        window.set_size(size)?;
+        if let Some(position) = position {
+            window.set_position(position)?;
+        }
+        Ok(window)
+    })();
+    let window = match setup {
+        Ok(window) => window,
+        Err(error) => {
+            pins.lock().open.remove(&label);
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.destroy();
+            }
+            return Err(error.into());
+        }
+    };
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
@@ -218,7 +238,14 @@ pub fn pin_info<R: Runtime>(
 
 /// Shows the pin window calling it once its image is on screen.
 #[tauri::command]
-pub fn show_pin<R: Runtime>(window: WebviewWindow<R>) -> Result<(), CommandError> {
+pub fn show_pin<R: Runtime>(
+    window: WebviewWindow<R>,
+    pins: State<'_, Pins>,
+) -> Result<(), CommandError> {
+    let label = window.label();
+    if !label.starts_with(PIN) || !pins.lock().open.contains_key(label) {
+        return Err(CommandError::NoPin);
+    }
     window.show()?;
     window.set_focus()?;
     Ok(())
@@ -233,8 +260,12 @@ pub fn set_pin_click_through<R: Runtime>(
     window: WebviewWindow<R>,
     pins: State<'_, Pins>,
 ) -> Result<(), CommandError> {
+    let label = window.label();
+    if !label.starts_with(PIN) || !pins.lock().open.contains_key(label) {
+        return Err(CommandError::NoPin);
+    }
     window.set_ignore_cursor_events(on)?;
-    if let Some(pin) = pins.lock().open.get_mut(window.label()) {
+    if let Some(pin) = pins.lock().open.get_mut(label) {
         pin.click_through = on;
     }
     changed(&app);

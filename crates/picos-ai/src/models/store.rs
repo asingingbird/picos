@@ -96,11 +96,17 @@ impl Store {
         if is_verified(&dir, files) {
             return Ok(Status::Installed { total });
         }
-        let bytes = files.iter().map(|file| bytes_on_disk(&dir, file)).sum();
+        let bytes: u64 = files.iter().map(|file| bytes_on_disk(&dir, file)).sum();
         Ok(if bytes == 0 {
             Status::Missing { total }
         } else {
-            Status::Partial { bytes, total }
+            // Without `.verified`, the artifact is not installed even if its
+            // unverified files/parts sum to `total`; keep `bytes < total` so
+            // callers never mistake an unverified state for `Installed`.
+            Status::Partial {
+                bytes: bytes.min(total.saturating_sub(1)),
+                total,
+            }
         })
     }
 
@@ -121,6 +127,49 @@ impl Store {
     pub fn delete(&self, id: &str) -> Result<(), ModelError> {
         let artifact = self.catalog.get(id)?;
         let _busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        self.delete_artifact_locked(artifact)
+    }
+
+    /// Deletes every artifact in `ids`, and then — while still holding the
+    /// exclusive store lock — removes `runtime_id` (or writes `remove_marker`
+    /// when `runtime_loaded`) if no other non-runtime artifact remains on disk.
+    pub fn delete_and_release_runtime(
+        &self,
+        ids: &[&str],
+        runtime_id: &str,
+        runtime_loaded: bool,
+        remove_marker: &Path,
+    ) -> Result<(), ModelError> {
+        let artifacts: Vec<&Artifact> = ids
+            .iter()
+            .map(|id| self.catalog.get(id))
+            .collect::<Result<_, _>>()?;
+        let runtime = self.catalog.get(runtime_id)?;
+        let _busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        for artifact in artifacts {
+            self.delete_artifact_locked(artifact)?;
+        }
+        let used = self
+            .catalog
+            .artifacts()
+            .iter()
+            .filter(|artifact| artifact.id != runtime_id)
+            .any(|artifact| {
+                self.status(&artifact.id)
+                    .is_ok_and(|status| !matches!(status, Status::Missing { .. }))
+            });
+        if !used {
+            if runtime_loaded {
+                fs::create_dir_all(&self.root)?;
+                fs::write(remove_marker, b"")?;
+            } else {
+                self.delete_artifact_locked(runtime)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_artifact_locked(&self, artifact: &Artifact) -> Result<(), ModelError> {
         let mut dir = self.root.clone();
         dir.extend(artifact.id.split('/'));
         match fs::remove_dir_all(&dir) {
@@ -159,7 +208,24 @@ impl Store {
         progress: impl Fn(Progress),
         cancel: &AtomicBool,
     ) -> Result<DownloadReport, ModelError> {
+        self.download_with_prepare(ids, || Ok(()), progress, cancel)
+    }
+
+    /// Like [`download`], but runs `prepare` after acquiring the exclusive
+    /// store lock (and checking `cancel`) so runtime-retention markers cannot
+    /// race with concurrent deletions.
+    pub fn download_with_prepare(
+        &self,
+        ids: &[&str],
+        prepare: impl FnOnce() -> io::Result<()>,
+        progress: impl Fn(Progress),
+        cancel: &AtomicBool,
+    ) -> Result<DownloadReport, ModelError> {
         let _busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ModelError::Cancelled);
+        }
+        prepare()?;
         let mut pending: Vec<(&Artifact, &[ArtifactFile], PathBuf)> = Vec::new();
         for id in ids {
             let artifact = self.catalog.get(id)?;
@@ -288,11 +354,20 @@ fn fetch_file(
             report.sites.push(site);
         }
     };
-    // Failures in a row that sent nothing. One that sent bytes resets the
-    // count, so a flaky connection keeps going as long as it moves forward.
-    let mut stalls = 0;
+    // Failures in a row that did not advance the `.part` file past its
+    // previous high-water length. Checking high-water progress (plus a total
+    // attempt cap) prevents an infinite retry loop when a server ignores
+    // `Range` (`200 OK`, truncating `.part` to 0) and drops mid-transfer.
+    let mut high_water = fs::metadata(part).map(|meta| meta.len()).unwrap_or(0);
+    let max_attempts = (order.len().saturating_mul(8)).max(16);
+    let mut attempts = 0usize;
+    let mut stalls = 0usize;
     let mut last_error = None;
-    while stalls < order.len() {
+    while stalls < order.len() && attempts < max_attempts {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ModelError::Cancelled);
+        }
+        attempts += 1;
         let site = order[0];
         let Some(source) = file.sources.iter().find(|source| source.site == site) else {
             order.rotate_left(1);
@@ -306,7 +381,13 @@ fn fetch_file(
             }
             Err(Failure::Network { detail, received }) => {
                 note(site, received);
-                stalls = if received > 0 { 0 } else { stalls + 1 };
+                let current_len = fs::metadata(part).map(|meta| meta.len()).unwrap_or(0);
+                if current_len > high_water {
+                    high_water = current_len;
+                    stalls = 0;
+                } else {
+                    stalls += 1;
+                }
                 order.rotate_left(1);
                 last_error = Some(format!("{site}: {detail}"));
             }
@@ -411,5 +492,32 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unverified_full_size_files_report_partial_below_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let artifact = store.catalog().artifacts().first().unwrap();
+        let files = artifact.files().unwrap();
+        let target_dir = store.dir(artifact);
+        fs::create_dir_all(&target_dir).unwrap();
+        for file in files {
+            // Create a sparse or exact-length file without `.verified`.
+            let f = File::create(target_dir.join(&file.name)).unwrap();
+            f.set_len(file.size).unwrap();
+        }
+        let status = store.status(&artifact.id).unwrap();
+        match status {
+            Status::Partial { bytes, total } => {
+                assert!(bytes < total, "unverified artifact must have bytes < total");
+            }
+            other => panic!("expected Partial for unverified artifact, got {other:?}"),
+        }
     }
 }

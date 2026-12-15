@@ -42,28 +42,128 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// Aborts the running download, which `update_cancel` calls.
+/// Serializes `update_install` and tracks cancellable downloads vs
+/// non-cancellable installs.
 #[derive(Default)]
-pub struct Download(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+pub struct Download(Mutex<DownloadInner>);
+
+#[derive(Default)]
+struct DownloadInner {
+    next_gen: u64,
+    state: DownloadState,
+}
+
+#[derive(Default)]
+enum DownloadState {
+    #[default]
+    Idle,
+    Downloading {
+        generation: u64,
+        abort: Option<Box<dyn FnOnce() + Send>>,
+    },
+    Installing {
+        generation: u64,
+    },
+}
 
 impl Download {
-    /// Remembers `abort` for the running download, aborting one still running.
-    fn start(&self, abort: Box<dyn FnOnce() + Send>) {
-        let previous = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(abort);
-        if let Some(previous) = previous {
-            previous();
+    /// Reserves an update run; rejects overlapping runs while one is already
+    /// downloading or installing.
+    fn try_begin(&self) -> Result<u64, CommandError> {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(inner.state, DownloadState::Idle) {
+            return Err(CommandError::Cancelled);
+        }
+        inner.next_gen = inner.next_gen.wrapping_add(1);
+        let generation = inner.next_gen;
+        inner.state = DownloadState::Downloading {
+            generation,
+            abort: None,
+        };
+        Ok(generation)
+    }
+
+    /// Attaches `abort` to `generation`; if that generation was already
+    /// cancelled before attaching, invokes `abort` immediately and returns
+    /// `false`.
+    fn attach_abort(&self, generation: u64, abort: Box<dyn FnOnce() + Send>) -> bool {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let DownloadState::Downloading {
+            generation: active,
+            abort: slot,
+        } = &mut inner.state
+            && *active == generation
+        {
+            *slot = Some(abort);
+            return true;
+        }
+        drop(inner);
+        abort();
+        false
+    }
+
+    /// Transitions `generation` from `Downloading` to `Installing`. Returns
+    /// `false` if it was cancelled before entering the install phase.
+    fn begin_install(&self, generation: u64) -> bool {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(
+            inner.state,
+            DownloadState::Downloading {
+                generation: active,
+                ..
+            } if active == generation
+        ) {
+            inner.state = DownloadState::Installing { generation };
+            true
+        } else {
+            false
         }
     }
 
-    /// Aborts the running download; nothing happens once it has finished.
+    /// Resets back to `Idle` when `generation` finishes or unwinds.
+    fn finish(&self, generation: u64) {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let matches_gen = match inner.state {
+            DownloadState::Downloading {
+                generation: active, ..
+            }
+            | DownloadState::Installing { generation: active } => active == generation,
+            DownloadState::Idle => false,
+        };
+        if matches_gen {
+            inner.state = DownloadState::Idle;
+        }
+    }
+
+    /// Aborts the running download; nothing happens once it has entered the
+    /// install phase or finished.
     fn cancel(&self) {
-        if let Some(abort) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        let abort = {
+            let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(inner.state, DownloadState::Downloading { .. }) {
+                let prev = std::mem::replace(&mut inner.state, DownloadState::Idle);
+                match prev {
+                    DownloadState::Downloading { abort, .. } => abort,
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(abort) = abort {
             abort();
         }
+    }
+}
+
+struct DownloadGuard<'a> {
+    download: &'a Download,
+    generation: u64,
+}
+
+impl Drop for DownloadGuard<'_> {
+    fn drop(&mut self) {
+        self.download.finish(self.generation);
     }
 }
 
@@ -130,11 +230,25 @@ pub async fn update_install<R: Runtime>(
     on_progress: Channel<Progress>,
     download: State<'_, Download>,
 ) -> Result<(), CommandError> {
-    let updater = app.updater_builder().timeout(DOWNLOAD_TIMEOUT).build()?;
-    // Checked again rather than kept from `update_check`: a release
-    // published since is the one to install.
-    let update = updater.check().await?.ok_or(CommandError::NoUpdate)?;
+    let generation = download.try_begin()?;
+    let _guard = DownloadGuard {
+        download: &download,
+        generation,
+    };
+
+    // Run both `check` (with `CHECK_TIMEOUT`) and `download` (with
+    // `DOWNLOAD_TIMEOUT`) inside the abortable task so `update_cancel` stops
+    // immediately even during the check phase.
+    let app_for_task = app.clone();
     let task = async_runtime::spawn(async move {
+        let updater = app_for_task
+            .updater_builder()
+            .timeout(CHECK_TIMEOUT)
+            .build()?;
+        // Checked again rather than kept from `update_check`: a release
+        // published since is the one to install.
+        let mut update = updater.check().await?.ok_or(CommandError::NoUpdate)?;
+        update.timeout = Some(DOWNLOAD_TIMEOUT);
         let mut progress = Progress::default();
         let bytes = update
             .download(
@@ -146,10 +260,12 @@ pub async fn update_install<R: Runtime>(
                 || {},
             )
             .await?;
-        Ok::<_, tauri_plugin_updater::Error>((update, bytes))
+        Ok::<_, CommandError>((update, bytes))
     });
     let abort = task.inner().abort_handle();
-    download.start(Box::new(move || abort.abort()));
+    if !download.attach_abort(generation, Box::new(move || abort.abort())) {
+        return Err(CommandError::Cancelled);
+    }
     let (update, bytes) = match task.await {
         Ok(downloaded) => downloaded?,
         Err(tauri::Error::JoinError(error)) if error.is_cancelled() => {
@@ -158,7 +274,9 @@ pub async fn update_install<R: Runtime>(
         Err(error) => return Err(error.into()),
     };
     // Too late to cancel from here: an install must not stop halfway.
-    download.cancel();
+    if !download.begin_install(generation) {
+        return Err(CommandError::Cancelled);
+    }
     async_runtime::spawn_blocking(move || install(&update, bytes)).await??;
     app.restart()
 }
@@ -178,6 +296,38 @@ fn install(update: &Update, bytes: Vec<u8>) -> Result<(), tauri_plugin_updater::
 #[tauri::command]
 pub fn update_cancel(download: State<'_, Download>) {
     download.cancel();
+}
+
+#[cfg(test)]
+mod download_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn download_state_serializes_and_protects_install_phase() {
+        let download = Download::default();
+        let g1 = download.try_begin().unwrap();
+        // Overlapping start is rejected.
+        assert!(matches!(download.try_begin(), Err(CommandError::Cancelled)));
+
+        let aborted = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&aborted);
+        assert!(download.attach_abort(g1, Box::new(move || flag.store(true, Ordering::SeqCst))));
+        download.cancel();
+        assert!(aborted.load(Ordering::SeqCst));
+        assert!(!download.begin_install(g1));
+
+        // After cancel, a new run can begin and enter the non-cancellable install phase.
+        let g2 = download.try_begin().unwrap();
+        assert!(download.begin_install(g2));
+        download.cancel();
+        // Still installing, so another run is still rejected until finish.
+        assert!(matches!(download.try_begin(), Err(CommandError::Cancelled)));
+        download.finish(g2);
+        assert!(download.try_begin().is_ok());
+    }
 }
 
 /// A copy installed from the release's `.deb` or `.rpm` is updated by the

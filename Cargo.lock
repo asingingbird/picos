@@ -4438,6 +4438,7 @@ dependencies = [
  "picos-ai",
  "picos-capture",
  "picos-core",
+ "picos-oscodec",
  "serde",
  "serde_json",
  "tao",

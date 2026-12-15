@@ -12,7 +12,6 @@ mod dock;
 mod edits;
 mod export;
 mod files;
-#[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -45,12 +44,15 @@ use tauri::Manager;
 
 fn main() {
     #[cfg(target_os = "macos")]
-    if std::env::args().nth(1).as_deref() == Some(tray_helper::FLAG) {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == tray_helper::FLAG)
+    {
         tray_helper::run();
         return;
     }
-    // Before anything reads the environment: may start picos again (Linux).
-    #[cfg(target_os = "linux")]
+    // Before anything reads the environment or spawns threads: sets
+    // `ORT_DISABLE_TELEMETRY=1` (all OSes) and memory tuning vars (Unix).
     launch::ensure();
     let started = Instant::now();
     let builder = tauri::Builder::default()
@@ -92,6 +94,7 @@ fn main() {
         .manage(batch::Batch::default())
         .manage(pdf::MadePdf::default())
         .manage(color::Palettes::default())
+        .manage(qr::ScannedUrls::default())
         .manage(update::Download::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
@@ -192,8 +195,8 @@ fn main() {
             app.manage(pin::Pins::new(&profile));
             #[cfg(target_os = "macos")]
             app.manage(tray_helper::TrayHelper::default());
-            let cwd = std::env::current_dir()?;
-            if let Some(path) = open::path_from_args(std::env::args().skip(1), &cwd) {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            if let Some(path) = open::path_from_args(std::env::args_os().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
             }
             window::create_main(app.handle(), profile.webview.as_deref())?;

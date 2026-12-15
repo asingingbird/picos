@@ -44,8 +44,9 @@ pub struct Ai(Arc<Inner>);
 
 struct Inner {
     store: Arc<Store>,
-    /// Stops the running download.
-    cancel_download: AtomicBool,
+    /// Per-job cancel flag for the active download; a newer download replaces
+    /// it without un-cancelling an older still-unwinding download.
+    download_cancel: Mutex<Arc<AtomicBool>>,
     /// Built on first use and kept, since building it loads every model.
     engine: Mutex<Option<Arc<OcrEngine>>>,
     /// Stops the recognition running; a newer one replaces it.
@@ -63,7 +64,7 @@ impl Ai {
         }
         Self(Arc::new(Inner {
             store: Arc::new(store),
-            cancel_download: AtomicBool::new(false),
+            download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             engine: Mutex::default(),
             reading: Mutex::new(Arc::new(AtomicBool::new(false))),
         }))
@@ -108,16 +109,33 @@ impl Inner {
         fresh
     }
 
+    /// A fresh cancel flag for a new download, cancelling any older one.
+    fn begin_download(&self) -> Arc<AtomicBool> {
+        let fresh = Arc::new(AtomicBool::new(false));
+        let mut active = self
+            .download_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        active.store(true, Ordering::Relaxed);
+        *active = Arc::clone(&fresh);
+        fresh
+    }
+
+    fn cancel_active_download(&self) {
+        self.download_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .store(true, Ordering::Relaxed);
+    }
+
     fn delete(&self) -> Result<(), CommandError> {
         // A running download holds the store until it stops.
-        self.cancel_download.store(true, Ordering::Relaxed);
+        self.cancel_active_download();
         self.engine
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        self.store.delete(PP_OCRV6_SMALL)?;
-        self.store.delete(PICODET_LAYOUT)?;
-        release_runtime(&self.store)
+        release_with_delete(&self.store, &[PP_OCRV6_SMALL, PICODET_LAYOUT])
     }
 }
 
@@ -129,7 +147,7 @@ pub(crate) fn load_runtime(store: &Store) -> Result<(), CommandError> {
 }
 
 /// Keeps ONNX Runtime that was waiting to be deleted, since a download
-/// wants it again.
+/// wants it again. Called while holding `Store::busy`.
 pub(crate) fn keep_runtime(store: &Store) -> std::io::Result<()> {
     match fs::remove_file(store.root().join(REMOVE_RUNTIME)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -137,28 +155,12 @@ pub(crate) fn keep_runtime(store: &Store) -> std::io::Result<()> {
     }
 }
 
-/// Deletes ONNX Runtime once no model that runs on it is left on disk,
-/// whole or in part: now, or at the next launch when it is loaded.
-pub(crate) fn release_runtime(store: &Store) -> Result<(), CommandError> {
-    let used = store
-        .catalog()
-        .artifacts()
-        .iter()
-        .filter(|artifact| artifact.id != ONNX_RUNTIME)
-        .any(|artifact| {
-            store
-                .status(&artifact.id)
-                .is_ok_and(|status| !matches!(status, Status::Missing { .. }))
-        });
-    if used {
-        return Ok(());
-    }
-    if runtime::is_loaded() {
-        fs::create_dir_all(store.root())?;
-        fs::write(store.root().join(REMOVE_RUNTIME), b"")?;
-    } else {
-        store.delete(ONNX_RUNTIME)?;
-    }
+/// Deletes `ids` and releases ONNX Runtime atomically under `Store::busy` once
+/// no model that runs on it is left on disk: now, or at the next launch when
+/// it is loaded.
+pub(crate) fn release_with_delete(store: &Store, ids: &[&str]) -> Result<(), CommandError> {
+    let marker = store.root().join(REMOVE_RUNTIME);
+    store.delete_and_release_runtime(ids, ONNX_RUNTIME, runtime::is_loaded(), &marker)?;
     Ok(())
 }
 
@@ -202,12 +204,12 @@ pub async fn ocr_status(ai: State<'_, Ai>) -> Result<OcrStatus, CommandError> {
         total: 0,
     };
     for id in Feature::Ocr.artifacts() {
-        let (bytes, total) = match ai.0.store.status(id)? {
-            Status::Installed { total } => (total, total),
-            Status::Partial { bytes, total } => (bytes, total),
-            Status::Missing { total } => (0, total),
+        let (installed, bytes, total) = match ai.0.store.status(id)? {
+            Status::Installed { total } => (true, total, total),
+            Status::Partial { bytes, total } => (false, bytes, total),
+            Status::Missing { total } => (false, 0, total),
         };
-        status.installed &= bytes == total;
+        status.installed &= installed;
         status.bytes += bytes;
         status.total += total;
     }
@@ -222,15 +224,19 @@ pub async fn ocr_download(
     ai: State<'_, Ai>,
 ) -> Result<(), CommandError> {
     let ai = Arc::clone(&ai.0);
-    ai.cancel_download.store(false, Ordering::Relaxed);
-    // ONNX Runtime waiting to be deleted is wanted again.
-    keep_runtime(&ai.store)?;
+    let cancel = ai.begin_download();
     tauri::async_runtime::spawn_blocking(move || {
         let report = |progress| {
             let _ = on_progress.send(progress);
         };
-        ai.store
-            .download(Feature::Ocr.artifacts(), report, &ai.cancel_download)
+        let store = &ai.store;
+        store.download_with_prepare(
+            Feature::Ocr.artifacts(),
+            // ONNX Runtime waiting to be deleted is wanted again.
+            || keep_runtime(store),
+            report,
+            &cancel,
+        )
     })
     .await??;
     Ok(())
@@ -238,7 +244,7 @@ pub async fn ocr_download(
 
 #[tauri::command]
 pub fn ocr_cancel_download(ai: State<'_, Ai>) {
-    ai.0.cancel_download.store(true, Ordering::Relaxed);
+    ai.0.cancel_active_download();
 }
 
 /// The text in the image `id` as it shows. A newer call, or

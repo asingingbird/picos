@@ -1209,7 +1209,12 @@ impl Run<'_> {
         ];
         let along = distance(padded[0], padded[1], padded[2], padded[3]);
         let across = distance(padded[0], padded[1], padded[6], padded[7]);
-        let width = ((along * f64::from(REC_HEIGHT) / across).round() as u32).max(16);
+        if !along.is_finite() || !across.is_finite() || across <= 0.0 {
+            return Ok(None);
+        }
+        const MAX_REC_WIDTH: u32 = 4096;
+        let width =
+            ((along * f64::from(REC_HEIGHT) / across).round() as u32).clamp(16, MAX_REC_WIDTH);
         Ok(Some(raster::crop_strip(
             self.src, &padded, width, REC_HEIGHT,
         )))
@@ -1256,8 +1261,15 @@ fn recognize(
         Crop::Rect(rect) => (src, *rect),
         Crop::Strip(strip) => (strip, Rect::of(strip)),
     };
-    let width =
-        ((f64::from(rect.w) * f64::from(REC_HEIGHT) / f64::from(rect.h)).round() as u32).max(16);
+    const MAX_REC_WIDTH: u32 = 4096;
+    if rect.w == 0 || rect.h == 0 {
+        return Ok(Reading {
+            text: String::new(),
+            confidence: 0.0,
+        });
+    }
+    let width = ((f64::from(rect.w) * f64::from(REC_HEIGHT) / f64::from(rect.h)).round() as u32)
+        .clamp(16, MAX_REC_WIDTH);
     let (session, dict) = if korean {
         let Some((path, dict)) = &engine.korean else {
             return Ok(Reading {

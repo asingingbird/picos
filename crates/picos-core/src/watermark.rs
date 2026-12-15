@@ -406,26 +406,47 @@ pub struct Stamp {
 /// Renders just the mark of `watermark` for a `width` × `height` canvas into a
 /// compact transparent PNG stamp for smooth interactive dragging.
 pub fn preview_stamp(watermark: &Watermark, (width, height): (u32, u32)) -> Result<Stamp> {
+    const MAX_STAMP_SIDE: f64 = 1200.0;
     watermark.validate()?;
     let (cw, ch) = (f64::from(width.max(1)), f64::from(height.max(1)));
-    let mark_width_full = cw * f64::from(watermark.size) / 1000.0;
-    // Cap the rasterized stamp at 1200 px wide so even on a 60 MP photo it
-    // builds in milliseconds and stays a few KB while remaining sharp on screen.
-    let scale = (1200.0 / mark_width_full).min(1.0);
-    let render_w = (mark_width_full * scale).max(1.0);
-    let mark = prepare(&watermark.mark, render_w)?;
+    let mark_width_full = (cw * f64::from(watermark.size) / 1000.0).max(f64::EPSILON);
+    // Cap the rasterized stamp at 1200 px on BOTH width and height so even on
+    // a 60 MP photo or a tall 30×4096 image mark it stays compact and fast.
+    let initial_scale = (MAX_STAMP_SIDE / mark_width_full).min(1.0);
+    let mut render_w = (mark_width_full * initial_scale).max(1.0);
+    let mut scale = render_w / mark_width_full;
+    let mut mark = prepare(&watermark.mark, render_w)?;
     let place = Transform::identity();
-    let bounds = mark
+    let mut bounds = mark
         .drawing
         .bounds(place)
         .map(whole)
         .ok_or(Error::InvalidEdit("the watermark has nothing to draw"))?;
+    let max_dim = ((bounds.2 - bounds.0).max(bounds.3 - bounds.1).max(1)) as f64;
+    if max_dim > MAX_STAMP_SIDE {
+        let shrink = (MAX_STAMP_SIDE - 2.0) / max_dim;
+        render_w = (render_w * shrink).max(1.0);
+        scale = render_w / mark_width_full;
+        mark = prepare(&watermark.mark, render_w)?;
+        bounds = mark
+            .drawing
+            .bounds(place)
+            .map(whole)
+            .ok_or(Error::InvalidEdit("the watermark has nothing to draw"))?;
+    }
     let pixmap = stamp(&mark.drawing, place, bounds, false)?;
     let opacity = f32::from(watermark.opacity) / 100.0;
 
     // Convert premultiplied RGBA with opacity to straight RGBA for PNG.
     let (pw, ph) = (pixmap.width(), pixmap.height());
-    let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
+    let byte_len = usize::try_from(pw)
+        .ok()
+        .and_then(|w| w.checked_mul(usize::try_from(ph).ok()?))
+        .and_then(|px| px.checked_mul(4))
+        .ok_or(Error::InvalidEdit("the watermark stamp is too large"))?;
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(byte_len)
+        .map_err(|_| Error::InvalidEdit("the watermark stamp is too large"))?;
     for px in pixmap.pixels() {
         let a_f = (f32::from(px.alpha()) * opacity).round().clamp(0.0, 255.0);
         let a = a_f as u8;
@@ -1632,5 +1653,34 @@ mod tests {
             assert_eq!(serde_json::from_str::<Placement>(json).unwrap(), placement);
             assert_eq!(serde_json::to_string(&placement).unwrap(), json);
         }
+    }
+
+    #[test]
+    fn preview_stamp_caps_tall_image_mark_height() {
+        let tall = RgbaImage::from_pixel(30, 4096, Rgba([255, 0, 0, 255]));
+        let key = keep_image(DynamicImage::ImageRgba8(tall)).unwrap();
+        let mark = watermark(
+            Mark::Image {
+                key,
+                name: "tall.png".to_owned(),
+            },
+            Placement::Center,
+            500,
+        );
+        let stamp = preview_stamp(&mark, (4000, 4000)).unwrap();
+        let raw_b64 = stamp
+            .data_url
+            .strip_prefix("data:image/png;base64,")
+            .unwrap();
+        let decoded_png = base64::engine::general_purpose::STANDARD
+            .decode(raw_b64)
+            .unwrap();
+        let img = image::load_from_memory(&decoded_png).unwrap();
+        assert!(
+            img.width().max(img.height()) <= 1200,
+            "stamp exceeded 1200 px cap: {}x{}",
+            img.width(),
+            img.height()
+        );
     }
 }

@@ -908,6 +908,9 @@ pub async fn capture_loupe<R: Runtime>(
     let (monitor_id, icc_profile) = {
         let stage = captures.lock();
         let session = stage.session()?;
+        if !session.shows_in(&window) {
+            return Err(CommandError::NoCapture);
+        }
         let screen = screen_index(&window)
             .and_then(|index| session.screens.get(index))
             .ok_or(CommandError::NoCapture)?;
@@ -1058,6 +1061,25 @@ pub async fn finish_capture<R: Runtime>(
     let icc_profile = screen.icc_profile.clone();
     let purpose = session.purpose;
 
+    // On macOS, guarantee `leave_accessory` runs on every exit path (including
+    // errors or panics) so picos is never stranded without its Dock icon (#34).
+    #[cfg(target_os = "macos")]
+    struct AccessoryGuard<R: Runtime> {
+        app: AppHandle<R>,
+        session: Session,
+    }
+    #[cfg(target_os = "macos")]
+    impl<R: Runtime> Drop for AccessoryGuard<R> {
+        fn drop(&mut self) {
+            leave_accessory(&self.app, &self.session, false);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let accessory_guard = AccessoryGuard {
+        app: app.clone(),
+        session,
+    };
+
     for (label, overlay) in app.webview_windows() {
         if label.starts_with(OVERLAY) {
             let _ = overlay.destroy();
@@ -1072,51 +1094,67 @@ pub async fn finish_capture<R: Runtime>(
     })
     .await;
 
-    let outcome = match purpose {
-        Purpose::PickColor => {
-            let color = tauri::async_runtime::spawn_blocking(move || {
-                let patch = picos_capture::sample_patch(monitor_id, selection.x, selection.y, 1)?;
-                let px = patch.get_pixel(0, 0).0;
-                Ok::<_, CommandError>(PickedColor::from(screen_color(
-                    [px[0], px[1], px[2]],
-                    icc_profile.as_deref(),
-                )))
-            })
-            .await??;
-            Outcome::Picked(color)
+    let outcome: Result<Outcome, CommandError> = async {
+        match purpose {
+            Purpose::PickColor => {
+                let color = tauri::async_runtime::spawn_blocking(move || {
+                    let patch =
+                        picos_capture::sample_patch(monitor_id, selection.x, selection.y, 1)?;
+                    let px = patch.get_pixel(0, 0).0;
+                    Ok::<_, CommandError>(PickedColor::from(screen_color(
+                        [px[0], px[1], px[2]],
+                        icc_profile.as_deref(),
+                    )))
+                })
+                .await??;
+                Ok(Outcome::Picked(color))
+            }
+            Purpose::ScreenshotWindow | Purpose::ScreenshotArea | Purpose::ScreenshotFullscreen => {
+                let folder = screenshots_folder(&app, &captures)?;
+                let path = tauri::async_runtime::spawn_blocking(move || {
+                    let raw = picos_capture::capture_monitor(monitor_id)?;
+                    let full = DynamicImage::ImageRgba8(raw).to_rgb8();
+                    let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
+                    save(&folder, &cropped)
+                })
+                .await??;
+                Ok(Outcome::Saved(path))
+            }
+            Purpose::ScanQr => {
+                let found = tauri::async_runtime::spawn_blocking(move || {
+                    let raw = picos_capture::capture_monitor(monitor_id)?;
+                    let full = DynamicImage::ImageRgba8(raw).to_rgb8();
+                    let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
+                    Ok::<_, CommandError>(qr::decode(&DynamicImage::ImageRgb8(cropped)))
+                })
+                .await??;
+                app.state::<crate::qr::ScannedUrls>().record(&found);
+                Ok(Outcome::Scanned(found))
+            }
         }
-        Purpose::ScreenshotWindow | Purpose::ScreenshotArea | Purpose::ScreenshotFullscreen => {
-            let folder = screenshots_folder(&app, &captures)?;
-            let path = tauri::async_runtime::spawn_blocking(move || {
-                let raw = picos_capture::capture_monitor(monitor_id)?;
-                let full = DynamicImage::ImageRgba8(raw).to_rgb8();
-                let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
-                save(&folder, &cropped)
-            })
-            .await??;
-            Outcome::Saved(path)
-        }
-        Purpose::ScanQr => {
-            let found = tauri::async_runtime::spawn_blocking(move || {
-                let raw = picos_capture::capture_monitor(monitor_id)?;
-                let full = DynamicImage::ImageRgba8(raw).to_rgb8();
-                let cropped = cut(&full, selection).ok_or(CommandError::NoCapture)?;
-                Ok::<_, CommandError>(qr::decode(&DynamicImage::ImageRgb8(cropped)))
-            })
-            .await??;
-            Outcome::Scanned(found)
-        }
-    };
+    }
+    .await;
 
+    // Restore regular activation policy before bringing `MAIN` forward.
     #[cfg(target_os = "macos")]
-    leave_accessory(&app, &session, false);
+    drop(accessory_guard);
+
     if let Some(main) = app.get_webview_window(MAIN) {
         window::bring_forward(&main);
-        let _ = match outcome {
-            Outcome::Saved(path) => app.emit_to(MAIN, CAPTURED, path.to_string_lossy()),
-            Outcome::Scanned(found) => app.emit_to(MAIN, SCANNED, found),
-            Outcome::Picked(color) => app.emit_to(MAIN, PICKED, color),
-        };
+        match outcome {
+            Ok(Outcome::Saved(path)) => {
+                let _ = app.emit_to(MAIN, CAPTURED, path.to_string_lossy());
+            }
+            Ok(Outcome::Scanned(found)) => {
+                let _ = app.emit_to(MAIN, SCANNED, found);
+            }
+            Ok(Outcome::Picked(color)) => {
+                let _ = app.emit_to(MAIN, PICKED, color);
+            }
+            Err(error) => {
+                let _ = app.emit_to(MAIN, FAILED, &error);
+            }
+        }
     }
     Ok(())
 }

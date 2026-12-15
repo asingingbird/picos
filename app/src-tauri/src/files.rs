@@ -4,12 +4,14 @@
 
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
+use crate::pin::{PIN, Pins};
 use crate::registry::Registry;
+use crate::window::MAIN;
 
 fn registered_path(registry: &Registry, id: u64) -> Result<PathBuf, CommandError> {
     registry
@@ -24,9 +26,19 @@ fn registered_path(registry: &Registry, id: u64) -> Result<PathBuf, CommandError
 #[tauri::command]
 pub async fn copy_image<R: Runtime>(
     id: u64,
+    window: WebviewWindow<R>,
     app: AppHandle<R>,
     registry: State<'_, Registry>,
+    pins: State<'_, Pins>,
 ) -> Result<(), CommandError> {
+    let label = window.label();
+    if label.starts_with(PIN) {
+        if pins.image_for(label) != Some(id) {
+            return Err(CommandError::NoPin);
+        }
+    } else if label != MAIN {
+        return Err(CommandError::UnknownImage(id));
+    }
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
     tauri::async_runtime::spawn_blocking(move || {
         // The clipboard takes bare pixels, so the file's color profile is

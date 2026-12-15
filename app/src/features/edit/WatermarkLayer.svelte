@@ -20,7 +20,7 @@
   /** Moves shorter than this, in CSS pixels, are clicks, which leave the mark where it is. */
   const LEAST = 3;
 
-  let layer: HTMLDivElement;
+  let layer = $state<HTMLDivElement>();
 
   interface Drag {
     pointerId: number;
@@ -82,20 +82,36 @@
     };
   });
 
-  // Paint tiled stamp at 60 fps while dragging a tiled watermark.
+  /** Visible intersection of `box` with the viewport so `tileCanvas` stays bounded even at high zoom. */
+  const tileClip = $derived.by(() => {
+    if (!tiled || !box) return null;
+    const viewW = layer?.clientWidth || window.innerWidth;
+    const viewH = layer?.clientHeight || window.innerHeight;
+    const left = Math.max(0, -box.left);
+    const top = Math.max(0, -box.top);
+    const right = Math.min(box.width, viewW - box.left);
+    const bottom = Math.min(box.height, viewH - box.top);
+    const width = Math.max(0, right - left);
+    const height = Math.max(0, bottom - top);
+    if (width <= 0 || height <= 0) return null;
+    return { left, top, width, height };
+  });
+
+  // Paint tiled stamp at 60 fps while dragging a tiled watermark, clipped to the visible viewport.
   $effect(() => {
-    if (!tiled || !tool.dragging || !tileCanvas || !stampImage || !tool.stamp || !box) return;
+    if (!tiled || !tool.dragging || !tileCanvas || !stampImage || !tool.stamp || !box || !tileClip) return;
     const dpr = window.devicePixelRatio || 1;
-    const bw = Math.max(1, Math.round(box.width * dpr));
-    const bh = Math.max(1, Math.round(box.height * dpr));
+    const bw = Math.max(1, Math.round(tileClip.width * dpr));
+    const bh = Math.max(1, Math.round(tileClip.height * dpr));
     if (tileCanvas.width !== bw || tileCanvas.height !== bh) {
       tileCanvas.width = bw;
       tileCanvas.height = bh;
     }
     const ctx = tileCanvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, box.width, box.height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.setTransform(dpr, 0, 0, dpr, -tileClip.left * dpr, -tileClip.top * dpr);
     const { angle, spacing, offsetX, offsetY } = tool.settings;
     const { inkWidth, inkHeight, padLeft, padTop, padRight, padBottom } = tool.stamp;
     const markW = inkWidth * box.width;
@@ -110,16 +126,40 @@
     const ox = box.width / 2 + (offsetX / 1000) * box.width;
     const oy = box.height / 2 + (offsetY / 1000) * box.height;
     const rad = (-angle * Math.PI) / 180;
-    const diag = Math.hypot(box.width, box.height) + Math.hypot(drawW, drawH);
-    const cols = Math.min(60, Math.ceil(diag / stepX) + 1);
-    const rows = Math.min(60, Math.ceil(diag / stepY) + 1);
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    // Project the visible clip rectangle into the rotated tile grid so we only draw visible tiles.
+    const corners: [number, number][] = [
+      [tileClip.left - ox, tileClip.top - oy],
+      [tileClip.left + tileClip.width - ox, tileClip.top - oy],
+      [tileClip.left - ox, tileClip.top + tileClip.height - oy],
+      [tileClip.left + tileClip.width - ox, tileClip.top + tileClip.height - oy],
+    ];
+    let minGx = Infinity;
+    let maxGx = -Infinity;
+    let minGy = Infinity;
+    let maxGy = -Infinity;
+    for (const [dx, dy] of corners) {
+      const gx = dx * cos + dy * sin;
+      const gy = -dx * sin + dy * cos;
+      if (gx < minGx) minGx = gx;
+      if (gx > maxGx) maxGx = gx;
+      if (gy < minGy) minGy = gy;
+      if (gy > maxGy) maxGy = gy;
+    }
+    const padX = Math.max(Math.abs(drawOffX), Math.abs(drawOffX + drawW));
+    const padY = Math.max(Math.abs(drawOffY), Math.abs(drawOffY + drawH));
+    const rMin = Math.max(-60, Math.floor((minGy - padY) / stepY));
+    const rMax = Math.min(60, Math.ceil((maxGy + padY) / stepY));
     ctx.save();
     ctx.translate(ox, oy);
     ctx.rotate(rad);
-    for (let r = -rows; r <= rows; r++) {
+    for (let r = rMin; r <= rMax; r++) {
       const shift = Math.abs(r) % 2 === 1 ? stepX / 2 : 0;
       const py = r * stepY;
-      for (let c = -cols; c <= cols; c++) {
+      const cMin = Math.max(-60, Math.floor((minGx - padX - shift) / stepX));
+      const cMax = Math.min(60, Math.ceil((maxGx + padX - shift) / stepX));
+      for (let c = cMin; c <= cMax; c++) {
         const px = c * stepX + shift;
         ctx.drawImage(stampImage, px + drawOffX, py + drawOffY, drawW, drawH);
       }
@@ -168,7 +208,7 @@
 
   /** The point under the pointer, as fractions of the image's width and height. */
   function fractionAt(event: PointerEvent): Point {
-    const frame = layer.getBoundingClientRect();
+    const frame = layer!.getBoundingClientRect();
     const pixel = transformPoint(invert(matrix), {
       x: (event.clientX - frame.left - view.x) / view.scale,
       y: (event.clientY - frame.top - view.y) / view.scale,
@@ -262,8 +302,15 @@
           style:width="{singleStamp.width}px"
           style:height="{singleStamp.height}px"
         />
-      {:else if tiled && tool.dragging && tool.stamp}
-        <canvas bind:this={tileCanvas} class="live-tiles"></canvas>
+      {:else if tiled && tool.dragging && tool.stamp && tileClip}
+        <canvas
+          bind:this={tileCanvas}
+          class="live-tiles"
+          style:left="{tileClip.left}px"
+          style:top="{tileClip.top}px"
+          style:width="{tileClip.width}px"
+          style:height="{tileClip.height}px"
+        ></canvas>
       {/if}
     </div>
   {/if}
@@ -308,9 +355,6 @@
 
   .live-tiles {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
     pointer-events: none;
   }
 

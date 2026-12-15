@@ -38,7 +38,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{GUID, HRESULT, HSTRING, Interface};
 
-use crate::{Codec, Error, Hint, Image, Pixels, sample_count, too_large};
+use crate::{Codec, Error, Hint, Image, Pixels, checked_buffer_bytes, too_large, try_vec};
 
 /// Media Foundation found no decoder for the picture's codec.
 const MF_E_TOPO_CODEC_NOT_FOUND: HRESULT = HRESULT(0xC00D_5212_u32 as i32);
@@ -330,15 +330,13 @@ fn decode_stream(
         (frame, width, height, layout)
     };
 
-    let row = sample_count(width, 1, layout.channels())
-        .and_then(|samples| samples.checked_mul(layout.bytes_per_sample()))
-        .ok_or_else(too_large)?;
-    let bytes = row
-        .checked_mul(usize::try_from(height).map_err(|_| too_large())?)
-        .ok_or_else(too_large)?;
+    let (row, bytes) =
+        checked_buffer_bytes(width, height, layout.channels(), layout.bytes_per_sample())?;
     let stride = u32::try_from(row).map_err(|_| too_large())?;
-    let mut buffer = Vec::new();
-    buffer.try_reserve_exact(bytes).map_err(|_| too_large())?;
+    // `windows` 0.62's `CopyPixels` converts `buffer.len()` to `u32` via
+    // `.unwrap()`, so reject >4 GiB buffers before calling COM.
+    let _ = u32::try_from(bytes).map_err(|_| too_large())?;
+    let mut buffer = try_vec::<u8>(bytes)?;
     buffer.resize(bytes, 0u8);
     // SAFETY: as above; `CopyPixels` writes `height` rows of `stride`
     // bytes, which is the length of `buffer`, and a null rectangle means
@@ -364,12 +362,9 @@ fn decode_stream(
         (false, false) => Pixels::Rgb8(buffer),
         (false, true) => Pixels::Rgba8(buffer),
         (true, alpha) => {
-            let samples = buffer
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|sample| u16::from_le_bytes(*sample))
-                .collect();
+            let chunks = buffer.as_chunks::<2>().0;
+            let mut samples = try_vec::<u16>(chunks.len())?;
+            samples.extend(chunks.iter().map(|sample| u16::from_le_bytes(*sample)));
             if alpha {
                 Pixels::Rgba16(samples)
             } else {

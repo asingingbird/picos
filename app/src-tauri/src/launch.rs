@@ -1,18 +1,22 @@
-//! Linux: environment variables picos needs before any library reads them
-//! (DESIGN.md §8.1, §8.3). Only a new start can give them: setting one in
-//! the running process (`std::env::set_var`) is `unsafe` in Rust 2024,
-//! since another thread may read the environment at the same time, and the
-//! workspace forbids `unsafe`. So when one is missing, picos replaces
-//! itself (`exec`, the same process) with a copy started with it set. A
-//! variable already set, by the user too, is left as it is.
+//! Startup environment variables picos needs before any library reads them
+//! (DESIGN.md §8.1, §8.3). On Unix, setting an env var in the running process
+//! (`std::env::set_var`) is `unsafe` in Rust 2024 and the workspace forbids
+//! `unsafe`, so when one is missing picos replaces itself (`exec`, the same
+//! process) with a copy started with it set. On Windows, `picos-oscodec` sets
+//! `ORT_DISABLE_TELEMETRY=1` at the start of `main` before spawning threads.
+//! A variable already set, by the user or `Info.plist`, is left as it is.
 
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
 
-/// What picos sets, and to what. `nvidia`: whether NVIDIA's driver is
+/// What picos sets on Linux, and to what. `nvidia`: whether NVIDIA's driver is
 /// loaded.
-fn wanted(nvidia: bool) -> Vec<(&'static str, &'static str)> {
+#[cfg(any(target_os = "linux", test))]
+fn wanted_linux(nvidia: bool) -> Vec<(&'static str, &'static str)> {
     let mut wanted = vec![
         // Microsoft's ONNX Runtime builds send telemetry even with
         // `with_telemetry(false)`; only this stops them (§8.3).
@@ -37,7 +41,15 @@ fn wanted(nvidia: bool) -> Vec<(&'static str, &'static str)> {
     wanted
 }
 
+/// What picos sets on macOS when started from a shell rather than Finder/Dock
+/// (`Info.plist`'s `LSEnvironment` already sets both for GUI launches).
+#[cfg(any(target_os = "macos", test))]
+fn wanted_macos() -> Vec<(&'static str, &'static str)> {
+    vec![("ORT_DISABLE_TELEMETRY", "1"), ("MallocLargeCache", "0")]
+}
+
 /// The variables of `wanted` that `is_set` says the environment lacks.
+#[cfg(any(unix, test))]
 fn missing(
     wanted: Vec<(&'static str, &'static str)>,
     is_set: impl Fn(&str) -> bool,
@@ -48,12 +60,27 @@ fn missing(
         .collect()
 }
 
-/// Starts picos again in this process with the variables it lacks, or
-/// returns when none is missing or the new start fails, in which case
-/// picos runs without them.
+/// Ensures required startup environment variables are set before any library
+/// reads them or any worker thread starts.
 pub fn ensure() {
-    let nvidia = Path::new("/proc/driver/nvidia/version").exists();
-    let missing = missing(wanted(nvidia), |name| std::env::var_os(name).is_some());
+    #[cfg(target_os = "linux")]
+    {
+        let nvidia = Path::new("/proc/driver/nvidia/version").exists();
+        reexec_with_missing(wanted_linux(nvidia));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        reexec_with_missing(wanted_macos());
+    }
+    #[cfg(windows)]
+    {
+        picos_oscodec::ensure_ort_telemetry_disabled();
+    }
+}
+
+#[cfg(unix)]
+fn reexec_with_missing(wanted: Vec<(&'static str, &'static str)>) {
+    let missing = missing(wanted, |name| std::env::var_os(name).is_some());
     if missing.is_empty() {
         return;
     }
@@ -77,22 +104,38 @@ mod tests {
     fn only_variables_not_set_are_added() {
         let set = ["MALLOC_ARENA_MAX", "MALLOC_MMAP_THRESHOLD_"];
         assert_eq!(
-            missing(wanted(true), |name| set.contains(&name)),
+            missing(wanted_linux(true), |name| set.contains(&name)),
             [
                 ("ORT_DISABLE_TELEMETRY", "1"),
                 ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
             ]
         );
         // A second start finds them all and goes on.
-        assert!(missing(wanted(true), |_| true).is_empty());
+        assert!(missing(wanted_linux(true), |_| true).is_empty());
+    }
+
+    #[test]
+    fn macos_sets_telemetry_and_malloc_guard() {
+        assert_eq!(
+            missing(wanted_macos(), |_| false),
+            [("ORT_DISABLE_TELEMETRY", "1"), ("MallocLargeCache", "0")]
+        );
+        assert!(missing(wanted_macos(), |_| true).is_empty());
     }
 
     #[test]
     fn webkit_keeps_its_dmabuf_renderer_without_nvidia() {
         assert!(
-            !wanted(false)
+            !wanted_linux(false)
                 .iter()
                 .any(|(name, _)| *name == "WEBKIT_DISABLE_DMABUF_RENDERER")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ensure_sets_ort_disable_telemetry() {
+        ensure();
+        assert!(std::env::var_os("ORT_DISABLE_TELEMETRY").is_some());
     }
 }

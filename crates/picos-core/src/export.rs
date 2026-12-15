@@ -158,7 +158,11 @@ pub fn encode(
         ExportFormat::Jpeg => {
             let quality = options.quality.clamp(1, 100);
             let mut encoder = JpegEncoder::new_with_quality(&mut out, quality);
-            prepare(&mut encoder, icc_profile, exif)?;
+            // A JPEG APP1 EXIF segment holds at most 65,533 bytes including its
+            // 6-byte `Exif\0\0` header; larger blobs would overflow `u16` in
+            // `JpegEncoder` and corrupt the file.
+            let jpeg_exif = exif.filter(|data| data.len() <= JPEG_EXIF_MAX);
+            prepare(&mut encoder, icc_profile, jpeg_exif)?;
             write(encoder, &for_jpeg(image))?;
         }
         ExportFormat::Png => {
@@ -372,6 +376,9 @@ fn for_tiff(image: &DynamicImage) -> Cow<'_, DynamicImage> {
 const JPEG_XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// The most a JPEG segment holds, after its two length bytes.
 const JPEG_SEGMENT_MAX: usize = 65_533;
+/// The most raw TIFF/EXIF bytes that fit inside one JPEG APP1 EXIF segment
+/// (after the 6-byte `Exif\0\0` identifier).
+const JPEG_EXIF_MAX: usize = JPEG_SEGMENT_MAX - 6;
 /// An uncompressed PNG `iTXt` chunk holding XMP: its keyword, then the
 /// compression flag and method, and empty language and translated keyword.
 const PNG_XMP_HEADER: &[u8] = b"XML:com.adobe.xmp\0\0\0\0\0";
@@ -547,15 +554,18 @@ fn orientation_slot(exif: &[u8]) -> Option<(usize, bool)> {
     }
     let entries = usize::from(read_u16(exif, ifd, big)?);
     (0..entries).find_map(|index| {
-        let entry = ifd + 2 + index * 12;
-        let one_short =
-            read_u16(exif, entry + 2, big)? == 3 && read_u32(exif, entry + 4, big)? == 1;
-        (read_u16(exif, entry, big)? == ORIENTATION_TAG && one_short).then_some((entry + 8, big))
+        let entry = ifd.checked_add(2)?.checked_add(index.checked_mul(12)?)?;
+        let slot = entry.checked_add(8)?;
+        let end = slot.checked_add(2)?;
+        exif.get(slot..end)?;
+        let one_short = read_u16(exif, entry.checked_add(2)?, big)? == 3
+            && read_u32(exif, entry.checked_add(4)?, big)? == 1;
+        (read_u16(exif, entry, big)? == ORIENTATION_TAG && one_short).then_some((slot, big))
     })
 }
 
 pub(crate) fn read_u16(bytes: &[u8], at: usize, big: bool) -> Option<u16> {
-    let pair = [*bytes.get(at)?, *bytes.get(at + 1)?];
+    let pair = [*bytes.get(at)?, *bytes.get(at.checked_add(1)?)?];
     Some(if big {
         u16::from_be_bytes(pair)
     } else {
@@ -564,7 +574,8 @@ pub(crate) fn read_u16(bytes: &[u8], at: usize, big: bool) -> Option<u16> {
 }
 
 pub(crate) fn read_u32(bytes: &[u8], at: usize, big: bool) -> Option<u32> {
-    let quad: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+    let end = at.checked_add(4)?;
+    let quad: [u8; 4] = bytes.get(at..end)?.try_into().ok()?;
     Some(if big {
         u32::from_be_bytes(quad)
     } else {
@@ -583,31 +594,284 @@ fn set_exif_orientation(exif: &mut [u8], orientation: u16) -> bool {
     let Some((at, big)) = orientation_slot(exif) else {
         return false;
     };
+    let Some(slot) = at.checked_add(2).and_then(|end| exif.get_mut(at..end)) else {
+        return false;
+    };
     let bytes = if big {
         orientation.to_be_bytes()
     } else {
         orientation.to_le_bytes()
     };
-    exif[at..at + 2].copy_from_slice(&bytes);
+    slot.copy_from_slice(&bytes);
     true
 }
 
-/// Unlinks IFD1, the EXIF thumbnail, by ending the chain after IFD0.
-fn drop_exif_thumbnail(exif: &mut [u8]) {
+/// Reads an array of TIFF SHORT (type 3) or LONG (type 4) values from an IFD
+/// entry at `entry`, returning the decoded values and any out-of-line byte
+/// range they occupy in `exif`.
+fn read_tiff_u32s(exif: &[u8], entry: usize, big: bool) -> (Vec<u32>, Option<(usize, usize)>) {
+    const TYPE_SHORT: u16 = 3;
+    const TYPE_LONG: u16 = 4;
+    const MAX_STRIPS: usize = 4096;
+
+    let Some(kind) = entry.checked_add(2).and_then(|at| read_u16(exif, at, big)) else {
+        return (Vec::new(), None);
+    };
+    let Some(count) = entry
+        .checked_add(4)
+        .and_then(|at| read_u32(exif, at, big))
+        .and_then(|c| usize::try_from(c).ok())
+    else {
+        return (Vec::new(), None);
+    };
+    if count == 0 || count > MAX_STRIPS {
+        return (Vec::new(), None);
+    }
+    let elem_size = match kind {
+        TYPE_SHORT => 2usize,
+        TYPE_LONG => 4usize,
+        _ => return (Vec::new(), None),
+    };
+    let Some(byte_len) = count.checked_mul(elem_size) else {
+        return (Vec::new(), None);
+    };
+    let Some(value_field) = entry.checked_add(8) else {
+        return (Vec::new(), None);
+    };
+    let (data_start, out_of_line) = if byte_len <= 4 {
+        (value_field, None)
+    } else {
+        let Some(offset) = read_u32(exif, value_field, big).and_then(|o| usize::try_from(o).ok())
+        else {
+            return (Vec::new(), None);
+        };
+        let Some(end) = offset.checked_add(byte_len) else {
+            return (Vec::new(), None);
+        };
+        if end > exif.len() {
+            return (Vec::new(), None);
+        }
+        (offset, Some((offset, end)))
+    };
+
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count {
+        let Some(at) = i
+            .checked_mul(elem_size)
+            .and_then(|delta| data_start.checked_add(delta))
+        else {
+            break;
+        };
+        let value = match kind {
+            TYPE_SHORT => read_u16(exif, at, big).map(u32::from),
+            TYPE_LONG => read_u32(exif, at, big),
+            _ => None,
+        };
+        let Some(value) = value else {
+            break;
+        };
+        values.push(value);
+    }
+    (values, out_of_line)
+}
+
+/// Unlinks IFD1, the EXIF thumbnail, and physically wipes IFD1 and its
+/// embedded JPEG or uncompressed TIFF thumbnail bytes so unredacted image
+/// data never remains in exported files (DESIGN.md §6.4). Trailing wiped
+/// ranges are truncated from `exif`.
+fn drop_exif_thumbnail(exif: &mut Vec<u8>) {
+    const TAG_STRIP_OFFSETS: u16 = 0x0111;
+    const TAG_STRIP_BYTE_COUNTS: u16 = 0x0117;
+    const TAG_JPEG_OFFSET: u16 = 0x0201;
+    const TAG_JPEG_LENGTH: u16 = 0x0202;
+    const MAX_CHAIN: usize = 16;
+
     let big = match exif.get(..2) {
         Some(b"MM") => true,
         Some(b"II") => false,
         _ => return,
     };
-    let Some(ifd) = read_u32(exif, 4, big).and_then(|ifd| usize::try_from(ifd).ok()) else {
+    if read_u16(exif, 2, big) != Some(42) {
+        return;
+    }
+    let Some(ifd0) = read_u32(exif, 4, big).and_then(|ifd| usize::try_from(ifd).ok()) else {
         return;
     };
-    let Some(entries) = read_u16(exif, ifd, big) else {
+    let Some(entries0) = read_u16(exif, ifd0, big) else {
         return;
     };
-    let next = ifd + 2 + usize::from(entries) * 12;
-    if let Some(link) = exif.get_mut(next..next + 4) {
+    let Some(next0) = ifd0
+        .checked_add(2)
+        .and_then(|at| at.checked_add(usize::from(entries0).checked_mul(12)?))
+    else {
+        return;
+    };
+    let Some(ifd0_end) = next0.checked_add(4) else {
+        return;
+    };
+    let Some(first_ifd1) = read_u32(exif, next0, big) else {
+        return;
+    };
+
+    // Unlink IFD1 from IFD0.
+    if let Some(link) = exif.get_mut(next0..ifd0_end) {
         link.fill(0);
+    }
+
+    if first_ifd1 == 0 {
+        return;
+    }
+
+    let mut wipe: Vec<(usize, usize)> = Vec::new();
+    let mut visited: Vec<usize> = Vec::new();
+    let mut current = usize::try_from(first_ifd1).ok();
+
+    for _ in 0..MAX_CHAIN {
+        let Some(offset) = current.filter(|&o| o >= 8 && o < exif.len()) else {
+            break;
+        };
+        if visited.contains(&offset) {
+            break;
+        }
+        visited.push(offset);
+
+        let Some(count) = read_u16(exif, offset, big) else {
+            break;
+        };
+        let Some(entries_end) = offset
+            .checked_add(2)
+            .and_then(|at| at.checked_add(usize::from(count).checked_mul(12)?))
+        else {
+            break;
+        };
+        if entries_end > exif.len() {
+            break;
+        }
+        let next_ifd = read_u32(exif, entries_end, big).unwrap_or(0);
+        let table_end = entries_end.saturating_add(4).min(exif.len());
+        wipe.push((offset, table_end));
+
+        let mut jpeg_offset: Option<usize> = None;
+        let mut jpeg_length: Option<usize> = None;
+        let mut strip_offsets: Vec<u32> = Vec::new();
+        let mut strip_counts: Vec<u32> = Vec::new();
+
+        for i in 0..usize::from(count) {
+            let entry = offset + 2 + i * 12;
+            let Some(tag) = read_u16(exif, entry, big) else {
+                continue;
+            };
+            match tag {
+                TAG_JPEG_OFFSET => {
+                    let (vals, extra) = read_tiff_u32s(exif, entry, big);
+                    if let Some(&v) = vals.first() {
+                        jpeg_offset = usize::try_from(v).ok();
+                    }
+                    if let Some(r) = extra {
+                        wipe.push(r);
+                    }
+                }
+                TAG_JPEG_LENGTH => {
+                    let (vals, extra) = read_tiff_u32s(exif, entry, big);
+                    if let Some(&v) = vals.first() {
+                        jpeg_length = usize::try_from(v).ok();
+                    }
+                    if let Some(r) = extra {
+                        wipe.push(r);
+                    }
+                }
+                TAG_STRIP_OFFSETS => {
+                    let (vals, extra) = read_tiff_u32s(exif, entry, big);
+                    strip_offsets = vals;
+                    if let Some(r) = extra {
+                        wipe.push(r);
+                    }
+                }
+                TAG_STRIP_BYTE_COUNTS => {
+                    let (vals, extra) = read_tiff_u32s(exif, entry, big);
+                    strip_counts = vals;
+                    if let Some(r) = extra {
+                        wipe.push(r);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(off) = jpeg_offset.filter(|&o| o < exif.len()) {
+            let end = match jpeg_length {
+                Some(len) => off.saturating_add(len).min(exif.len()),
+                None => exif.len(),
+            };
+            if end > off {
+                wipe.push((off, end));
+            }
+        }
+        for (&off, &len) in strip_offsets.iter().zip(strip_counts.iter()) {
+            if let (Ok(off), Ok(len)) = (usize::try_from(off), usize::try_from(len))
+                && off < exif.len()
+            {
+                let end = off.saturating_add(len).min(exif.len());
+                if end > off {
+                    wipe.push((off, end));
+                }
+            }
+        }
+
+        current = (next_ifd != 0)
+            .then(|| usize::try_from(next_ifd).ok())
+            .flatten();
+    }
+
+    // Never wipe the TIFF header (0..8) or IFD0 itself if a crafted IFD1 points backwards.
+    let protected = [(0usize, 8usize), (ifd0, ifd0_end)];
+    let mut clipped: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in wipe {
+        let mut pieces = vec![(start.min(exif.len()), end.min(exif.len()))];
+        for (p_start, p_end) in protected {
+            let mut next_pieces = Vec::new();
+            for (a, b) in pieces {
+                if a >= b {
+                    continue;
+                }
+                if b <= p_start || a >= p_end {
+                    next_pieces.push((a, b));
+                } else {
+                    if a < p_start {
+                        next_pieces.push((a, p_start));
+                    }
+                    if b > p_end {
+                        next_pieces.push((p_end, b));
+                    }
+                }
+            }
+            pieces = next_pieces;
+        }
+        clipped.extend(pieces.into_iter().filter(|(a, b)| a < b));
+    }
+
+    if clipped.is_empty() {
+        return;
+    }
+    clipped.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(clipped.len());
+    for (start, end) in clipped {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+
+    for &(start, end) in &merged {
+        exif[start..end].fill(0);
+    }
+    if let Some(&(start, end)) = merged.last()
+        && end == exif.len()
+    {
+        exif.truncate(start);
     }
 }
 
@@ -997,5 +1261,94 @@ mod tests {
 
         let cancelled = AtomicBool::new(true);
         assert_eq!(encode_png_unless(&ramp(), None, &cancelled).unwrap(), None);
+    }
+
+    #[test]
+    fn drop_exif_thumbnail_physically_wipes_jpeg_thumbnail_bytes() {
+        // Little-endian TIFF: IFD0 (1 entry: Orientation=1) -> IFD1 (2 entries:
+        // JPEGInterchangeFormat + JPEGInterchangeFormatLength) -> fake JPEG thumb.
+        let mut exif = Vec::new();
+        exif.extend_from_slice(b"II*\0");
+        exif.extend_from_slice(&8u32.to_le_bytes()); // IFD0 offset = 8
+        // IFD0 at 8: 1 entry (12 bytes) + 4-byte next pointer -> ends at 26.
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&ORIENTATION_TAG.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0u16.to_le_bytes());
+        let ifd1_offset = 26u32;
+        exif.extend_from_slice(&ifd1_offset.to_le_bytes());
+        assert_eq!(exif.len(), ifd1_offset as usize);
+
+        // IFD1 at 26: 2 entries (24 bytes) + 4-byte next pointer (0) -> ends at 56.
+        let thumb_offset = 56u32;
+        let thumb: &[u8] = b"\xFF\xD8\xFF\xE0SECRET_UNREDACTED_THUMB\xFF\xD9";
+        exif.extend_from_slice(&2u16.to_le_bytes());
+        // Tag 0x0201: JPEGInterchangeFormat
+        exif.extend_from_slice(&0x0201u16.to_le_bytes());
+        exif.extend_from_slice(&4u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&thumb_offset.to_le_bytes());
+        // Tag 0x0202: JPEGInterchangeFormatLength
+        exif.extend_from_slice(&0x0202u16.to_le_bytes());
+        exif.extend_from_slice(&4u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&(thumb.len() as u32).to_le_bytes());
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(exif.len(), thumb_offset as usize);
+        exif.extend_from_slice(thumb);
+
+        drop_exif_thumbnail(&mut exif);
+
+        assert_eq!(exif_orientation(&exif), Some(1));
+        assert_eq!(read_u32(&exif, 22, false), Some(0));
+        assert!(!exif.windows(2).any(|w| w == [0xFF, 0xD8]));
+        assert!(!exif.windows(6).any(|w| w == b"SECRET"));
+        assert_eq!(exif.len(), 26, "trailing IFD1 + thumbnail truncated");
+    }
+
+    #[test]
+    fn set_exif_orientation_does_not_panic_on_truncated_exif() {
+        // 18-byte and 19-byte truncated EXIF where IFD0 entry's value slot is missing/partial.
+        let mut base = Vec::new();
+        base.extend_from_slice(b"II*\0");
+        base.extend_from_slice(&8u32.to_le_bytes()); // IFD0 at 8
+        base.extend_from_slice(&1u16.to_le_bytes()); // 1 entry
+        base.extend_from_slice(&ORIENTATION_TAG.to_le_bytes()); // 10..12
+        base.extend_from_slice(&3u16.to_le_bytes()); // SHORT: 12..14
+        base.extend_from_slice(&1u32.to_le_bytes()); // count=1: 14..18
+        assert_eq!(base.len(), 18);
+
+        let mut exif18 = base.clone();
+        assert!(!set_exif_orientation(&mut exif18, 1));
+
+        let mut exif19 = base;
+        exif19.push(6);
+        assert_eq!(exif19.len(), 19);
+        assert!(!set_exif_orientation(&mut exif19, 1));
+    }
+
+    #[test]
+    fn encode_jpeg_omits_oversized_exif_instead_of_corrupting() {
+        let mut big_exif = orientation_exif(1);
+        big_exif.resize(70_000, 0x55);
+        let embedded = Embedded {
+            exif: Some(big_exif),
+            xmp: None,
+        };
+        let bytes = encode(
+            &ramp(),
+            None,
+            &embedded,
+            ExportOptions {
+                format: ExportFormat::Jpeg,
+                quality: 85,
+                keep_metadata: true,
+            },
+        )
+        .unwrap();
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!(decoded.dimensions(), ramp().dimensions());
     }
 }

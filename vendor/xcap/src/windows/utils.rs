@@ -1,4 +1,4 @@
-use std::{ffi::c_void, mem};
+use std::{ffi::c_void, mem, sync::OnceLock};
 
 use scopeguard::{ScopeGuard, guard};
 use widestring::U16CString;
@@ -36,8 +36,8 @@ use crate::{Frame, XCapError, error::XCapResult};
 
 pub(super) fn get_build_number() -> u32 {
     unsafe {
-        let mut buf_len: u32 = 2048;
-        let mut buf: Vec<u16> = Vec::with_capacity(buf_len as usize);
+        let mut buf: Vec<u16> = vec![0u16; 1024];
+        let mut buf_len: u32 = (buf.len() * mem::size_of::<u16>()) as u32;
 
         let err = RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -53,7 +53,8 @@ pub(super) fn get_build_number() -> u32 {
             return 0;
         }
 
-        buf.set_len(buf_len as usize);
+        let len_u16 = (buf_len as usize) / mem::size_of::<u16>();
+        buf.truncate(len_u16.min(buf.len()));
 
         let build_version = U16CString::from_vec_truncate(buf)
             .to_string()
@@ -64,17 +65,20 @@ pub(super) fn get_build_number() -> u32 {
 }
 
 pub(super) fn get_os_major_version() -> u8 {
-    let build_number = get_build_number();
-    // https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_versions
-    if build_number >= 22000 {
-        11
-    } else if build_number >= 10240 {
-        10
-    } else if build_number >= 9200 {
-        8
-    } else {
-        7
-    }
+    static MAJOR: OnceLock<u8> = OnceLock::new();
+    *MAJOR.get_or_init(|| {
+        let build_number = get_build_number();
+        // https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_versions
+        if build_number >= 22000 {
+            11
+        } else if build_number >= 10240 {
+            10
+        } else if build_number >= 9200 {
+            8
+        } else {
+            7
+        }
+    })
 }
 
 pub(super) fn bgra_to_rgba(mut buffer: Vec<u8>) -> Vec<u8> {

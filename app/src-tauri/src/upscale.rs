@@ -35,8 +35,9 @@ pub struct Upscale(Arc<Inner>);
 
 struct Inner {
     store: Arc<Store>,
-    /// Stops the running download.
-    cancel_download: AtomicBool,
+    /// Per-job cancel flag for the active download; a newer download replaces
+    /// it without un-cancelling an older still-unwinding download.
+    download_cancel: Mutex<Arc<AtomicBool>>,
     /// Each model's session, created the first time it runs.
     upscalers: Mutex<HashMap<UpscaleModel, Arc<Upscaler>>>,
     /// Stops the upscale running; a newer one replaces it.
@@ -47,7 +48,7 @@ impl Upscale {
     pub fn new(ai: &Ai) -> Self {
         Self(Arc::new(Inner {
             store: ai.store(),
-            cancel_download: AtomicBool::new(false),
+            download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             upscalers: Mutex::default(),
             running: Mutex::new(Arc::new(AtomicBool::new(false))),
         }))
@@ -80,6 +81,25 @@ impl Inner {
         *running = Arc::clone(&fresh);
         fresh
     }
+
+    /// A fresh cancel flag for a new download, cancelling any older one.
+    fn begin_download(&self) -> Arc<AtomicBool> {
+        let fresh = Arc::new(AtomicBool::new(false));
+        let mut active = self
+            .download_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        active.store(true, Ordering::Relaxed);
+        *active = Arc::clone(&fresh);
+        fresh
+    }
+
+    fn cancel_active_download(&self) {
+        self.download_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .store(true, Ordering::Relaxed);
+    }
 }
 
 /// What is on disk of one model and the runtime it needs.
@@ -96,12 +116,12 @@ pub struct UpscaleModelStatus {
     pub remaining: u64,
 }
 
-/// `(bytes on disk, total bytes)` of an artifact.
-fn on_disk(store: &Store, id: &str) -> Result<(u64, u64), CommandError> {
+/// `(installed, bytes on disk, total bytes)` of an artifact.
+fn on_disk(store: &Store, id: &str) -> Result<(bool, u64, u64), CommandError> {
     Ok(match store.status(id)? {
-        Status::Installed { total } => (total, total),
-        Status::Partial { bytes, total } => (bytes, total),
-        Status::Missing { total } => (0, total),
+        Status::Installed { total } => (true, total, total),
+        Status::Partial { bytes, total } => (false, bytes, total),
+        Status::Missing { total } => (false, 0, total),
     })
 }
 
@@ -110,15 +130,16 @@ pub async fn upscale_status(
     upscale: State<'_, Upscale>,
 ) -> Result<Vec<UpscaleModelStatus>, CommandError> {
     let store = &upscale.0.store;
-    let (runtime_bytes, runtime_total) = on_disk(store, ONNX_RUNTIME)?;
+    let (runtime_installed, runtime_bytes, runtime_total) = on_disk(store, ONNX_RUNTIME)?;
     UpscaleModel::ALL
         .into_iter()
         .map(|model| {
-            let (bytes, total) = on_disk(store, model.artifact())?;
-            let remaining = (total - bytes) + (runtime_total - runtime_bytes);
+            let (model_installed, bytes, total) = on_disk(store, model.artifact())?;
+            let remaining =
+                total.saturating_sub(bytes) + runtime_total.saturating_sub(runtime_bytes);
             Ok(UpscaleModelStatus {
                 model,
-                installed: remaining == 0,
+                installed: model_installed && runtime_installed,
                 size: total,
                 remaining,
             })
@@ -136,17 +157,18 @@ pub async fn upscale_download(
     upscale: State<'_, Upscale>,
 ) -> Result<(), CommandError> {
     let upscale = Arc::clone(&upscale.0);
-    upscale.cancel_download.store(false, Ordering::Relaxed);
-    // ONNX Runtime waiting to be deleted is wanted again.
-    ai::keep_runtime(&upscale.store)?;
+    let cancel = upscale.begin_download();
     tauri::async_runtime::spawn_blocking(move || {
         let report = |progress| {
             let _ = on_progress.send(progress);
         };
-        upscale.store.download(
+        let store = &upscale.store;
+        store.download_with_prepare(
             &[ONNX_RUNTIME, model.artifact()],
+            // ONNX Runtime waiting to be deleted is wanted again.
+            || ai::keep_runtime(store),
             report,
-            &upscale.cancel_download,
+            &cancel,
         )
     })
     .await??;
@@ -155,7 +177,7 @@ pub async fn upscale_download(
 
 #[tauri::command]
 pub fn upscale_cancel_download(upscale: State<'_, Upscale>) {
-    upscale.0.cancel_download.store(true, Ordering::Relaxed);
+    upscale.0.cancel_active_download();
 }
 
 /// Deletes `model`, and ONNX Runtime with it when nothing else uses it.
@@ -167,14 +189,13 @@ pub async fn upscale_delete(
     let upscale = Arc::clone(&upscale.0);
     tauri::async_runtime::spawn_blocking(move || {
         // A running download holds the store until it stops.
-        upscale.cancel_download.store(true, Ordering::Relaxed);
+        upscale.cancel_active_download();
         upscale
             .upscalers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&model);
-        upscale.store.delete(model.artifact())?;
-        ai::release_runtime(&upscale.store)
+        ai::release_with_delete(&upscale.store, &[model.artifact()])
     })
     .await?
 }

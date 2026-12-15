@@ -38,7 +38,22 @@ recorder, picos neither builds against nor loads libpipewire.
   (picos-capture leaves its other windows out). xcap skipped them because
   reading their titles sends a message to the thread that owns them;
   picos lists windows on a worker thread while its main thread runs the
-  message loop.
+  message loop. Also fixes `get_app_name` UB: marks `LangCodePage`
+  `#[repr(C)]`, divides the byte length returned by `VerQueryValueW` by
+  `size_of::<LangCodePage>()`, and validates/reads version strings with
+  `read_unaligned`.
+- `src/macos/impl_monitor.rs`: `get_display_friendly_name` checks
+  `MainThreadMarker::new()` instead of `new_unchecked()` so worker-thread
+  calls fall back cleanly to `self.name()` via `.or_else(|_| self.name())`.
+- `src/windows/utils.rs`: `get_build_number` zero-initializes its `Vec<u16>`
+  buffer and truncates by `buf_len / 2` instead of exposing uninitialized
+  memory via `set_len(buf_len)`; `get_os_major_version` caches the result
+  in a `OnceLock<u8>`.
+- `src/windows/gdi.rs`: checks GDI handle creations (`GetWindowDC`,
+  `CreateCompatibleDC`, `CreateCompatibleBitmap`, `SelectObject`), restores
+  the prior `HGDIOBJ` via a `scopeguard` before `GetDIBits` and
+  `DeleteObject`, and uses checked arithmetic + fallible allocation for
+  the DIB buffer.
 
 Everything else is as published. To update xcap, copy the new release's
 `src`, `Cargo.toml`, `LICENSE`, `README.md`, and `build.rs` here and make

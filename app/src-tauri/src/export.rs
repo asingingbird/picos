@@ -44,6 +44,12 @@ pub async fn save_image<R: Runtime>(
     registry: State<'_, Registry>,
 ) -> Result<(), CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    let source_animated = registry
+        .get(entry.source)
+        .is_some_and(|source| source.info.animated);
+    if entry.info.animated || source_animated {
+        return Err(CommandError::NotWritable(entry.info.format));
+    }
     let format = ExportFormat::for_saving(entry.info.format)
         .ok_or(CommandError::NotWritable(entry.info.format))?;
     let options = ExportOptions {

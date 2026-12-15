@@ -276,7 +276,7 @@ impl Upscaler {
             // ONNX Runtime stops a run between operators once told to, so a
             // cancel need not wait for a tile, which can take seconds.
             scope.spawn(|| {
-                while !finished.load(Ordering::Relaxed) {
+                while !finished.load(Ordering::Acquire) {
                     if cancel.load(Ordering::Relaxed) {
                         let _ = options.terminate();
                         return;
@@ -284,6 +284,15 @@ impl Upscaler {
                     std::thread::sleep(CANCEL_POLL);
                 }
             });
+            // Ensure the cancel-watcher always exits even if inference or
+            // `progress` panics, preventing a `thread::scope` deadlock.
+            struct FinishGuard<'a>(&'a AtomicBool);
+            impl Drop for FinishGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Release);
+                }
+            }
+            let _finish = FinishGuard(&finished);
             let mut infer = |input: &[f32]| -> Result<Vec<f32>, UpscaleError> {
                 let tensor = TensorRef::from_array_view(([1, 3, tile, tile], input))
                     .map_err(UpscaleError::Inference)?;
@@ -298,10 +307,7 @@ impl Upscaler {
                     .map_err(UpscaleError::Inference)?;
                 Ok(values.to_vec())
             };
-            let result =
-                tiles::upscale_rgb(image, scale, self.tiling, &mut infer, &mut progress, cancel);
-            finished.store(true, Ordering::Relaxed);
-            result
+            tiles::upscale_rgb(image, scale, self.tiling, &mut infer, &mut progress, cancel)
         })?;
         if !image.color().has_alpha() {
             return Ok(rgb);

@@ -33,7 +33,18 @@ fn to_rgba_image(
     width: i32,
     height: i32,
 ) -> XCapResult<RgbaImage> {
-    let buffer_size = width * height * 4;
+    let w = usize::try_from(width).map_err(|_| XCapError::new("Invalid bitmap width"))?;
+    let h = usize::try_from(height).map_err(|_| XCapError::new("Invalid bitmap height"))?;
+    if w == 0 || h == 0 {
+        return Err(XCapError::new("Empty bitmap dimensions"));
+    }
+    let buffer_size = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| XCapError::new("Bitmap buffer size overflow"))?;
+    let size_image =
+        u32::try_from(buffer_size).map_err(|_| XCapError::new("Bitmap buffer size exceeds u32"))?;
+
     let mut bitmap_info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -41,14 +52,18 @@ fn to_rgba_image(
             biHeight: -height,
             biPlanes: 1,
             biBitCount: 32,
-            biSizeImage: buffer_size as u32,
+            biSizeImage: size_image,
             biCompression: 0,
             ..Default::default()
         },
         ..Default::default()
     };
 
-    let mut buffer = vec![0u8; buffer_size as usize];
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(buffer_size)
+        .map_err(|_| XCapError::new("Failed to allocate bitmap buffer"))?;
+    buffer.resize(buffer_size, 0u8);
 
     unsafe {
         let is_failed = GetDIBits(
@@ -83,27 +98,39 @@ fn delete_bitmap_object(val: HBITMAP) {
 pub(super) fn capture_monitor(x: i32, y: i32, width: i32, height: i32) -> XCapResult<RgbaImage> {
     unsafe {
         let hwnd = GetDesktopWindow();
-        let scope_guard_hdc_desktop_window = guard(GetWindowDC(Some(hwnd)), |val| {
+        let hdc_desktop_window = GetWindowDC(Some(hwnd));
+        if hdc_desktop_window.is_invalid() {
+            return Err(XCapError::new("GetWindowDC failed"));
+        }
+        let scope_guard_hdc_desktop_window = guard(hdc_desktop_window, |val| {
             if ReleaseDC(Some(hwnd), val) != 1 {
                 log::error!("ReleaseDC({:?}) failed: {:?}", val, GetLastError());
             }
         });
 
-        let scope_guard_mem = guard(
-            CreateCompatibleDC(Some(*scope_guard_hdc_desktop_window)),
-            |val| {
-                if !DeleteDC(val).as_bool() {
-                    log::error!("DeleteDC({:?}) failed: {:?}", val, GetLastError());
-                }
-            },
-        );
+        let hdc_mem = CreateCompatibleDC(Some(*scope_guard_hdc_desktop_window));
+        if hdc_mem.is_invalid() {
+            return Err(XCapError::new("CreateCompatibleDC failed"));
+        }
+        let scope_guard_mem = guard(hdc_mem, |val| {
+            if !DeleteDC(val).as_bool() {
+                log::error!("DeleteDC({:?}) failed: {:?}", val, GetLastError());
+            }
+        });
 
-        let scope_guard_h_bitmap = guard(
-            CreateCompatibleBitmap(*scope_guard_hdc_desktop_window, width, height),
-            delete_bitmap_object,
-        );
+        let h_bitmap = CreateCompatibleBitmap(*scope_guard_hdc_desktop_window, width, height);
+        if h_bitmap.is_invalid() {
+            return Err(XCapError::new("CreateCompatibleBitmap failed"));
+        }
+        let scope_guard_h_bitmap = guard(h_bitmap, delete_bitmap_object);
 
-        SelectObject(*scope_guard_mem, (*scope_guard_h_bitmap).into());
+        let previous_object = SelectObject(*scope_guard_mem, (*scope_guard_h_bitmap).into());
+        if previous_object.is_invalid() {
+            return Err(XCapError::new("SelectObject failed"));
+        }
+        let scope_guard_selected = guard(previous_object, |prev| {
+            SelectObject(*scope_guard_mem, prev);
+        });
 
         BitBlt(
             *scope_guard_mem,
@@ -116,6 +143,8 @@ pub(super) fn capture_monitor(x: i32, y: i32, width: i32, height: i32) -> XCapRe
             y,
             SRCCOPY,
         )?;
+
+        drop(scope_guard_selected);
 
         to_rgba_image(*scope_guard_mem, *scope_guard_h_bitmap, width, height)
     }
@@ -130,7 +159,11 @@ pub(super) fn capture_window(hwnd: HWND) -> XCapResult<RgbaImage> {
         let mut bitmap_width = window_width;
         let mut bitmap_height = window_height;
 
-        let scope_guard_hdc_window = guard(GetWindowDC(Some(hwnd)), |val| {
+        let hdc_window = GetWindowDC(Some(hwnd));
+        if hdc_window.is_invalid() {
+            return Err(XCapError::new("GetWindowDC failed"));
+        }
+        let scope_guard_hdc_window = guard(hdc_window, |val| {
             if ReleaseDC(Some(hwnd), val) != 1 {
                 log::error!("ReleaseDC({:?}) failed: {:?}", val, GetLastError());
             }
@@ -149,17 +182,28 @@ pub(super) fn capture_window(hwnd: HWND) -> XCapResult<RgbaImage> {
             bitmap_height = bitmap.bmHeight;
         }
 
-        let scope_guard_hdc_mem = guard(CreateCompatibleDC(Some(*scope_guard_hdc_window)), |val| {
+        let hdc_mem = CreateCompatibleDC(Some(*scope_guard_hdc_window));
+        if hdc_mem.is_invalid() {
+            return Err(XCapError::new("CreateCompatibleDC failed"));
+        }
+        let scope_guard_hdc_mem = guard(hdc_mem, |val| {
             if !DeleteDC(val).as_bool() {
                 log::error!("DeleteDC({:?}) failed: {:?}", val, GetLastError());
             }
         });
-        let scope_guard_h_bitmap = guard(
-            CreateCompatibleBitmap(*scope_guard_hdc_window, bitmap_width, bitmap_height),
-            delete_bitmap_object,
-        );
+        let h_bitmap = CreateCompatibleBitmap(*scope_guard_hdc_window, bitmap_width, bitmap_height);
+        if h_bitmap.is_invalid() {
+            return Err(XCapError::new("CreateCompatibleBitmap failed"));
+        }
+        let scope_guard_h_bitmap = guard(h_bitmap, delete_bitmap_object);
 
         let previous_object = SelectObject(*scope_guard_hdc_mem, (*scope_guard_h_bitmap).into());
+        if previous_object.is_invalid() {
+            return Err(XCapError::new("SelectObject failed"));
+        }
+        let scope_guard_selected = guard(previous_object, |prev| {
+            SelectObject(*scope_guard_hdc_mem, prev);
+        });
 
         let mut is_success = false;
 
@@ -194,7 +238,7 @@ pub(super) fn capture_window(hwnd: HWND) -> XCapResult<RgbaImage> {
             return Err(XCapError::new("Capture window failed"));
         }
 
-        SelectObject(*scope_guard_hdc_mem, previous_object);
+        drop(scope_guard_selected);
 
         let image = to_rgba_image(
             *scope_guard_hdc_mem,

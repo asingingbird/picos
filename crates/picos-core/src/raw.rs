@@ -123,8 +123,14 @@ pub(crate) fn find_preview<R: Read + Seek>(reader: &mut R, format: RawFormat) ->
     })
 }
 
+/// Maximum embedded JPEG preview byte length read from a RAW file (128 MiB).
+const MAX_PREVIEW_BYTES: u64 = 128 * 1024 * 1024;
+
 /// The bytes of `preview`, which [`find_preview`] found in `reader`.
 pub(crate) fn read_preview<R: Read + Seek>(reader: &mut R, preview: &Preview) -> Result<Vec<u8>> {
+    if preview.length > MAX_PREVIEW_BYTES {
+        return Err(damaged("preview too large"));
+    }
     let length = usize::try_from(preview.length).map_err(|_| damaged("preview too large"))?;
     Source::new(reader)?
         .read(preview.offset, length)?

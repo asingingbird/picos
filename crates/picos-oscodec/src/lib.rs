@@ -30,6 +30,22 @@ use libheif as platform;
 #[cfg(windows)]
 use wic as platform;
 
+/// Windows: sets `ORT_DISABLE_TELEMETRY=1` in the process environment if not
+/// already set, before worker threads start or ONNX Runtime loads (DESIGN.md §8.3).
+///
+/// Must be called from `main` before spawning threads.
+#[cfg(windows)]
+pub fn ensure_ort_telemetry_disabled() {
+    if std::env::var_os("ORT_DISABLE_TELEMETRY").is_none() {
+        // SAFETY: Called from `main` at process startup before spawning threads;
+        // on Windows `std::env::set_var` delegates to `SetEnvironmentVariableW`,
+        // which synchronizes PEB access internally.
+        unsafe {
+            std::env::set_var("ORT_DISABLE_TELEMETRY", "1");
+        }
+    }
+}
+
 /// How an HEIF file's primary picture is compressed, which decides the
 /// decoder it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +220,14 @@ impl Image {
     }
 }
 
+/// Shared decode pixel-buffer memory budget across WIC, ImageIO, and libheif
+/// (512 MiB, matching `image::Limits::default()`).
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
+const MAX_DECODE_BYTES: usize = 512 * 1024 * 1024;
+
 /// How many samples `width` × `height` pixels of `channels` channels
 /// hold, if that fits in memory.
 #[cfg_attr(
@@ -215,6 +239,41 @@ fn sample_count(width: u32, height: u32, channels: usize) -> Option<usize> {
         .ok()?
         .checked_mul(usize::try_from(height).ok()?)?
         .checked_mul(channels)
+}
+
+/// Computes `(row_bytes, total_bytes)` for a `width` × `height` frame and
+/// rejects frames exceeding [`MAX_DECODE_BYTES`].
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
+fn checked_buffer_bytes(
+    width: u32,
+    height: u32,
+    channels: usize,
+    bytes_per_sample: usize,
+) -> Result<(usize, usize), Error> {
+    let row = sample_count(width, 1, channels)
+        .and_then(|samples| samples.checked_mul(bytes_per_sample))
+        .ok_or_else(too_large)?;
+    let total = row
+        .checked_mul(usize::try_from(height).map_err(|_| too_large())?)
+        .ok_or_else(too_large)?;
+    if total > MAX_DECODE_BYTES {
+        return Err(too_large());
+    }
+    Ok((row, total))
+}
+
+/// Allocates a `Vec` of `capacity` fallibly, returning [`too_large`] on OOM.
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
+fn try_vec<T>(capacity: usize) -> Result<Vec<T>, Error> {
+    let mut vec = Vec::new();
+    vec.try_reserve_exact(capacity).map_err(|_| too_large())?;
+    Ok(vec)
 }
 
 /// The error for a picture whose pixels would not fit in memory.
@@ -251,5 +310,18 @@ mod tests {
         if usize::BITS == 64 {
             assert_eq!(sample_count(u32::MAX, u32::MAX, 4), None, "past usize::MAX");
         }
+    }
+
+    #[test]
+    fn checked_buffer_bytes_rejects_over_budget_frames() {
+        assert!(checked_buffer_bytes(4000, 3000, 4, 1).is_ok());
+        assert!(matches!(
+            checked_buffer_bytes(20_000, 20_000, 4, 1),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            checked_buffer_bytes(10_000, 10_000, 4, 2),
+            Err(Error::Unsupported(_))
+        ));
     }
 }

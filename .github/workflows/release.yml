@@ -19,8 +19,59 @@ on:
     tags: ['v*']
 
 jobs:
+  # Creates (or finds) the single draft release up front so the four parallel
+  # matrix builds attach assets to the same release ID instead of racing to
+  # create duplicate drafts.
+  prepare:
+    name: Prepare draft release
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check that the tag matches the app version
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml" >&2
+            exit 1
+          fi
+
+      - name: Create or find the draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG}\" and .draft) | .id" | head -n 1)"
+          if [ -z "$release_id" ]; then
+            body="$(cat <<'EOF'
+          picos is not code-signed, so each system asks once before it first opens it.
+
+          - **macOS:** open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag picos to Applications. Open it; when macOS says it could not verify picos, click Done. Then open System Settings → Privacy & Security, click Open Anyway (offered for about an hour), and confirm with your password.
+          - **Windows:** run the `.exe` installer (or the `.msi`). If SmartScreen says "Windows protected your PC", click More info, then Run anyway. Windows 11's Smart App Control, when it is on, blocks unsigned apps without that choice.
+          - **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage` executable (`chmod +x`) and run it.
+          EOF
+          )"
+            release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f name="picos $TAG" \
+              -f body="$body" \
+              -F draft=true \
+              -F prerelease=false \
+              --jq '.id')"
+          fi
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: prepare
     environment: release
     permissions:
       contents: write
@@ -42,16 +93,7 @@ jobs:
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Check that the tag matches the app version
-        shell: bash
-        run: |
-          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml" >&2
-            exit 1
-          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # nasm assembles rav1d's x86_64 code (AVIF decoding); every x86_64
       # target needs it, including the Intel macOS build on an ARM runner.
@@ -84,11 +126,11 @@ jobs:
           toolchain="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
           rustup toolchain install "$toolchain" --profile minimal --target ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -114,7 +156,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
 
-      - uses: tauri-apps/tauri-action@v1
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The certificate imported above, by its common name: Tauri signs
@@ -126,22 +168,22 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: picos v__VERSION__
-          releaseBody: |
-            picos is not code-signed, so each system asks once before it first opens it.
-
-            - **macOS:** open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag picos to Applications. Open it; when macOS says it could not verify picos, click Done. Then open System Settings → Privacy & Security, click Open Anyway (offered for about an hour), and confirm with your password.
-            - **Windows:** run the `.exe` installer (or the `.msi`). If SmartScreen says "Windows protected your PC", click More info, then Run anyway. Windows 11's Smart App Control, when it is on, blocks unsigned apps without that choice.
-            - **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage` executable (`chmod +x`) and run it.
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           # Updater bundles are made here only, so local builds need no key.
           # Each build would also rewrite latest.json, losing a platform
           # when two finish together (tauri-apps/tauri-action#1270): the
           # `manifest` job writes it once instead.
           args: --target ${{ matrix.target }} --config {"bundle":{"createUpdaterArtifacts":true}}
           uploadUpdaterJson: false
+
+      - name: Remove temporary macOS signing keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          if [ -f "$keychain" ]; then
+            security delete-keychain "$keychain" || true
+          fi
+          rm -f "$RUNNER_TEMP/picos.p12"
 
   # latest.json from the draft's assets once all four builds are in. It
   # needs no key: the signatures are the `.sig` files the builds uploaded.
@@ -152,9 +194,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Write latest.json and attach it to the draft
         env:

@@ -439,17 +439,32 @@ impl Thumbnails {
             return Ok(thumb);
         }
         let slot = Arc::clone(lock(&self.in_flight).entry(key).or_default());
-        let result = self.fill(&slot, key, source, render);
-
-        // The last request holding the slot removes it. Checking the count
-        // and dropping this request's reference under the same lock keeps
-        // two requests from both seeing the other's reference.
-        let mut in_flight = lock(&self.in_flight);
-        if Arc::strong_count(&slot) == 2 {
-            in_flight.remove(&key);
+        // Remove the slot from `in_flight` even if `fill` unwinds on panic.
+        // Checking the count and dropping this request's reference under the
+        // same lock keeps two requests from both seeing the other's reference.
+        struct InFlightGuard<'a> {
+            in_flight: &'a Mutex<HashMap<Key, Arc<Slot>>>,
+            key: Key,
+            slot: Option<Arc<Slot>>,
         }
-        drop(slot);
-        drop(in_flight);
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                let mut in_flight = lock(self.in_flight);
+                if let Some(slot) = self.slot.take() {
+                    if Arc::strong_count(&slot) == 2 {
+                        in_flight.remove(&self.key);
+                    }
+                    drop(slot);
+                }
+            }
+        }
+        let guard = InFlightGuard {
+            in_flight: &self.in_flight,
+            key,
+            slot: Some(slot),
+        };
+        let result = self.fill(guard.slot.as_ref().expect("slot held"), key, source, render);
+        drop(guard);
         // The next listing gives this version a new ID, which the filmstrip
         // asks for once the codec is there.
         if let Err(picos_core::Error::CodecMissing(_)) = result {

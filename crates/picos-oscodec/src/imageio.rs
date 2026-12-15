@@ -13,7 +13,7 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::{CGImageSource, CGImageSourceStatus, kCGImagePropertyOrientation};
 
-use crate::{Codec, Error, Image, Pixels, sample_count, too_large};
+use crate::{Codec, Error, Image, Pixels, checked_buffer_bytes, too_large, try_vec};
 
 pub(crate) fn check(_codec: Codec) -> Result<(), Error> {
     Ok(())
@@ -64,12 +64,8 @@ pub(crate) fn decode(path: &Path, _codec: Codec) -> Result<Image, Error> {
     let channel_bytes = if deep { 2 } else { 1 };
     // CoreGraphics draws only into four channels, alpha premultiplied or
     // skipped (Quartz 2D Programming Guide, "Supported Pixel Formats").
-    let row = sample_count(width_u32, 1, 4)
-        .and_then(|samples| samples.checked_mul(channel_bytes))
-        .ok_or_else(too_large)?;
-    let bytes = row.checked_mul(height).ok_or_else(too_large)?;
-    let mut buffer = Vec::new();
-    buffer.try_reserve_exact(bytes).map_err(|_| too_large())?;
+    let (row, bytes) = checked_buffer_bytes(width_u32, height_u32, 4, channel_bytes)?;
+    let mut buffer = try_vec::<u8>(bytes)?;
     buffer.resize(bytes, 0u8);
     let alpha_info = if alpha {
         CGImageAlphaInfo::PremultipliedLast
@@ -104,23 +100,21 @@ pub(crate) fn decode(path: &Path, _codec: Codec) -> Result<Image, Error> {
     drop(context);
 
     let pixels = if deep {
-        let mut samples: Vec<u16> = buffer
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|sample| u16::from_le_bytes(*sample))
-            .collect();
+        let chunks = buffer.as_chunks::<2>().0;
+        let mut samples = try_vec::<u16>(chunks.len())?;
+        samples.extend(chunks.iter().map(|sample| u16::from_le_bytes(*sample)));
+        drop(buffer);
         if alpha {
             unpremultiply(&mut samples, u16::MAX);
             Pixels::Rgba16(samples)
         } else {
-            Pixels::Rgb16(rgb(&samples))
+            Pixels::Rgb16(rgb(&samples)?)
         }
     } else if alpha {
         unpremultiply(&mut buffer, u8::MAX);
         Pixels::Rgba8(buffer)
     } else {
-        Pixels::Rgb8(rgb(&buffer))
+        Pixels::Rgb8(rgb(&buffer)?)
     };
     Image::new(width_u32, height_u32, pixels, icc_profile, orientation)
 }
@@ -150,12 +144,14 @@ fn refused(source: &CGImageSource) -> Error {
 }
 
 /// Drops the fourth sample of every pixel.
-fn rgb<T: Copy>(rgbx: &[T]) -> Vec<T> {
-    rgbx.as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b, _]| [r, g, b])
-        .collect()
+fn rgb<T: Copy>(rgbx: &[T]) -> Result<Vec<T>, Error> {
+    let chunks = rgbx.as_chunks::<4>().0;
+    let out_len = chunks.len().checked_mul(3).ok_or_else(too_large)?;
+    let mut out = try_vec::<T>(out_len)?;
+    for &[r, g, b, _] in chunks {
+        out.extend_from_slice(&[r, g, b]);
+    }
+    Ok(out)
 }
 
 /// Divides the color samples of every RGBA pixel by its alpha.

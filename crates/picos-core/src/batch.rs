@@ -456,9 +456,25 @@ pub fn plan(
         }
     }
     // The names of the chosen files that are in the folder results go to.
+    // Canonicalize when both directories exist so symlinks, `/tmp` vs
+    // `/private/tmp`, `\\?\`, and case-insensitive paths cannot bypass
+    // `ReplacesSource`.
+    let folder_canonical = fs::canonicalize(folder).ok();
+    let folder_canonical_key = folder_canonical
+        .as_deref()
+        .map(|p| normalize_dir_key(p, rules));
+    let folder_key = normalize_dir_key(folder, rules);
     let in_folder = |path: &Path| {
         let name = path.file_name()?.to_string_lossy();
-        (path.parent() == Some(folder)).then(|| rules.key(&name))
+        let parent = path.parent()?;
+        let matches = same_folder(
+            parent,
+            folder_canonical.as_deref(),
+            folder_canonical_key.as_deref(),
+            &folder_key,
+            rules,
+        );
+        matches.then(|| rules.key(&name))
     };
     let sources: HashSet<String> = items
         .iter()
@@ -478,6 +494,57 @@ pub fn plan(
         }
     }
     Ok(items)
+}
+
+fn normalize_dir_key(path: &Path, rules: Rules) -> String {
+    use std::path::Component;
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if parts
+                    .last()
+                    .is_some_and(|p| p != ".." && p != "/" && !p.ends_with(':'))
+                {
+                    parts.pop();
+                } else {
+                    parts.push("..".to_owned());
+                }
+            }
+            Component::RootDir => parts.push("/".to_owned()),
+            Component::Prefix(prefix) => {
+                let s = prefix.as_os_str().to_string_lossy();
+                let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+                parts.push(rules.key(s));
+            }
+            Component::Normal(seg) => parts.push(rules.key(&seg.to_string_lossy())),
+        }
+    }
+    parts.join("/")
+}
+
+fn same_folder(
+    parent: &Path,
+    folder_canonical: Option<&Path>,
+    folder_canonical_key: Option<&str>,
+    folder_key: &str,
+    rules: Rules,
+) -> bool {
+    if let Some(fc) = folder_canonical
+        && let Ok(pc) = fs::canonicalize(parent)
+    {
+        if pc == fc {
+            return true;
+        }
+        if rules.case_insensitive
+            && let Some(fc_key) = folder_canonical_key
+        {
+            return normalize_dir_key(&pc, rules) == fc_key;
+        }
+        return false;
+    }
+    normalize_dir_key(parent, rules) == folder_key
 }
 
 /// The result of one readable source, before it is compared with the rest.
@@ -1196,5 +1263,54 @@ mod tests {
         let (source, result) = rendered("a.jpg", &jpeg, &options);
         assert_ne!(result, source);
         assert!(!result.windows(4).any(|window| window == b"Exif"));
+    }
+
+    #[test]
+    fn plan_detects_replaces_source_across_case_and_unnormalized_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let photos = dir.path().join("Photos");
+        fs::create_dir_all(&photos).unwrap();
+        let a = photos.join("a.jpg");
+        let b = photos.join("b.jpg");
+        fs::write(&a, jpeg_bytes(8, 8)).unwrap();
+        fs::write(&b, jpeg_bytes(8, 8)).unwrap();
+
+        let sources: Vec<std::result::Result<Source, Unreadable>> = [&a, &b]
+            .into_iter()
+            .map(|p| {
+                probe(p).map_err(|error| Unreadable {
+                    path: p.clone(),
+                    message: error.to_string(),
+                })
+            })
+            .collect();
+        // Output folder points to the same directory via an unnormalized `sub/..` path.
+        let sub = photos.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let alias = sub.join("..");
+        let existing = Existing::read(&alias, Rules::native());
+        // Rename `a.jpg` -> `b.jpg` and `b.jpg` -> `c.jpg`: `a` would overwrite unread `b`.
+        let mut opts = options("b");
+        opts.pattern = "{name}".to_owned();
+        // Force `a.jpg` to output `b.jpg` by giving a pattern that maps `a` -> `b` using `{n}`:
+        // with start=1 and `1.jpg` + `2.jpg`, renaming to `{n}` starting at 2 makes `1.jpg` -> `2.jpg`.
+        let f1 = photos.join("1.jpg");
+        let f2 = photos.join("2.jpg");
+        fs::write(&f1, jpeg_bytes(8, 8)).unwrap();
+        fs::write(&f2, jpeg_bytes(8, 8)).unwrap();
+        let _ = sources;
+        let numbered_sources: Vec<std::result::Result<Source, Unreadable>> = [&f1, &f2]
+            .into_iter()
+            .map(|p| {
+                probe(p).map_err(|error| Unreadable {
+                    path: p.clone(),
+                    message: error.to_string(),
+                })
+            })
+            .collect();
+        let mut opts = options("{n}");
+        opts.start = 2;
+        let items = plan(&numbered_sources, &opts, &alias, &existing, Rules::native()).unwrap();
+        assert_eq!(items[0].issue, Some(Issue::ReplacesSource));
     }
 }

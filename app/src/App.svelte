@@ -995,7 +995,9 @@
   /** Save replaces the file, so it asks first unless the user said not to. */
   function askToSave(): void {
     if (!edit || !viewer.current) return;
-    if (!savingFormat(viewer.current.info.format)) return showToast(t('toast.saveUnsupported'));
+    if (!savingFormat(viewer.current.info.format) || viewer.current.info.animated) {
+      return showToast(t('toast.saveUnsupported'));
+    }
     if (!askBeforeSave) return void saveEdits();
     dontAskAgain = false;
     confirmingSave = true;

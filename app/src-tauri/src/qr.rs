@@ -2,18 +2,80 @@
 //! in an image on the clipboard, and making a code as PNG or SVG, with the
 //! open image as an optional logo.
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use image::{DynamicImage, RgbaImage};
 use picos_core::qr::{self, Content, EncodeOptions, Found, Logo};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Runtime, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
 use crate::registry::Registry;
+use crate::window::MAIN;
+
+/// Maximum number of scanned web addresses kept in memory.
+const MAX_SCANNED_URLS: usize = 256;
+
+/// Web addresses seen in QR codes scanned in this session (`qr_scan`,
+/// `qr_scan_clipboard`, and screen-capture QR scans). `open_scanned_url`
+/// only opens addresses recorded here so a compromised webview cannot
+/// bypass the opener allowlist to open arbitrary URLs (DESIGN.md §8.2).
+#[derive(Default)]
+pub struct ScannedUrls(Mutex<ScannedUrlsInner>);
+
+#[derive(Default)]
+struct ScannedUrlsInner {
+    order: VecDeque<String>,
+    set: HashSet<String>,
+}
+
+impl ScannedUrls {
+    pub fn record(&self, found: &[Found]) {
+        let mut urls = Vec::new();
+        for item in found {
+            match &item.content {
+                Content::Url { url } => {
+                    if let Some(normalized) = normalize_web_address(url) {
+                        urls.push(normalized);
+                    }
+                }
+                Content::Vcard { url: Some(url), .. } => {
+                    if let Some(normalized) = normalize_web_address(url) {
+                        urls.push(normalized);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if urls.is_empty() {
+            return;
+        }
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for url in urls {
+            if inner.set.insert(url.clone()) {
+                inner.order.push_back(url);
+                while inner.order.len() > MAX_SCANNED_URLS {
+                    if let Some(old) = inner.order.pop_front() {
+                        inner.set.remove(&old);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn allows(&self, normalized: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set
+            .contains(normalized)
+    }
+}
 
 /// Every code in the image `id`, as it shows: its edits applied.
 #[tauri::command]
@@ -21,14 +83,20 @@ pub async fn qr_scan(
     id: u64,
     registry: State<'_, Registry>,
     edits: State<'_, Edits>,
+    scanned: State<'_, ScannedUrls>,
 ) -> Result<Vec<Found>, CommandError> {
     let image = shown(id, &registry, &edits)?;
-    Ok(tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?)
+    let found = tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?;
+    scanned.record(&found);
+    Ok(found)
 }
 
 /// Every code in the image on the clipboard; none when it holds no image.
 #[tauri::command]
-pub async fn qr_scan_clipboard<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Found>, CommandError> {
+pub async fn qr_scan_clipboard<R: Runtime>(
+    app: AppHandle<R>,
+    scanned: State<'_, ScannedUrls>,
+) -> Result<Vec<Found>, CommandError> {
     let Ok(copied) = app.clipboard().read_image() else {
         return Ok(Vec::new());
     };
@@ -37,7 +105,9 @@ pub async fn qr_scan_clipboard<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Foun
         return Ok(Vec::new());
     };
     let image = DynamicImage::ImageRgba8(pixels);
-    Ok(tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?)
+    let found = tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?;
+    scanned.record(&found);
+    Ok(found)
 }
 
 /// The image `id` as the viewer shows it: upright, its edits applied.
@@ -143,30 +213,57 @@ pub async fn copy_text<R: Runtime>(text: String, app: AppHandle<R>) -> Result<()
 }
 
 /// Opens a scanned code's web address in the browser. Only `http` and
-/// `https` are opened, whatever the code holds, so a code cannot start
-/// another program through a URL scheme (DESIGN.md §8.2).
+/// `https` addresses previously produced by a QR scan are opened, and only
+/// from the main window, passing the parsed/normalized URL (DESIGN.md §8.2).
 #[tauri::command]
-pub fn open_scanned_url<R: Runtime>(url: String, app: AppHandle<R>) -> Result<(), CommandError> {
-    if !is_web_address(&url) {
+pub fn open_scanned_url<R: Runtime>(
+    url: String,
+    window: WebviewWindow<R>,
+    scanned: State<'_, ScannedUrls>,
+    app: AppHandle<R>,
+) -> Result<(), CommandError> {
+    if window.label() != MAIN {
         return Err(CommandError::NotWebAddress);
     }
-    app.opener().open_url(url, None::<&str>)?;
+    let normalized = normalize_web_address(&url).ok_or(CommandError::NotWebAddress)?;
+    if !scanned.allows(&normalized) {
+        return Err(CommandError::NotWebAddress);
+    }
+    app.opener().open_url(normalized, None::<&str>)?;
     Ok(())
 }
 
-fn is_web_address(url: &str) -> bool {
-    tauri::Url::parse(url)
-        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+fn normalize_web_address(url: &str) -> Option<String> {
+    let parsed = tauri::Url::parse(url).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some())
+        .then(|| parsed.as_str().to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn found_url(url: &str) -> Found {
+        Found {
+            text: url.to_owned(),
+            content: Content::Url {
+                url: url.to_owned(),
+            },
+            format: "qrcode".to_owned(),
+            corners: Vec::new(),
+        }
+    }
+
     #[test]
     fn only_web_addresses_open() {
-        assert!(is_web_address("https://example.com/a?b=c"));
-        assert!(is_web_address("HTTP://EXAMPLE.COM"));
+        assert_eq!(
+            normalize_web_address("https://example.com/a?b=c").as_deref(),
+            Some("https://example.com/a?b=c")
+        );
+        assert_eq!(
+            normalize_web_address("HTTP://EXAMPLE.COM").as_deref(),
+            Some("http://example.com/")
+        );
         for refused in [
             "file:///C:/Windows/System32/calc.exe",
             "javascript:alert(1)",
@@ -174,7 +271,18 @@ mod tests {
             "https://",
             "example.com",
         ] {
-            assert!(!is_web_address(refused), "{refused}");
+            assert!(normalize_web_address(refused).is_none(), "{refused}");
         }
+    }
+
+    #[test]
+    fn only_recorded_scanned_urls_are_allowed() {
+        let scanned = ScannedUrls::default();
+        let target = normalize_web_address("https://example.com/qr").unwrap();
+        assert!(!scanned.allows(&target));
+
+        scanned.record(&[found_url("https://example.com/qr")]);
+        assert!(scanned.allows(&target));
+        assert!(!scanned.allows("https://evil.example/exfil"));
     }
 }

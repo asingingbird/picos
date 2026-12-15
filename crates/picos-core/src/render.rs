@@ -103,6 +103,7 @@ fn decode_preview<R: Read + Seek>(reader: &mut R, format: RawFormat) -> Result<D
     let preview = raw::find_preview(reader, format)?;
     let jpeg = raw::read_preview(reader, &preview)?;
     let mut decoder = JpegDecoder::new(Cursor::new(jpeg))?;
+    decoder.set_limits(image::Limits::default())?;
     let icc_profile = decoder
         .icc_profile()
         .ok()
@@ -315,7 +316,11 @@ fn jpeg_reduced(
     side: u32,
     orientation: Option<Orientation>,
 ) -> Result<Option<Decoded>> {
+    const MAX_REDUCED_DECODE_BYTES: usize = 512 * 1024 * 1024;
+    const MAX_PROGRESSIVE_COEFF_BYTES: u64 = 256 * 1024 * 1024;
+
     let mut decoder = jpeg_decoder::Decoder::new(reader);
+    decoder.set_max_decoding_buffer_size(MAX_REDUCED_DECODE_BYTES);
     let Some(info) = decoder.read_info().ok().and_then(|()| decoder.info()) else {
         return Ok(None);
     };
@@ -324,6 +329,26 @@ fn jpeg_reduced(
     }
     // A square fits the same whichever way the orientation turns the image.
     let (width, height) = (u32::from(info.width), u32::from(info.height));
+    let channels: u64 = if info.pixel_format == PixelFormat::L8 {
+        1
+    } else {
+        3
+    };
+    // Progressive JPEGs allocate full-resolution `i16` DCT coefficient planes
+    // before downscaling, bypassing `scale()`. Fall back to `decode_file`
+    // (which enforces `image::Limits::default()`) when those planes would blow
+    // the memory budget.
+    if info.coding_process == jpeg_decoder::CodingProcess::DctProgressive {
+        let aligned_w = u64::from(width).div_ceil(16) * 16;
+        let aligned_h = u64::from(height).div_ceil(16) * 16;
+        let coeff_bytes = aligned_w
+            .checked_mul(aligned_h)
+            .and_then(|px| px.checked_mul(channels))
+            .and_then(|s| s.checked_mul(2));
+        if coeff_bytes.is_none_or(|b| b > MAX_PROGRESSIVE_COEFF_BYTES) {
+            return Ok(None);
+        }
+    }
     let (fitted_width, fitted_height) = fit_within(width, height, side, side);
     let (covering_width, covering_height) = [1, 2, 4, 8]
         .into_iter()

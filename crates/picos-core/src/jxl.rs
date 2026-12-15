@@ -14,8 +14,8 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageError, Luma, LumaA, Pixel, Rgb, Rgba};
 use jxl_oxide::color::{ColourEncoding, ColourSpace, Primaries, TransferFunction, WhitePoint};
 use jxl_oxide::{
-    AuxBoxData, EnumColourEncoding, FrameBufferSample, ImageStream, InitializeResult, JxlImage,
-    PixelFormat, RenderingIntent,
+    AllocTracker, AuxBoxData, EnumColourEncoding, FrameBufferSample, ImageStream, InitializeResult,
+    JxlImage, PixelFormat, RenderingIntent,
 };
 use moxcms::{ColorProfile, Layout, TransformF32Executor, TransformOptions};
 use rayon::prelude::*;
@@ -46,10 +46,21 @@ pub(crate) struct Header {
     pub icc_profile: bool,
 }
 
+/// Maximum decoded pixel + internal grid memory budget (512 MiB, matching
+/// `image::Limits::default()`).
+const MAX_DECODE_BYTES: usize = 512 * 1024 * 1024;
+/// Maximum bytes read/allocated while parsing a JXL header or aux boxes.
+const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum input bytes read while decoding frame 0 or embedded metadata.
+const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Reads the header of the JPEG XL file `reader` starts with, without
 /// decoding any frame.
-pub(crate) fn read_header(mut reader: impl Read) -> Result<Header> {
-    let mut uninit = JxlImage::builder().build_uninit();
+pub(crate) fn read_header(reader: impl Read) -> Result<Header> {
+    let mut reader = reader.take(MAX_HEADER_BYTES as u64);
+    let mut uninit = JxlImage::builder()
+        .alloc_tracker(AllocTracker::with_limit(MAX_HEADER_BYTES))
+        .build_uninit();
     let mut buffer = vec![0; 64 * 1024];
     let mut valid = 0;
     let mut image = loop {
@@ -92,10 +103,80 @@ pub(crate) fn read_header(mut reader: impl Read) -> Result<Header> {
     })
 }
 
+/// Rejects a JXL image whose output pixel buffer would exceed [`MAX_DECODE_BYTES`].
+fn check_output_budget(width: u32, height: u32, channels: usize, deep: bool) -> Result<usize> {
+    let bytes_per_sample = if deep { 2usize } else { 1usize };
+    let samples = usize::try_from(width)
+        .ok()
+        .and_then(|w| w.checked_mul(usize::try_from(height).ok()?))
+        .and_then(|px| px.checked_mul(channels))
+        .ok_or_else(|| decoding("the image is too large"))?;
+    let total_bytes = samples
+        .checked_mul(bytes_per_sample)
+        .ok_or_else(|| decoding("the image is too large"))?;
+    if total_bytes > MAX_DECODE_BYTES {
+        return Err(decoding("the image is too large"));
+    }
+    Ok(samples)
+}
+
 /// Decodes the first frame of the JPEG XL file `reader` holds, upright,
 /// with the RGB profile its pixels are in (`None` for sRGB).
 pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>)> {
-    let mut image = JxlImage::builder().read(reader).map_err(jxl_error)?;
+    let mut reader = reader.take(MAX_INPUT_BYTES);
+    let mut uninit = JxlImage::builder()
+        .alloc_tracker(AllocTracker::with_limit(MAX_DECODE_BYTES))
+        .build_uninit();
+    let mut chunk = vec![0; 64 * 1024];
+    let mut valid = 0;
+    let mut image = loop {
+        let read = reader.read(&mut chunk[valid..])?;
+        if read == 0 {
+            return Err(decoding("the file ends inside its header"));
+        }
+        valid += read;
+        let consumed = uninit.feed_bytes(&chunk[..valid]).map_err(jxl_error)?;
+        chunk.copy_within(consumed..valid, 0);
+        valid -= consumed;
+        match uninit.try_init().map_err(jxl_error)? {
+            InitializeResult::NeedMoreData(more) => uninit = more,
+            InitializeResult::Initialized(image) => break image,
+        }
+    };
+
+    let format = image.pixel_format();
+    let deep = image.image_header().metadata.bit_depth.bits_per_sample() > 8;
+    let header_channels = match format {
+        PixelFormat::Gray => 1,
+        PixelFormat::Graya => 2,
+        PixelFormat::Rgb => 3,
+        PixelFormat::Rgba | PixelFormat::Cmyk => 4,
+        PixelFormat::Cmyka => 5,
+    };
+    check_output_budget(image.width(), image.height(), header_channels, deep)?;
+
+    // Feed only until the first keyframe is loaded so animations do not buffer
+    // subsequent frames in memory.
+    while image.num_loaded_keyframes() == 0 {
+        if valid > 0 {
+            let consumed = image.feed_bytes(&chunk[..valid]).map_err(jxl_error)?;
+            chunk.copy_within(consumed..valid, 0);
+            valid -= consumed;
+            if image.num_loaded_keyframes() > 0 {
+                break;
+            }
+        }
+        if valid == chunk.len() {
+            return Err(decoding("stalled while decoding JPEG XL"));
+        }
+        let read = reader.read(&mut chunk[valid..])?;
+        if read == 0 {
+            image.finalize().map_err(jxl_error)?;
+            break;
+        }
+        valid += read;
+    }
+
     if image.num_loaded_keyframes() == 0 {
         return Err(decoding("the file ends before its first frame"));
     }
@@ -108,13 +189,15 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
     let render = image.render_frame(0).map_err(jxl_error)?;
     let mut stream = render.stream();
     let (width, height) = (stream.width(), stream.height());
-    let samples = usize::try_from(stream.channels())
-        .ok()
-        .and_then(|channels| channels.checked_mul(usize::try_from(width).ok()?))
-        .and_then(|row| row.checked_mul(usize::try_from(height).ok()?))
-        .ok_or_else(|| decoding("the image is too large"))?;
+    let channels =
+        usize::try_from(stream.channels()).map_err(|_| decoding("the image is too large"))?;
+    let samples = check_output_budget(width, height, channels, deep)?;
     let image = if deep {
-        let mut pixels = vec![0u16; samples];
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(samples)
+            .map_err(|_| decoding("the image is too large"))?;
+        pixels.resize(samples, 0u16);
         write(&mut stream, wide.as_ref(), &mut pixels)?;
         match format {
             PixelFormat::Gray => {
@@ -132,7 +215,11 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
             PixelFormat::Cmyk | PixelFormat::Cmyka => return Err(cmyk_error()),
         }
     } else {
-        let mut pixels = vec![0u8; samples];
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(samples)
+            .map_err(|_| decoding("the image is too large"))?;
+        pixels.resize(samples, 0u8);
         write(&mut stream, wide.as_ref(), &mut pixels)?;
         match format {
             PixelFormat::Gray => {
@@ -154,7 +241,10 @@ pub(crate) fn decode(reader: impl Read) -> Result<(DynamicImage, Option<Vec<u8>>
 /// The EXIF (a TIFF structure) and XMP of the JPEG XL file `reader`
 /// holds, from its container's `Exif` and `xml ` boxes.
 pub(crate) fn read_embedded(reader: impl Read) -> Result<Embedded> {
-    let image = JxlImage::builder().read(reader).map_err(jxl_error)?;
+    let image = JxlImage::builder()
+        .alloc_tracker(AllocTracker::with_limit(MAX_HEADER_BYTES))
+        .read(reader.take(MAX_INPUT_BYTES))
+        .map_err(jxl_error)?;
     let boxes = image.aux_boxes();
     // A damaged box costs only that box.
     let exif = match boxes.first_exif() {

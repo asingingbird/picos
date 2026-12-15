@@ -1,4 +1,3 @@
-use core::slice;
 use std::{ffi::c_void, mem, ptr};
 
 use image::RgbaImage;
@@ -166,7 +165,8 @@ fn get_window_title(hwnd: HWND) -> XCapResult<String> {
     }
 }
 
-#[derive(Debug, Default)]
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
 struct LangCodePage {
     pub w_language: u16,
     pub w_code_page: u16,
@@ -248,8 +248,17 @@ fn get_app_name(pid: u32) -> XCapResult<String> {
         )
         .ok()?;
 
-        let lang_code_pages: &[LangCodePage] =
-            slice::from_raw_parts(lang_code_pages_ptr.cast(), lang_code_pages_length as usize);
+        let lang_code_pages: Vec<LangCodePage> =
+            if lang_code_pages_ptr.is_null() || lang_code_pages_length == 0 {
+                Vec::new()
+            } else {
+                let count =
+                    (lang_code_pages_length as usize) / std::mem::size_of::<LangCodePage>();
+                let src = lang_code_pages_ptr.cast::<LangCodePage>();
+                (0..count)
+                    .map(|i| ptr::read_unaligned(src.add(i)))
+                    .collect()
+            };
 
         // 按照 keys 的顺序读取文件的属性值
         // 优先读取 FileDescription
@@ -262,7 +271,7 @@ fn get_app_name(pid: u32) -> XCapResult<String> {
         ];
 
         for key in keys {
-            for lang_code_page in lang_code_pages {
+            for lang_code_page in &lang_code_pages {
                 let query_key = HSTRING::from(format!(
                     "\\StringFileInfo\\{:04x}{:04x}\\{}",
                     lang_code_page.w_language, lang_code_page.w_code_page, key
@@ -279,11 +288,15 @@ fn get_app_name(pid: u32) -> XCapResult<String> {
                 )
                 .as_bool();
 
-                if !is_success {
+                if !is_success || value_ptr.is_null() || value_length == 0 {
                     continue;
                 }
 
-                let value = slice::from_raw_parts(value_ptr.cast(), value_length as usize);
+                let mut value = Vec::with_capacity(value_length as usize);
+                let src = value_ptr.cast::<u16>();
+                for i in 0..value_length as usize {
+                    value.push(ptr::read_unaligned(src.add(i)));
+                }
                 let attr = U16CString::from_vec_truncate(value).to_string()?;
                 let attr = attr.trim();
 

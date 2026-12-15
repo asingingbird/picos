@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use libloading::Library;
 
-use crate::{Codec, Error, Hint, Image, Pixels, sample_count, too_large};
+use crate::{Codec, Error, Hint, Image, Pixels, checked_buffer_bytes, too_large, try_vec};
 
 pub(crate) fn check(codec: Codec) -> Result<(), Error> {
     let heif = Libheif::get()?;
@@ -96,9 +96,7 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     };
     let channels = if alpha { 4 } else { 3 };
     let channel_bytes = if deep { 2 } else { 1 };
-    let row = sample_count(width, 1, channels)
-        .and_then(|samples| samples.checked_mul(channel_bytes))
-        .ok_or_else(too_large)?;
+    let (row, total) = checked_buffer_bytes(width, height, channels, channel_bytes)?;
     let mut stride: c_int = 0;
     // SAFETY: `decoded` is live and has an interleaved plane, as it was
     // decoded into one; `stride` is a local out pointer.
@@ -107,10 +105,7 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     if plane.is_null() || stride < row {
         return Err(Error::Damaged("libheif decoded no pixels".to_owned()));
     }
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(row.checked_mul(height as usize).ok_or_else(too_large)?)
-        .map_err(|_| too_large())?;
+    let mut bytes = try_vec::<u8>(total)?;
     for y in 0..height as usize {
         // SAFETY: libheif's plane holds `height` rows `stride` bytes apart,
         // each at least `row` bytes long, and lives as long as `decoded`.
@@ -121,15 +116,12 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
     let pixels = if deep {
         // Samples hold `bits` bits (10 or 12), stretched to 16 here.
         let max = (1u32 << bits.clamp(9, 16)) - 1;
-        let samples = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|sample| {
-                let value = u32::from(u16::from_le_bytes(*sample)).min(max);
-                ((value * 65535 + max / 2) / max) as u16
-            })
-            .collect();
+        let chunks = bytes.as_chunks::<2>().0;
+        let mut samples = try_vec::<u16>(chunks.len())?;
+        samples.extend(chunks.iter().map(|sample| {
+            let value = u32::from(u16::from_le_bytes(*sample)).min(max);
+            ((value * 65535 + max / 2) / max) as u16
+        }));
         if alpha {
             Pixels::Rgba16(samples)
         } else {

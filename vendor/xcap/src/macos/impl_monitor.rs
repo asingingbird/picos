@@ -24,7 +24,9 @@ pub(crate) struct ImplMonitor {
 }
 
 fn get_display_friendly_name(display_id: CGDirectDisplayID) -> XCapResult<String> {
-    let screens = NSScreen::screens(unsafe { MainThreadMarker::new_unchecked() });
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| XCapError::new("NSScreen::screens requires main thread"))?;
+    let screens = NSScreen::screens(mtm);
     for screen in screens {
         let device_description = screen.deviceDescription();
         let screen_number = device_description
@@ -137,8 +139,8 @@ impl ImplMonitor {
 
     pub fn friendly_name(&self) -> XCapResult<String> {
         let name = get_display_friendly_name(self.cg_direct_display_id)
-            .map_err(|_| self.name())
-            .unwrap_or(format!("Unknown Monitor {}", self.cg_direct_display_id));
+            .or_else(|_| self.name())
+            .unwrap_or_else(|_| format!("Unknown Monitor {}", self.cg_direct_display_id));
 
         Ok(name)
     }
