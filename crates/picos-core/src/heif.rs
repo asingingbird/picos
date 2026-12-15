@@ -358,7 +358,9 @@ fn buffer<P: Pixel>(
 }
 
 /// How the primary picture is compressed: its item type, or for a grid or
-/// overlay of pictures, the first coded picture's.
+/// overlay of pictures, the item referenced via `dimg` (following nested
+/// derived items up to 8 hops, falling back to any coded item only when no
+/// `dimg` reference is present).
 fn coding(head: &[u8]) -> Option<Coding> {
     // `meta` is a full box: version and flags first.
     let meta = find(head, b"meta")?.get(4..)?;
@@ -369,14 +371,30 @@ fn coding(head: &[u8]) -> Option<Coding> {
         b"av01" => Some(Coding::Av1),
         _ => None,
     };
-    let (_, primary_type) = types.iter().find(|(id, _)| *id == primary)?;
-    Some(match primary_type {
-        b"grid" | b"iovl" | b"iden" => types
-            .iter()
-            .find_map(|(_, kind)| coded(kind))
-            .unwrap_or(Coding::Other),
-        kind => coded(kind).unwrap_or(Coding::Other),
-    })
+    let type_of = |id: u32| types.iter().find(|(item, _)| *item == id).map(|(_, k)| k);
+    let mut current = primary;
+    let mut visited = [0u32; 8];
+    for hop in 0..visited.len() {
+        visited[hop] = current;
+        let kind = type_of(current)?;
+        if matches!(kind, b"grid" | b"iovl" | b"iden") {
+            if let Some(next) = first_tile(meta, current) {
+                if visited[..=hop].contains(&next) {
+                    return Some(Coding::Other);
+                }
+                current = next;
+                continue;
+            }
+            return Some(
+                types
+                    .iter()
+                    .find_map(|(_, kind)| coded(kind))
+                    .unwrap_or(Coding::Other),
+            );
+        }
+        return Some(coded(kind).unwrap_or(Coding::Other));
+    }
+    Some(Coding::Other)
 }
 
 /// The primary item's ID, as the `pitm` box in `meta` names it.
@@ -809,6 +827,26 @@ mod tests {
             hevc_configuration(&head, &primary),
             Some(&b"tile configuration"[..])
         );
+        assert_eq!(coding(&head), Some(Coding::Hevc));
+
+        // When an unrelated item (e.g. an HEVC thumbnail) precedes the grid's
+        // AV1 tiles in `iinf`, `coding` follows `dimg` to the real tile.
+        let mixed_iinf = [
+            &[0, 0, 0, 0, 0, 3][..],
+            &entry(1, b"grid"),
+            &entry(2, b"hvc1"),
+            &entry(3, b"av01"),
+        ]
+        .concat();
+        let mixed_iref = [&[0, 0, 0, 0][..], &atom(b"dimg", &[0, 1, 0, 1, 0, 3])].concat();
+        let mixed_meta = [
+            &[0, 0, 0, 0][..],
+            &atom(b"pitm", &[0, 0, 0, 0, 0, 1]),
+            &atom(b"iinf", &mixed_iinf),
+            &atom(b"iref", &mixed_iref),
+        ]
+        .concat();
+        assert_eq!(coding(&atom(b"meta", &mixed_meta)), Some(Coding::Av1));
     }
 
     /// The pixels of an opaque 8-bit picture as `picos_oscodec` decoded it.

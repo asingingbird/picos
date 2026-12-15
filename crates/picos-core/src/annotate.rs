@@ -588,9 +588,13 @@ pub(crate) const INTER_REGULAR_FAMILY: &str = "Inter Regular";
 const INTER_KEY: usvg::FontKey = usvg::FontKey(0);
 const INTER_REGULAR_KEY: usvg::FontKey = usvg::FontKey(1);
 
-/// Set in the key of a face as text falling back from Inter sees it:
-/// without the characters Inter has (see [`without_inter`]).
+/// Set in the key of a face as text falling back from a primary face sees it:
+/// without the characters the primary face has (see [`without_coverage`]).
+/// Bits 32..62 encode the primary face index; bits 0..31 encode the fallback
+/// face index.
 const TRIMMED: u64 = 1 << 63;
+const INDEX_MASK: u64 = 0xFFFF_FFFF;
+const MAX_PRIMARY_INDEX: usize = (1 << 31) - 1;
 
 /// The fonts for the SVG's text, one set for the whole process.
 static FONTS: Fonts = Fonts {
@@ -629,10 +633,10 @@ impl FontResolver for Fonts {
     /// Chinese the system lists first.
     ///
     /// usvg shapes the whole text again with a fallback face and, when that
-    /// face has every character of it, keeps all of its glyphs, Inter's
-    /// characters included. So a face falling back from Inter is handed over
-    /// without the characters Inter has, and fills in only the ones Inter
-    /// lacks, as a browser does.
+    /// face has every character of it, keeps all of its glyphs, the primary
+    /// face's characters included. So any fallback face is handed over without
+    /// the characters the primary face covers (whether Inter or a user-chosen
+    /// system font), filling in only the missing glyphs as a browser does.
     fn select_fallback(
         &self,
         c: char,
@@ -640,13 +644,20 @@ impl FontResolver for Fonts {
         used: &[usvg::FontKey],
     ) -> Option<usvg::FontKey> {
         let system = &*self.system;
-        let trim = if matches!(used.first(), Some(&(INTER_KEY | INTER_REGULAR_KEY))) {
-            TRIMMED
-        } else {
-            0
+        let primary = used
+            .first()
+            .map(|key| (key.0 & INDEX_MASK) as usize)
+            .filter(|&index| index <= MAX_PRIMARY_INDEX);
+        let key = |index: usize| match primary {
+            Some(primary) => usvg::FontKey(TRIMMED | ((primary as u64) << 32) | (index as u64)),
+            None => usvg::FontKey(index as u64),
         };
-        let key = |index: usize| usvg::FontKey(trim | index as u64);
-        let usable = |index: usize| !used.contains(&key(index)) && system.has(index, c);
+        let usable = |index: usize| {
+            !used
+                .iter()
+                .any(|used_key| (used_key.0 & INDEX_MASK) as usize == index)
+                && system.has(index, c)
+        };
         let listed = font
             .families()
             .iter()
@@ -679,23 +690,30 @@ impl FontResolver for Fonts {
             INTER_REGULAR_KEY => return Some(usvg::FontData::new(INTER_REGULAR, 0)),
             _ => {}
         }
-        let index = usize::try_from(key.0 & !TRIMMED).ok()?;
+        let index = usize::try_from(key.0 & INDEX_MASK).ok()?;
         if key.0 & TRIMMED == 0 {
             return self.system.load(index);
         }
-        let mut trimmed = self.trimmed.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, data)) = trimmed.iter().find(|(made, _)| *made == key) {
-            return Some(data.clone());
+        {
+            let trimmed = self.trimmed.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, data)) = trimmed.iter().find(|(made, _)| *made == key) {
+                return Some(data.clone());
+            }
         }
-        // A face that cannot be rewritten still draws, only perhaps over
-        // Inter's characters too.
+        let primary = ((key.0 & !TRIMMED) >> 32) as usize;
+        let excluded = self.system.coverage_of(primary);
+        // A face that cannot be rewritten still draws, only perhaps over the
+        // primary face's characters too.
         let data = self
             .system
-            .with_data(index, without_inter)
+            .with_data(index, |data, face| without_coverage(data, face, excluded))
             .flatten()
             .map(|data| usvg::FontData::new(data, 0))
             .or_else(|| self.system.load(index))?;
-        trimmed.push((key, data.clone()));
+        let mut trimmed = self.trimmed.lock().unwrap_or_else(PoisonError::into_inner);
+        if !trimmed.iter().any(|(made, _)| *made == key) {
+            trimmed.push((key, data.clone()));
+        }
         Some(data)
     }
 }
@@ -709,6 +727,9 @@ struct System {
     database: fontdb::Database,
     /// Each face's ID, in the order loaded.
     ids: Vec<fontdb::ID>,
+    /// Lazily cached sorted inclusive Unicode codepoint ranges for each face,
+    /// so fallback scans do not reopen or mmap every system font per miss.
+    coverage: Vec<std::sync::OnceLock<Vec<(u32, u32)>>>,
 }
 
 impl System {
@@ -718,8 +739,13 @@ impl System {
         database.load_font_source(fontdb::Source::Binary(Arc::new(INTER)));
         database.load_font_source(fontdb::Source::Binary(Arc::new(INTER_REGULAR)));
         database.load_system_fonts();
-        let ids = database.faces().map(|face| face.id).collect();
-        Self { database, ids }
+        let ids: Vec<fontdb::ID> = database.faces().map(|face| face.id).collect();
+        let coverage = (0..ids.len()).map(|_| std::sync::OnceLock::new()).collect();
+        Self {
+            database,
+            ids,
+            coverage,
+        }
     }
 
     fn index(&self, id: fontdb::ID) -> Option<usize> {
@@ -766,12 +792,36 @@ impl System {
         face.families.first().map(|(name, _)| name.as_str())
     }
 
-    /// Whether face `index` has a glyph for `c`.
+    /// Whether face `index` has a glyph for `c`, using a lazily cached
+    /// codepoint-range table instead of reopening the font file on every miss.
     fn has(&self, index: usize, c: char) -> bool {
-        self.with_data(index, |data, face| {
-            FontRef::from_index(data, face).is_ok_and(|font| font.charmap().map(c).is_some())
+        has_codepoint(self.coverage_of(index), c as u32)
+    }
+
+    /// Sorted inclusive Unicode codepoint ranges supported by face `index`.
+    fn coverage_of(&self, index: usize) -> &[(u32, u32)] {
+        let Some(cell) = self.coverage.get(index) else {
+            return &[];
+        };
+        cell.get_or_init(|| {
+            self.with_data(index, |data, face| {
+                let Ok(font) = FontRef::from_index(data, face) else {
+                    return Vec::new();
+                };
+                let mut codepoints: Vec<u32> = font.charmap().mappings().map(|(c, _)| c).collect();
+                codepoints.sort_unstable();
+                codepoints.dedup();
+                let mut ranges: Vec<(u32, u32)> = Vec::new();
+                for cp in codepoints {
+                    match ranges.last_mut() {
+                        Some((_, end)) if cp == *end + 1 => *end = cp,
+                        _ => ranges.push((cp, cp)),
+                    }
+                }
+                ranges
+            })
+            .unwrap_or_default()
         })
-        .unwrap_or(false)
     }
 
     /// Calls `read` with the font file of face `index` and the face's index
@@ -803,17 +853,30 @@ fn query<'a>(families: &'a [fontdb::Family<'a>], font: &usvg::Font) -> fontdb::Q
     }
 }
 
+fn has_codepoint(ranges: &[(u32, u32)], cp: u32) -> bool {
+    ranges
+        .binary_search_by(|&(start, end)| {
+            if cp < start {
+                std::cmp::Ordering::Greater
+            } else if cp > end {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
 /// Face `index` of the font file `data` as a font file of its own whose
-/// character map leaves out every character Inter has; every other table
+/// character map leaves out every codepoint in `excluded`; every other table
 /// is copied as it is.
-fn without_inter(data: &[u8], index: u32) -> Option<Vec<u8>> {
+fn without_coverage(data: &[u8], index: u32, excluded: &[(u32, u32)]) -> Option<Vec<u8>> {
     const CMAP: Tag = Tag::new(b"cmap");
     let font = FontRef::from_index(data, index).ok()?;
-    let inter = FontRef::new(INTER).ok()?.charmap();
     let mut mappings: Vec<(u32, u32)> = font
         .charmap()
         .mappings()
-        .filter(|&(c, _)| inter.map(c).is_none())
+        .filter(|&(c, _)| !has_codepoint(excluded, c))
         .map(|(c, glyph)| (c, glyph.to_u32()))
         .collect();
     mappings.sort_unstable_by_key(|&(c, _)| c);
@@ -1663,7 +1726,7 @@ mod tests {
         };
         assert!(ink(&mixed).is_some_and(|(_, _, end, _)| end > right + 20));
         for (text, key) in &faces[6..] {
-            let index = (key.0 & !TRIMMED) as usize;
+            let index = (key.0 & INDEX_MASK) as usize;
             assert!(named(index, installed), "{text:?} is not from {installed}");
             // As usvg gets it, the face lacks Inter's characters but keeps
             // its own glyphs for the rest.
@@ -1683,7 +1746,8 @@ mod tests {
     fn a_trimmed_face_keeps_every_table_but_its_character_map() {
         // Inter without Inter's characters maps none, and keeps every other
         // table byte for byte.
-        let trimmed = without_inter(INTER, 0).unwrap();
+        let inter_coverage = FONTS.system.coverage_of(INTER_KEY.0 as usize);
+        let trimmed = without_coverage(INTER, 0, inter_coverage).unwrap();
         let (before, after) = (
             FontRef::new(INTER).unwrap(),
             FontRef::new(&trimmed).unwrap(),

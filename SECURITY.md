@@ -57,9 +57,8 @@ The parts of picos that guard against an attacker
   only `http` and `https` addresses) counts.
 - **Downloads.** AI models and ONNX Runtime are checked against SHA-256
   hashes built into picos (DESIGN.md §8.2). A download that gets past that
-  check counts. picos only checks for updates today; once it installs them,
-  an update will have to carry the signature of picos's update key
-  (§10.4).
+  check counts. App updates must carry a valid signature from picos's update
+  signing key (§10.4).
 - **Privacy.** picos makes no network request except the update check and
   the model downloads the user confirms (DESIGN.md §8.3). Any other request,
   or one that sends data the user did not choose to send, is worth a

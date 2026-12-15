@@ -3172,8 +3172,8 @@ notice) ships inside the app's About window.
   to `SECURITY.md`; `.github/pull_request_template.md` holds a checklist.
 - **Dependabot** (`.github/dependabot.yml`) looks weekly at Cargo, Bun
   (`bun.lock`), and GitHub Actions. Minor and patch updates come as one
-  pull request per ecosystem, majors one by one. It leaves `global-hotkey`
-  and `xcap` alone (the patched copies in `vendor/`), and TypeScript majors
+  pull request per ecosystem, majors one by one. It leaves `xcap`
+  alone (the patched copy in `vendor/`), and TypeScript majors
   (§10.1). It offers only patch releases of `windows`, `moxcms`, and
   `lopdf`, which picos keeps at the versions Tauri and xcap, `image`, and
   `printpdf` use: a newer one alone adds a second copy, and `printpdf`'s
@@ -3208,8 +3208,7 @@ notice) ships inside the app's About window.
     `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`), without build and
     dev dependencies or picos's own crates (`publish = false`), with each
     crate's own license files where it has them and the SPDX text where it
-    has none. 603 crates, `vendor/xcap` (Apache-2.0),
-    `vendor/global-hotkey` (Apache-2.0 OR MIT), and `ksni` (Unlicense)
+    has none. `vendor/xcap` (Apache-2.0) and `ksni` (Unlicense)
     among them. A crate
     offering a choice is noted under MIT, else Apache-2.0, else the other
     permissive licenses in the order `about.toml` gives; with Apache-2.0
@@ -3304,7 +3303,7 @@ Latest stable versions and licenses as published on crates.io and npm on
 | Purpose | Package | Version | License |
 |---|---|---|---|
 | App shell | `tauri` | 2.13.0 | Apache-2.0 OR MIT |
-| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-global-shortcut` (over `global-hotkey`, a copy that tells a chord another app holds on macOS, `vendor/global-hotkey`), `-opener`, `-single-instance`, `-updater` | 2.4.1–2.14.1; `global-hotkey` 0.8.0 | Apache-2.0 OR MIT |
+| Plugins | `tauri-plugin-dialog`, `-clipboard-manager`, `-opener`, `-single-instance`, `-updater` | 2.4.1–2.14.1 | Apache-2.0 OR MIT |
 | Decode / encode | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | Fast JPEG decode | `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
 | Thumbnails of JPEGs at reduced scale | `jpeg-decoder` | 0.3.2 | MIT OR Apache-2.0 |

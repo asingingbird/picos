@@ -179,6 +179,9 @@ impl ImplMonitor {
         let display_mode = CGDisplayCopyDisplayMode(self.cg_direct_display_id);
         let pixel_width = CGDisplayMode::pixel_width(display_mode.as_deref());
         let width = self.width()?;
+        if width == 0 {
+            return Ok(1.0);
+        }
 
         Ok(pixel_width as f32 / width as f32)
     }
@@ -219,8 +222,8 @@ impl ImplMonitor {
 
         if width > monitor_width
             || height > monitor_height
-            || x + width > monitor_width
-            || y + height > monitor_height
+            || x.checked_add(width).is_none_or(|end| end > monitor_width)
+            || y.checked_add(height).is_none_or(|end| end > monitor_height)
         {
             return Err(XCapError::InvalidCaptureRegion(format!(
                 "Region ({}, {}, {}, {}) is outside monitor bounds ({}, {}, {}, {})",

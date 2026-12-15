@@ -22,25 +22,43 @@ pub fn capture(
         list_option,
         window_id,
         CGWindowImageOption::Default,
-    );
+    )
+    .ok_or_else(|| XCapError::new("CGWindowListCreateImage failed"))?;
 
-    let width = CGImage::width(cg_image.as_deref());
-    let height = CGImage::height(cg_image.as_deref());
-    let data_provider = CGImage::data_provider(cg_image.as_deref());
+    let width = CGImage::width(Some(cg_image.as_ref()));
+    let height = CGImage::height(Some(cg_image.as_ref()));
+    let row_bytes = width
+        .checked_mul(4)
+        .ok_or_else(|| XCapError::new("Captured image width overflow"))?;
+    let total_bytes = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| XCapError::new("Captured image size overflow"))?;
+    if width == 0 || height == 0 {
+        return Err(XCapError::new("Captured image is empty"));
+    }
 
-    let data = CGDataProvider::data(data_provider.as_deref())
+    let data_provider = CGImage::data_provider(Some(cg_image.as_ref()))
+        .ok_or_else(|| XCapError::new("CGImage::data_provider failed"))?;
+
+    let data = CGDataProvider::data(Some(data_provider.as_ref()))
         .ok_or_else(|| XCapError::new("Failed to copy data"))?
         .to_vec();
 
-    let bytes_per_row = CGImage::bytes_per_row(cg_image.as_deref());
+    let bytes_per_row = CGImage::bytes_per_row(Some(cg_image.as_ref()));
+    if bytes_per_row < row_bytes {
+        return Err(XCapError::new("Invalid bytes_per_row from CGImage"));
+    }
 
     // Some platforms e.g. MacOS can have extra bytes at the end of each row.
     // See
     // https://github.com/nashaofu/xcap/issues/29
     // https://github.com/nashaofu/xcap/issues/38
-    let mut buffer = Vec::with_capacity(width * height * 4);
-    for row in data.chunks_exact(bytes_per_row) {
-        buffer.extend_from_slice(&row[..width * 4]);
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(total_bytes)
+        .map_err(|_| XCapError::new("Failed to allocate capture buffer"))?;
+    for row in data.chunks_exact(bytes_per_row).take(height) {
+        buffer.extend_from_slice(&row[..row_bytes]);
     }
 
     for bgra in buffer.chunks_exact_mut(4) {

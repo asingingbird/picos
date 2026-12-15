@@ -44,7 +44,16 @@ recorder, picos neither builds against nor loads libpipewire.
   `read_unaligned`.
 - `src/macos/impl_monitor.rs`: `get_display_friendly_name` checks
   `MainThreadMarker::new()` instead of `new_unchecked()` so worker-thread
-  calls fall back cleanly to `self.name()` via `.or_else(|_| self.name())`.
+  calls fall back cleanly to `self.name()` via `.or_else(|_| self.name())`;
+  `scale_factor` guards against `width == 0`, and `capture_region` uses
+  checked bounds addition.
+- `src/macos/impl_window.rs`: type-checks CoreFoundation dictionary values via
+  `CFType::downcast_ref` before dereferencing, replaces `.unwrap()` in
+  `get_window_cf_dictionary` with an error return, and caches per-window
+  metadata snapshots during `ImplWindow::all()` so listing windows does not
+  re-invoke `CGWindowListCopyWindowInfo` O(N²) times.
+- `src/macos/capture.rs`: checks `CGWindowListCreateImage`, empty dimensions,
+  row stride (`bytes_per_row >= width * 4`), and fallible buffer reservation.
 - `src/windows/utils.rs`: `get_build_number` zero-initializes its `Vec<u16>`
   buffer and truncates by `buf_len / 2` instead of exposing uninitialized
   memory via `set_len(buf_len)`; `get_os_major_version` caches the result
