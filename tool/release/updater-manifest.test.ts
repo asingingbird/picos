@@ -80,7 +80,7 @@ describe('manifest', () => {
     const rawPub = spki.subarray(spki.length - 32);
     const keyId = Buffer.from('0102030405060708', 'hex');
 
-    const pubLine2 = Buffer.concat([Buffer.from('RW', 'ascii'), keyId, rawPub]).toString('base64');
+    const pubLine2 = Buffer.concat([Buffer.from('Ed', 'ascii'), keyId, rawPub]).toString('base64');
     const pubkeyB64 = Buffer.from(`untrusted comment: minisign public key\n${pubLine2}\n`, 'utf8').toString('base64');
 
     const makeSig = (name: string, key = privateKey, id = keyId) => {
@@ -110,5 +110,13 @@ describe('manifest', () => {
     expect(() => manifest('asingingbird/picos', 'v0.2.0', ASSETS, signed, DATE, pubkeyB64)).toThrow(
       /does not match updater pubkey/,
     );
+  });
+
+  it('accepts a real Tauri minisign signature against the configured pubkey', () => {
+    const pubkey =
+      'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGQjYyNDQ2QTZCNDIzMkEKUldRcUk3U21SaVMyMytIQlVDaDhhMENqTmNJb0E1RXdlQmw3cHFXV1NGZEtnSDJFMG9WNDFNTmsK';
+    const sig =
+      'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcUk3U21SaVMyMzhHbFVaditxWGwyN2g4a0lEZlJGSlA5SHFtbW1WOWxGU0JvcXRibjdONyt1YTNuc0VMOFVTUXo0aEtMREwyUG8rM0FXc2IrZkJzRWZpRHhzYmp5WHdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODk3NzczCWZpbGU6cGljb3NfMC4xLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4yCmFZN1FkbXBtdFhQbExTUmFhMGxGay9PeGtCcTI1dWxTQmxFSE5VUzdYcklxRUVvdnA0cGxYTityNXhXV0ZLRXRWS1E5cnFPODgwOUJXWEg4NFIrbEJnPT0K';
+    expect(verifyMinisignSignature(sig, pubkey)).toBe(true);
   });
 });

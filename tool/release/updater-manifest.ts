@@ -41,12 +41,14 @@ export function verifyMinisignSignature(signatureText: string, pubkeyText: strin
     if (!pubLines || pubLines.length < 2 || !sigLines || sigLines.length < 4) return false;
 
     const pubRaw = Buffer.from(pubLines[1]!, 'base64');
-    if (pubRaw.length !== 42 || pubRaw.subarray(0, 2).toString('ascii') !== 'RW') return false;
+    if (pubRaw.length !== 42 || pubRaw.subarray(0, 2).toString('ascii') !== 'Ed') return false;
     const pubKeyId = pubRaw.subarray(2, 10);
     const ed25519Pub = pubRaw.subarray(10, 42);
 
     const sigRaw = Buffer.from(sigLines[1]!, 'base64');
     if (sigRaw.length !== 74) return false;
+    const sigAlg = sigRaw.subarray(0, 2).toString('ascii');
+    if (sigAlg !== 'ED' && sigAlg !== 'Ed') return false;
     const sigKeyId = sigRaw.subarray(2, 10);
     if (!sigKeyId.equals(pubKeyId)) return false;
     const rawSig = sigRaw.subarray(10, 74);
