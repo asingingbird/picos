@@ -574,6 +574,7 @@ mod tests {
             },
             source: 1,
             ops: Arc::new([]),
+            is_preview: false,
         }
     }
 

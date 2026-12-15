@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::commands::CommandError;
 use crate::profile;
@@ -237,6 +237,7 @@ fn title_bar(value: &Value) -> Option<TitleBar> {
 pub struct SettingsFile {
     path: PathBuf,
     bad_path: PathBuf,
+    lock: std::sync::Mutex<()>,
 }
 
 impl SettingsFile {
@@ -244,6 +245,7 @@ impl SettingsFile {
         Self {
             path: config_dir.join(FILE_NAME),
             bad_path: config_dir.join(BAD_FILE_NAME),
+            lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -251,6 +253,10 @@ impl SettingsFile {
     /// that is not a JSON object is renamed to `settings.json.bad`, so the
     /// next save does not destroy what the user might want to recover.
     pub fn load(&self) -> Settings {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(bytes) = std::fs::read(&self.path) else {
             return Settings::default();
         };
@@ -278,24 +284,30 @@ impl SettingsFile {
             version: VERSION,
             settings,
         })?;
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         profile::write_atomically(&self.path, &bytes)
     }
 }
 
 /// The stored settings, with defaults for anything missing or invalid.
 #[tauri::command]
-pub async fn get_settings(file: State<'_, SettingsFile>) -> Result<Settings, CommandError> {
-    Ok(file.load())
+pub async fn get_settings<R: Runtime>(app: AppHandle<R>) -> Result<Settings, CommandError> {
+    Ok(tauri::async_runtime::spawn_blocking(move || app.state::<SettingsFile>().load()).await?)
 }
 
 /// Replaces the stored settings; out-of-range values were already clamped
 /// while reading the argument.
 #[tauri::command]
-pub async fn set_settings(
+pub async fn set_settings<R: Runtime>(
     settings: Settings,
-    file: State<'_, SettingsFile>,
+    app: AppHandle<R>,
 ) -> Result<(), CommandError> {
-    Ok(file.save(&settings)?)
+    tauri::async_runtime::spawn_blocking(move || app.state::<SettingsFile>().save(&settings))
+        .await??;
+    Ok(())
 }
 
 #[cfg(test)]

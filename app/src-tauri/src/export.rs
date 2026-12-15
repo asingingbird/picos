@@ -36,6 +36,7 @@ pub async fn export_image<R: Runtime>(
         Ok::<(), CommandError>(())
     })
     .await??;
+    registry.invalidate(Path::new(&written));
     grants.grant_read_file(Path::new(&written));
     Ok(())
 }
@@ -63,12 +64,15 @@ pub async fn save_image<R: Runtime>(
         quality: DEFAULT_JPEG_QUALITY,
         keep_metadata: true,
     };
+    let saved_path = entry.path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = encoded(&entry, options, &app.state::<Edits>())?;
         write_image_file(&entry.path, &bytes)?;
-        Ok(())
+        Ok::<(), CommandError>(())
     })
-    .await?
+    .await??;
+    registry.invalidate(&saved_path);
+    Ok(())
 }
 
 /// Writes `bytes` to `path` through a temporary file in the same folder
@@ -120,9 +124,9 @@ fn keep_attributes(
 ) -> io::Result<()> {
     #[cfg(unix)]
     {
-        // Exactly as they were: unlike a mode given at creation, this is
-        // not narrowed by the umask.
-        new.set_permissions(replaced.permissions())?;
+        // Best-effort: filesystems such as FAT32, exFAT, SMB, or FUSE mounts
+        // may refuse `fchmod` even when writing the file itself succeeded.
+        let _ = new.set_permissions(replaced.permissions());
         if let Ok(names) = xattr::list(path) {
             for name in names {
                 if let Ok(Some(value)) = xattr::get(path, &name) {

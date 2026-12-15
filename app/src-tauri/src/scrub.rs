@@ -38,6 +38,7 @@ pub async fn scrub_copy(
     let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || write(&entry.path, Path::new(&path), options))
         .await??;
+    registry.invalidate(Path::new(&written));
     grants.grant_read_file(Path::new(&written));
     Ok(())
 }
@@ -51,7 +52,11 @@ pub async fn scrub_original(
     registry: State<'_, Registry>,
 ) -> Result<(), CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
-    tauri::async_runtime::spawn_blocking(move || write(&entry.path, &entry.path, options)).await?
+    let saved_path = entry.path.clone();
+    tauri::async_runtime::spawn_blocking(move || write(&entry.path, &entry.path, options))
+        .await??;
+    registry.invalidate(&saved_path);
+    Ok(())
 }
 
 /// Writes the file at `source` without its metadata to `target`, which may

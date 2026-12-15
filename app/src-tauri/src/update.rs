@@ -232,6 +232,9 @@ pub async fn update_install<R: Runtime>(
     on_progress: Channel<Progress>,
     download: State<'_, Download>,
 ) -> Result<(), CommandError> {
+    if !installable() {
+        return Err(CommandError::NoUpdate);
+    }
     let generation = download.try_begin()?;
     let _guard = DownloadGuard {
         download: &download,

@@ -18,8 +18,8 @@ use picos_ai::models::{
 use picos_ai::ocr::{OcrDocument, OcrEngine, OcrModels, OcrOptions};
 use picos_ai::runtime;
 use serde::Serialize;
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
@@ -250,16 +250,15 @@ pub fn ocr_cancel_download(ai: State<'_, Ai>) {
 /// The text in the image `id` as it shows. A newer call, or
 /// [`ocr_cancel`], cancels it.
 #[tauri::command]
-pub async fn ocr_recognize(
+pub async fn ocr_recognize<R: Runtime>(
     id: u64,
     ai: State<'_, Ai>,
-    registry: State<'_, Registry>,
-    edits: State<'_, Edits>,
+    app: AppHandle<R>,
 ) -> Result<OcrDocument, CommandError> {
     let cancel = ai.0.begin_reading();
-    let image = shown(id, &registry, &edits)?;
     let ai = Arc::clone(&ai.0);
     tauri::async_runtime::spawn_blocking(move || {
+        let image = shown(id, &app.state::<Registry>(), &app.state::<Edits>())?;
         let engine = ai.engine()?;
         Ok(engine.recognize(&image, &cancel)?)
     })

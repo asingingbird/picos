@@ -226,9 +226,21 @@ fn spawn<R: Runtime>(app: &AppHandle<R>) -> io::Result<Running> {
 
 fn stop_running(slot: &mut Option<Running>) {
     if let Some(mut running) = slot.take() {
-        // Closing stdin makes the helper exit cleanly on EOF.
+        // Closing stdin makes the helper exit cleanly on EOF; bound the wait
+        // so a hung child can never freeze the main thread on exit.
         drop(running.stdin);
-        let _ = running.child.wait();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        loop {
+            match running.child.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = running.child.kill();
+                    let _ = running.child.wait();
+                    return;
+                }
+                Ok(None) => thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
     }
 }
 

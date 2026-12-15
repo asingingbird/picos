@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use image::{DynamicImage, RgbaImage};
 use picos_core::qr::{self, Content, EncodeOptions, Found, Logo};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State, WebviewWindow};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -80,14 +80,16 @@ impl ScannedUrls {
 
 /// Every code in the image `id`, as it shows: its edits applied.
 #[tauri::command]
-pub async fn qr_scan(
+pub async fn qr_scan<R: Runtime>(
     id: u64,
-    registry: State<'_, Registry>,
-    edits: State<'_, Edits>,
+    app: AppHandle<R>,
     scanned: State<'_, ScannedUrls>,
 ) -> Result<Vec<Found>, CommandError> {
-    let image = shown(id, &registry, &edits)?;
-    let found = tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?;
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let image = shown(id, &app.state::<Registry>(), &app.state::<Edits>())?;
+        Ok::<_, CommandError>(qr::decode(&image))
+    })
+    .await??;
     scanned.record(&found);
     Ok(found)
 }
@@ -98,15 +100,18 @@ pub async fn qr_scan_clipboard<R: Runtime>(
     app: AppHandle<R>,
     scanned: State<'_, ScannedUrls>,
 ) -> Result<Vec<Found>, CommandError> {
-    let Ok(copied) = app.clipboard().read_image() else {
-        return Ok(Vec::new());
-    };
-    let pixels = RgbaImage::from_raw(copied.width(), copied.height(), copied.rgba().to_vec());
-    let Some(pixels) = pixels else {
-        return Ok(Vec::new());
-    };
-    let image = DynamicImage::ImageRgba8(pixels);
-    let found = tauri::async_runtime::spawn_blocking(move || qr::decode(&image)).await?;
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let Ok(copied) = app.clipboard().read_image() else {
+            return Vec::new();
+        };
+        let Some(pixels) =
+            RgbaImage::from_raw(copied.width(), copied.height(), copied.rgba().to_vec())
+        else {
+            return Vec::new();
+        };
+        qr::decode(&DynamicImage::ImageRgba8(pixels))
+    })
+    .await?;
     scanned.record(&found);
     Ok(found)
 }
@@ -146,17 +151,25 @@ pub struct QrPreview {
 
 /// The code for `content` as SVG, for the generator's preview.
 #[tauri::command]
-pub async fn qr_preview(
+pub async fn qr_preview<R: Runtime>(
     content: Content,
     options: EncodeOptions,
     logo: Option<LogoChoice>,
-    registry: State<'_, Registry>,
-    edits: State<'_, Edits>,
+    app: AppHandle<R>,
 ) -> Result<QrPreview, CommandError> {
-    let logo = logo
-        .map(|choice| Ok::<_, CommandError>((shown(choice.image, &registry, &edits)?, choice.area)))
-        .transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let logo = logo
+            .map(|choice| {
+                Ok::<_, CommandError>((
+                    shown(
+                        choice.image,
+                        &app.state::<Registry>(),
+                        &app.state::<Edits>(),
+                    )?,
+                    choice.area,
+                ))
+            })
+            .transpose()?;
         let logo = logo
             .as_ref()
             .map(|(image, area)| Logo { image, area: *area });
@@ -175,21 +188,29 @@ pub async fn qr_preview(
 /// Writes the code for `content` to `path`: SVG when its extension is
 /// `.svg`, PNG otherwise.
 #[tauri::command]
-pub async fn qr_export(
+pub async fn qr_export<R: Runtime>(
     content: Content,
     options: EncodeOptions,
     logo: Option<LogoChoice>,
     path: PathBuf,
-    registry: State<'_, Registry>,
-    edits: State<'_, Edits>,
+    app: AppHandle<R>,
     grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
     grants.take_write(&path)?;
-    let logo = logo
-        .map(|choice| Ok::<_, CommandError>((shown(choice.image, &registry, &edits)?, choice.area)))
-        .transpose()?;
     let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let logo = logo
+            .map(|choice| {
+                Ok::<_, CommandError>((
+                    shown(
+                        choice.image,
+                        &app.state::<Registry>(),
+                        &app.state::<Edits>(),
+                    )?,
+                    choice.area,
+                ))
+            })
+            .transpose()?;
         let logo = logo
             .as_ref()
             .map(|(image, area)| Logo { image, area: *area });

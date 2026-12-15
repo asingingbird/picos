@@ -242,6 +242,9 @@ fn main() {
                 let path = urls.into_iter().find_map(|url| url.to_file_path().ok());
                 if let Some(path) = path {
                     _app.state::<open::PendingOpen>().request(_app, path);
+                    if let Some(main) = _app.get_webview_window(window::MAIN) {
+                        window::bring_forward(&main);
+                    }
                 }
             }
             tauri::RunEvent::Exit => tray_helper::stop_for(_app),

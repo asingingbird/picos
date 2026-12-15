@@ -33,6 +33,9 @@ pub struct Batch {
     probed: Mutex<HashMap<PathBuf, Probed>>,
     /// Stops the running job; a newer job gets a fresh one.
     cancel: Mutex<Arc<AtomicBool>>,
+    /// Serializes `batch_run` jobs so a new run waits for a cancelled job's
+    /// current file to unwind before touching the output folder.
+    running: Mutex<()>,
     /// What Reveal Folder shows: the last run's first result, or its folder.
     reveal: Mutex<Option<PathBuf>>,
 }
@@ -413,6 +416,7 @@ pub async fn batch_run<R: Runtime>(
     let cancel = app.state::<Batch>().begin();
     Ok(tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Batch>();
+        let _run_guard = state.running.lock().unwrap_or_else(PoisonError::into_inner);
         let plan = state.plan(&paths, &options, folder);
         let summary = match (&plan.folder, &plan.error) {
             (Some(folder), None) => Job {

@@ -23,6 +23,9 @@ pub struct Entry {
     pub source: u64,
     /// Edits applied to the file, oldest first; empty for the file as it is.
     pub ops: Arc<[Op]>,
+    /// True for transient `edit_preview` entries (uncached and evicted as newer
+    /// preview frames arrive); false for files and committed edit states.
+    pub is_preview: bool,
 }
 
 impl Entry {
@@ -76,6 +79,7 @@ impl Registry {
                 info,
                 source: id,
                 ops: Arc::new([]),
+                is_preview: false,
             },
         );
         id
@@ -84,11 +88,22 @@ impl Registry {
     /// Registers a new ID for `source` with `ops` applied, which turn it
     /// into an image of `width` × `height`. Each call gets a new ID, so
     /// renditions cached for one set of edits are never served for another.
-    pub fn register_edit(
+    pub fn register_edit(&self, source: &Entry, ops: Arc<[Op]>, size: (u32, u32)) -> u64 {
+        self.insert_edit(source, ops, size, false)
+    }
+
+    /// Registers a transient `edit_preview` entry so `Edits::is_preview` never
+    /// confuses committed edits with live previews and old previews can be evicted.
+    pub fn register_preview(&self, source: &Entry, ops: Arc<[Op]>, size: (u32, u32)) -> u64 {
+        self.insert_edit(source, ops, size, true)
+    }
+
+    fn insert_edit(
         &self,
         source: &Entry,
         ops: Arc<[Op]>,
         (width, height): (u32, u32),
+        is_preview: bool,
     ) -> u64 {
         let mut inner = self.lock();
         inner.last_id += 1;
@@ -108,9 +123,22 @@ impl Registry {
                 info,
                 source: source.source,
                 ops,
+                is_preview,
             },
         );
         id
+    }
+
+    /// Drops cached file-version mappings for `path` so a subsequent open
+    /// always mints a fresh ID even when an in-place save preserves file size
+    /// and coarse mtime (e.g. EXIF re-tag on FAT/exFAT/HFS+).
+    pub fn invalidate(&self, path: &Path) {
+        self.lock().ids.retain(|version, _| version.path != path);
+    }
+
+    /// Removes a transient entry (such as a superseded `edit_preview`).
+    pub fn remove(&self, id: u64) {
+        self.lock().entries.remove(&id);
     }
 
     pub fn get(&self, id: u64) -> Option<Entry> {
@@ -189,5 +217,15 @@ mod tests {
         let again =
             registry.register_edit(&entry, Arc::new([Op::Flip { horizontal: true }]), (1, 1));
         assert_eq!(registry.get(again).unwrap().source, a);
+    }
+
+    #[test]
+    fn invalidate_mints_new_id_even_with_same_size_and_mtime() {
+        let registry = Registry::default();
+        let when = Some(SystemTime::UNIX_EPOCH);
+        let first = registry.register(Path::new("a.jpg"), info(42), when);
+        registry.invalidate(Path::new("a.jpg"));
+        let second = registry.register(Path::new("a.jpg"), info(42), when);
+        assert_ne!(first, second);
     }
 }

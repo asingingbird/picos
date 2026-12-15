@@ -7,7 +7,7 @@
 //! DESIGN.md §6.10) preview their operation through `edit_preview`, on a
 //! copy of the state fitted to the screen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use picos_core::edit::{self, Area, Document, Filter, Op};
@@ -34,6 +34,10 @@ struct Edited {
     shown: Option<u64>,
 }
 
+/// Maximum transient preview IDs retained in [`Registry`] at once so rapid
+/// slider drags never leak unbounded entries while leaving in-flight frames valid.
+const MAX_PREVIEW_IDS: usize = 4;
+
 /// An edit state fitted to the screen, the proxy a tool's previews apply
 /// their operation to, and the last of those previews. It stays until a
 /// preview of another state replaces it, as the decoded source does.
@@ -44,6 +48,8 @@ struct Preview {
     proxy: Arc<Decoded>,
     /// The operations of the last preview, as registered, and its pixels.
     latest: Option<(Arc<[Op]>, Arc<Decoded>)>,
+    /// Recently minted transient preview IDs, oldest first, for eviction.
+    ids: VecDeque<u64>,
 }
 
 impl Preview {
@@ -90,9 +96,7 @@ impl Edits {
     /// so the protocol does not cache its renditions, which would only
     /// push out ones shown again.
     pub fn is_preview(&self, entry: &Entry) -> bool {
-        lock(&self.preview)
-            .as_ref()
-            .is_some_and(|preview| preview.continued_by(entry))
+        entry.is_preview
     }
 
     /// `entry`'s pixels made from the preview proxy, when it is a preview:
@@ -142,20 +146,30 @@ impl Edits {
                 filter: Filter::Lanczos3,
             });
         }
-        let proxy = self.proxy(entry, &ops)?;
+        let proxy = self.proxy(entry, &ops, registry)?;
         let image = edit::apply(proxy.image.clone(), std::slice::from_ref(&op))?;
         let size = (image.width(), image.height());
         ops.push(op);
         let ops: Arc<[Op]> = ops.into();
-        let id = registry.register_edit(entry, Arc::clone(&ops), size);
+        let id = registry.register_preview(entry, Arc::clone(&ops), size);
         let decoded = Arc::new(Decoded {
             image,
             icc_profile: proxy.icc_profile.clone(),
         });
+        let mut evicted = Vec::new();
         if let Some(preview) = lock(&self.preview).as_mut()
             && Arc::ptr_eq(&preview.proxy, &proxy)
         {
             preview.latest = Some((ops, decoded));
+            preview.ids.push_back(id);
+            while preview.ids.len() > MAX_PREVIEW_IDS {
+                if let Some(old) = preview.ids.pop_front() {
+                    evicted.push(old);
+                }
+            }
+        }
+        for old in evicted {
+            registry.remove(old);
         }
         let shown = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
         Ok(OpenedImage::new(id, &shown))
@@ -163,7 +177,12 @@ impl Edits {
 
     /// `ops` applied to `entry`'s file: the proxy for previews, made once
     /// per edit state and screen size.
-    fn proxy(&self, entry: &Entry, ops: &[Op]) -> picos_core::Result<Arc<Decoded>> {
+    fn proxy(
+        &self,
+        entry: &Entry,
+        ops: &[Op],
+        registry: &Registry,
+    ) -> picos_core::Result<Arc<Decoded>> {
         // Held while rendering, so the first previews of a tool share one.
         let mut slot = lock(&self.preview);
         if let Some(preview) = slot.as_ref()
@@ -172,8 +191,12 @@ impl Edits {
         {
             return Ok(Arc::clone(&preview.proxy));
         }
-        // The old proxy's memory goes before the new one is made.
-        *slot = None;
+        // The old proxy's memory and transient registry IDs go before the new one is made.
+        if let Some(old) = slot.take() {
+            for id in old.ids {
+                registry.remove(id);
+            }
+        }
         let source = self.decoded_source(entry)?;
         let proxy = Arc::new(Decoded {
             image: edit::apply(source.image.clone(), ops)?,
@@ -184,6 +207,7 @@ impl Edits {
             ops: ops.into(),
             proxy: Arc::clone(&proxy),
             latest: None,
+            ids: VecDeque::new(),
         });
         Ok(proxy)
     }
@@ -649,5 +673,30 @@ mod tests {
             "{refused:?}"
         );
         assert!(lock(&edits.preview).is_none());
+    }
+
+    #[test]
+    fn committed_edit_on_screen_sized_image_is_not_classified_as_preview_and_old_previews_evict() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, id) = photo(dir.path());
+        let edits = Edits::default();
+        let file = registry.get(id).unwrap();
+
+        // Preview on a canvas larger than the 480x320 photo (no Resize op added to proxy).
+        let mut preview_ids = Vec::new();
+        for step in 1..=6 {
+            let preview = edits
+                .preview(&file, adjust(step * 5), 1000, &registry)
+                .unwrap();
+            preview_ids.push(preview.id);
+        }
+        // Oldest preview entries beyond `MAX_PREVIEW_IDS` are evicted from Registry.
+        assert!(registry.get(preview_ids[0]).is_none());
+        assert!(registry.get(preview_ids[1]).is_none());
+        assert!(registry.get(*preview_ids.last().unwrap()).is_some());
+
+        // A committed edit with the same op on the small image must NOT be marked preview.
+        let committed = edits.change(id, &registry, push(adjust(30))).unwrap();
+        assert!(!edits.is_preview(&registry.get(committed.image.id).unwrap()));
     }
 }

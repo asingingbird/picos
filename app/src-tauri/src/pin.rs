@@ -303,26 +303,40 @@ pub fn release_pins<R: Runtime>(
     app: AppHandle<R>,
     pins: State<'_, Pins>,
 ) -> Result<(), CommandError> {
-    let released: Vec<String> = {
-        let mut inner = pins.lock();
-        inner
-            .open
-            .iter_mut()
-            .filter(|(_, pin)| pin.click_through)
-            .map(|(label, pin)| {
+    let targets: Vec<String> = pins
+        .lock()
+        .open
+        .iter()
+        .filter(|(_, pin)| pin.click_through)
+        .map(|(label, _)| label.clone())
+        .collect();
+    let mut first_error = None;
+    for label in targets {
+        let Some(window) = app.get_webview_window(&label) else {
+            if let Some(pin) = pins.lock().open.get_mut(&label) {
                 pin.click_through = false;
-                label.clone()
-            })
-            .collect()
-    };
-    for label in released {
-        if let Some(window) = app.get_webview_window(&label) {
-            window.set_ignore_cursor_events(false)?;
-            let _ = app.emit_to(label.as_str(), PIN_RELEASED, ());
+            }
+            continue;
+        };
+        match window.set_ignore_cursor_events(false) {
+            Ok(()) => {
+                if let Some(pin) = pins.lock().open.get_mut(&label) {
+                    pin.click_through = false;
+                }
+                let _ = app.emit_to(label.as_str(), PIN_RELEASED, ());
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(CommandError::Task(error));
+                }
+            }
         }
     }
     changed(&app);
-    Ok(())
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Closes every pin.

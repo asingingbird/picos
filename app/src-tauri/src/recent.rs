@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::{CommandError, file_name};
 use crate::grants::PathGrants;
@@ -117,11 +117,12 @@ fn with_newest(mut paths: Vec<String>, newest: String) -> Vec<String> {
 
 /// Recently opened files that still exist, newest first.
 #[tauri::command]
-pub async fn recent_files(
-    list: State<'_, RecentList>,
+pub async fn recent_files<R: Runtime>(
+    app: AppHandle<R>,
     grants: State<'_, PathGrants>,
 ) -> Result<Vec<RecentFile>, CommandError> {
-    let files = list.existing();
+    let files =
+        tauri::async_runtime::spawn_blocking(move || app.state::<RecentList>().existing()).await?;
     for file in &files {
         grants.grant_read_file(Path::new(&file.path));
     }
@@ -130,19 +131,21 @@ pub async fn recent_files(
 
 /// Remembers `path` as the most recently opened file.
 #[tauri::command]
-pub async fn add_recent(
+pub async fn add_recent<R: Runtime>(
     path: String,
-    list: State<'_, RecentList>,
+    app: AppHandle<R>,
     grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
     grants.require_read(Path::new(&path))?;
-    Ok(list.add(path)?)
+    tauri::async_runtime::spawn_blocking(move || app.state::<RecentList>().add(path)).await??;
+    Ok(())
 }
 
 /// Forgets every recently opened file.
 #[tauri::command]
-pub async fn clear_recent(list: State<'_, RecentList>) -> Result<(), CommandError> {
-    Ok(list.clear()?)
+pub async fn clear_recent<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<RecentList>().clear()).await??;
+    Ok(())
 }
 
 #[cfg(test)]
