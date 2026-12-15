@@ -108,6 +108,17 @@ jobs:
         with:
           arguments: --all-features --locked
 
+  audit-js:
+    name: bun audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Audit JavaScript dependencies (high and critical advisories)
+        run: bun audit --audit-level=high
+
   # bun.lock must not name a registry (DESIGN.md §10.5). Bun records the full
   # download URL of every package that came from a registry other than
   # registry.npmjs.org, such as a mirror in ~/.npmrc, and every install from

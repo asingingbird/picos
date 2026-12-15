@@ -1,6 +1,8 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
-import { manifest } from './updater-manifest';
+import { manifest, verifyMinisignSignature } from './updater-manifest';
 
 /** The assets release.yml uploads for v0.2.0, as tauri-action names them. */
 const ASSETS = [
@@ -69,6 +71,44 @@ describe('manifest', () => {
     const unsigned = (name: string) => (name.endsWith('.deb.sig') ? undefined : signed(name));
     expect(() => manifest('asingingbird/picos', 'v0.2.0', ASSETS, unsigned, DATE)).toThrow(
       /linux-x86_64-deb: no signature for picos_0\.2\.0_amd64\.deb/,
+    );
+  });
+
+  it('cryptographically verifies minisign signatures against the updater pubkey', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const spki = publicKey.export({ format: 'der', type: 'spki' });
+    const rawPub = spki.subarray(spki.length - 32);
+    const keyId = Buffer.from('0102030405060708', 'hex');
+
+    const pubLine2 = Buffer.concat([Buffer.from('RW', 'ascii'), keyId, rawPub]).toString('base64');
+    const pubkeyB64 = Buffer.from(`untrusted comment: minisign public key\n${pubLine2}\n`, 'utf8').toString('base64');
+
+    const makeSig = (name: string, key = privateKey, id = keyId) => {
+      const rawSig = sign(null, Buffer.from(`payload:${name}`), key);
+      const sigLine2 = Buffer.concat([Buffer.from('ED', 'ascii'), id, rawSig]).toString('base64');
+      const trustedComment = `timestamp:1700000000\tfile:${name}`;
+      const globalSig = sign(null, Buffer.concat([rawSig, Buffer.from(trustedComment, 'utf8')]), key).toString('base64');
+      const rawText = [
+        'untrusted comment: signature from picos test key',
+        sigLine2,
+        `trusted comment: ${trustedComment}`,
+        globalSig,
+      ].join('\n');
+      return Buffer.from(rawText, 'utf8').toString('base64');
+    };
+
+    const realSigned = (name: string) => (ASSETS.includes(name) ? makeSig(name) : undefined);
+    const written = manifest('asingingbird/picos', 'v0.2.0', ASSETS, realSigned, DATE, pubkeyB64);
+    expect(written.version).toBe('0.2.0');
+
+    // A signature from a different Ed25519 key is rejected.
+    const other = generateKeyPairSync('ed25519');
+    expect(verifyMinisignSignature(makeSig('a.deb', other.privateKey), pubkeyB64)).toBe(false);
+    // A signature with a mismatched key ID is rejected.
+    expect(verifyMinisignSignature(makeSig('a.deb', privateKey, Buffer.alloc(8, 0xff)), pubkeyB64)).toBe(false);
+    // Non-minisign text is rejected when pubkey verification is active.
+    expect(() => manifest('asingingbird/picos', 'v0.2.0', ASSETS, signed, DATE, pubkeyB64)).toThrow(
+      /does not match updater pubkey/,
     );
   });
 });

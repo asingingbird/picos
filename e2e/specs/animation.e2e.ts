@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { $, browser } from '@wdio/globals';
 import { Key } from 'webdriverio';
 
-import { expectShowing, expectTransform } from '../app.ts';
+import { declineUpdateChecks, expectShowing, expectTransform } from '../app.ts';
 import { currentFixtures } from '../launches.ts';
 
 // Launched with a small still image; next in its folder is a looping
@@ -13,6 +13,7 @@ const [still, animated] = currentFixtures().animation.map((path) => basename(pat
 describe('an animated GIF larger than the window', () => {
   it('plays', async () => {
     await expectShowing(still);
+    await declineUpdateChecks();
     // The smallest window picos allows.
     await browser.setWindowSize(640, 480);
     await browser.keys(Key.ArrowRight);

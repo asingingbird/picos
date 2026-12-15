@@ -47,6 +47,26 @@ describe('SettingsStore', () => {
     expect(backend.beforeClose).toHaveBeenCalledOnce();
   });
 
+  it('preserves updates made before load() finishes', async () => {
+    let resolveRead!: (settings: Settings) => void;
+    const backend = fakeBackend();
+    backend.read = vi.fn(
+      () =>
+        new Promise<Settings>((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    const store = new SettingsStore(backend);
+    const loading = store.load();
+    store.update({ filmstrip: false });
+    expect(store.value.filmstrip).toBe(false);
+
+    resolveRead({ ...DEFAULT_SETTINGS, theme: 'dark', filmstrip: true });
+    await loading;
+    expect(store.value.theme).toBe('dark');
+    expect(store.value.filmstrip).toBe(false);
+  });
+
   it('keeps the defaults when the settings cannot be read', async () => {
     const backend = fakeBackend();
     backend.read.mockRejectedValueOnce(new Error('no IPC'));

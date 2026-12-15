@@ -94,6 +94,7 @@
         "ext": ["ico"],
         "name": "picos.ico",
         "description": "Icon image",
+        "mimeType": "image/vnd.microsoft.icon",
         "contentTypes": ["com.microsoft.ico"],
         "role": "Viewer",
         "rank": "Alternate"

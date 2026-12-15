@@ -49,6 +49,7 @@ With GNU Make, `make run`, `make build`, and `make help` do the same
 | Command | Runs |
 |---|---|
 | `bun run check` | `cargo fmt --check`, Clippy with warnings as errors, `svelte-check`, and `tsc` |
+| `bun run check:notices` | Verifies [third-party-notices.json](app/src/features/about/third-party-notices.json) matches `Cargo.lock` and `bun.lock` |
 | `bun run test` | `cargo test` for the whole workspace, and `vitest` |
 | `bun run test:e2e` | Builds a test build of the app into `target/e2e` and drives it through WebdriverIO ([e2e/run.ts](e2e/run.ts)); picos windows open and close while it runs |
 | `cargo deny check` | Security advisories, licenses, banned crates, and crate sources ([deny.toml](deny.toml)) |

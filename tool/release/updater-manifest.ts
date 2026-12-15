@@ -12,9 +12,61 @@
 // repository. Every platform below must have exactly one bundle of the
 // tag's version and its signature, or nothing is written.
 
+import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/** ASN.1 SPKI DER prefix for a raw 32-byte Ed25519 public key. */
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+/** Decodes a raw or base64-wrapped minisign text block into non-empty lines. */
+function decodeMinisignLines(text: string): string[] | null {
+  const trimmed = text.trim();
+  const decoded = trimmed.startsWith('untrusted comment:')
+    ? trimmed
+    : Buffer.from(trimmed, 'base64').toString('utf8').trim();
+  if (!decoded.startsWith('untrusted comment:')) return null;
+  return decoded.split(/\r?\n/).filter((line) => line.length > 0);
+}
+
+/**
+ * Verifies that `signatureText` is a well-formed minisign signature whose
+ * key ID and Ed25519 global signature match `pubkeyText` (from `tauri.conf.json`).
+ */
+export function verifyMinisignSignature(signatureText: string, pubkeyText: string): boolean {
+  try {
+    const pubLines = decodeMinisignLines(pubkeyText);
+    const sigLines = decodeMinisignLines(signatureText);
+    if (!pubLines || pubLines.length < 2 || !sigLines || sigLines.length < 4) return false;
+
+    const pubRaw = Buffer.from(pubLines[1]!, 'base64');
+    if (pubRaw.length !== 42 || pubRaw.subarray(0, 2).toString('ascii') !== 'RW') return false;
+    const pubKeyId = pubRaw.subarray(2, 10);
+    const ed25519Pub = pubRaw.subarray(10, 42);
+
+    const sigRaw = Buffer.from(sigLines[1]!, 'base64');
+    if (sigRaw.length !== 74) return false;
+    const sigKeyId = sigRaw.subarray(2, 10);
+    if (!sigKeyId.equals(pubKeyId)) return false;
+    const rawSig = sigRaw.subarray(10, 74);
+
+    const trustedLine = sigLines[2]!;
+    if (!trustedLine.startsWith('trusted comment:')) return false;
+    const trustedComment = Buffer.from(trustedLine.replace(/^trusted comment:\s?/, ''), 'utf8');
+    const globalSig = Buffer.from(sigLines[3]!, 'base64');
+    if (globalSig.length !== 64) return false;
+
+    const key = createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, ed25519Pub]),
+      format: 'der',
+      type: 'spki',
+    });
+    return verify(null, Buffer.concat([rawSig, trustedComment]), key, globalSig);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Each bundle the updater installs, by the names tauri-plugin-updater
@@ -43,6 +95,7 @@ export function manifest(
   assets: readonly string[],
   signature: (asset: string) => string | undefined,
   date: Date,
+  pubkey?: string,
 ): { version: string; notes: string; pub_date: string; platforms: Record<string, Platform> } {
   const version = tag.replace(/^v/, '');
   // `picos_0.2.0_…` and the RPM's `picos-0.2.0-1…`: never a bundle of another version.
@@ -59,6 +112,10 @@ export function manifest(
     const text = signature(`${name}.sig`);
     if (!text) {
       problems.push(`${keys[0]}: no signature for ${name}`);
+      continue;
+    }
+    if (pubkey && !verifyMinisignSignature(text, pubkey)) {
+      problems.push(`${keys[0]}: signature for ${name} does not match updater pubkey`);
       continue;
     }
     const url = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
@@ -91,8 +148,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       return undefined;
     }
   };
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const tauriConf = JSON.parse(readFileSync(join(repoRoot, 'app', 'src-tauri', 'tauri.conf.json'), 'utf8')) as {
+    plugins?: { updater?: { pubkey?: string } };
+  };
+  const pubkey = tauriConf.plugins?.updater?.pubkey;
+  if (!pubkey) {
+    console.error('Missing plugins.updater.pubkey in app/src-tauri/tauri.conf.json');
+    process.exit(1);
+  }
   try {
-    const written = manifest(repository, tag, assets, signature, new Date());
+    const written = manifest(repository, tag, assets, signature, new Date(), pubkey);
     writeFileSync(output, `${JSON.stringify(written, null, 2)}\n`);
     console.log(`Wrote ${output}: picos ${written.version} for ${Object.keys(written.platforms).join(', ')}.`);
   } catch (error) {
