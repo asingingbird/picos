@@ -80,6 +80,10 @@ impl Bench {
         });
         Self { started, config }
     }
+
+    pub fn dir(&self) -> Option<&str> {
+        self.config.as_ref().map(|config| config.dir.as_str())
+    }
 }
 
 #[derive(Serialize)]

@@ -9,6 +9,7 @@ use picos_core::pdf::{self, Page, PdfOptions};
 use tauri::State;
 
 use crate::commands::CommandError;
+use crate::grants::PathGrants;
 
 /// The PDF made last in this run, which Show in Folder shows. The UI never
 /// passes a path to reveal (DESIGN.md §8.2).
@@ -17,7 +18,12 @@ pub struct MadePdf(Mutex<Option<PathBuf>>);
 
 /// The page of each image at `paths`, in that order.
 #[tauri::command]
-pub async fn pdf_plan(paths: Vec<PathBuf>, options: PdfOptions) -> Result<Vec<Page>, CommandError> {
+pub async fn pdf_plan(
+    paths: Vec<PathBuf>,
+    options: PdfOptions,
+    grants: State<'_, PathGrants>,
+) -> Result<Vec<Page>, CommandError> {
+    grants.require_read_all(&paths)?;
     tauri::async_runtime::spawn_blocking(move || {
         paths
             .iter()
@@ -35,7 +41,10 @@ pub async fn pdf_export(
     options: PdfOptions,
     path: PathBuf,
     made: State<'_, MadePdf>,
+    grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
+    grants.require_read_all(&paths)?;
+    grants.take_write(&path)?;
     let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || write(&paths, &options, &path)).await??;
     *made.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(written);

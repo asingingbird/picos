@@ -21,6 +21,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use crate::ai::{self, Ai};
 use crate::commands::CommandError;
 use crate::edits::Edits;
+use crate::grants::PathGrants;
 use crate::registry::Registry;
 
 /// Whether AI upscale can be offered here: the mirror has ONNX Runtime
@@ -214,14 +215,17 @@ pub async fn upscale_run<R: Runtime>(
     upscale: State<'_, Upscale>,
     app: AppHandle<R>,
 ) -> Result<(), CommandError> {
-    let cancel = upscale.0.begin();
     let entry = app
         .state::<Registry>()
         .get(id)
         .ok_or(CommandError::UnknownImage(id))?;
+    app.state::<PathGrants>().take_write(&path)?;
+    let cancel = upscale.0.begin();
     let upscale = Arc::clone(&upscale.0);
+    let written = path.clone();
+    let app_for_task = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let decoded = app.state::<Edits>().decode(&entry)?;
+        let decoded = app_for_task.state::<Edits>().decode(&entry)?;
         let upscaler = upscale.upscaler(model)?;
         let report = |progress| {
             let _ = on_progress.send(progress);
@@ -232,9 +236,11 @@ pub async fn upscale_run<R: Runtime>(
             .ok_or(UpscaleError::Cancelled)?;
         drop(image);
         crate::export::write_image_file(&path, &bytes)?;
-        Ok(())
+        Ok::<(), CommandError>(())
     })
-    .await?
+    .await??;
+    app.state::<PathGrants>().grant_read_file(&written);
+    Ok(())
 }
 
 #[tauri::command]

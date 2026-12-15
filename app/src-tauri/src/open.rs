@@ -12,6 +12,7 @@ use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url};
 
 use crate::commands::CommandError;
+use crate::grants::PathGrants;
 use crate::window::MAIN;
 
 /// Event telling the UI that a request is waiting in [`PendingOpen`].
@@ -23,6 +24,7 @@ pub struct PendingOpen(Mutex<Option<PathBuf>>);
 
 impl PendingOpen {
     pub fn request<R: Runtime>(&self, app: &AppHandle<R>, path: PathBuf) {
+        app.state::<PathGrants>().grant_open_target(&path);
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(path);
         // The UI also checks once on startup, so a missed event is harmless.
         let _ = app.emit(OPEN_REQUESTED, ());
@@ -80,7 +82,11 @@ pub fn take_pending_open(pending: State<'_, PendingOpen>) -> Option<String> {
 /// The file to show for `path`: the file itself, or the first image of a
 /// folder. `None` when the folder has no image picos can open.
 #[tauri::command]
-pub async fn resolve_open(path: String) -> Result<Option<String>, CommandError> {
+pub async fn resolve_open(
+    path: String,
+    grants: State<'_, PathGrants>,
+) -> Result<Option<String>, CommandError> {
+    grants.require_open_target(Path::new(&path))?;
     let target = tauri::async_runtime::spawn_blocking(move || {
         picos_core::folder::open_target(Path::new(&path))
     })

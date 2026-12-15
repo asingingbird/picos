@@ -15,8 +15,6 @@
     "core:window:allow-set-theme",
     "core:window:allow-destroy",
     "core:webview:allow-set-webview-focus",
-    "dialog:allow-open",
-    "dialog:allow-save",
     {
       "identifier": "opener:allow-open-url",
       "allow": [
@@ -51,6 +49,9 @@
     "allow-copy-path",
     "allow-reveal-in-folder",
     "allow-move-to-trash",
+    "allow-dialog-open-files",
+    "allow-dialog-open-folder",
+    "allow-dialog-save-file",
     "allow-bench-config",
     "allow-bench-report",
     "allow-start-capture",

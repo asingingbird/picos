@@ -14,10 +14,11 @@ use picos_core::color::{self, Color, MAX_SWATCHES, MIN_SWATCHES, Swatch, ToSrgb}
 use picos_core::export::{self, Embedded, ExportFormat, ExportOptions};
 use picos_core::tiles::Pyramid;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
+use crate::grants::PathGrants;
 use crate::registry::Registry;
 use crate::tiles::TileCache;
 
@@ -174,8 +175,16 @@ fn palette(
 /// Writes `colors` side by side as a PNG strip to `path`, each a square
 /// of `color::STRIP_SWATCH` pixels.
 #[tauri::command]
-pub async fn color_export_strip(colors: Vec<[u8; 3]>, path: PathBuf) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || write_strip(&colors, &path)).await?
+pub async fn color_export_strip(
+    colors: Vec<[u8; 3]>,
+    path: PathBuf,
+    grants: State<'_, PathGrants>,
+) -> Result<(), CommandError> {
+    grants.take_write(&path)?;
+    let written = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_strip(&colors, &path)).await??;
+    grants.grant_read_file(&written);
+    Ok(())
 }
 
 fn write_strip(colors: &[[u8; 3]], path: &Path) -> Result<(), CommandError> {

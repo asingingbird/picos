@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use picos_core::export::{self, Embedded, ExportOptions};
 use picos_core::render;
 use picos_core::stitch::{self, Plan, StitchOptions};
+use tauri::State;
 
 use crate::commands::CommandError;
+use crate::grants::PathGrants;
 
 /// Where each of the images at `paths` goes, in that order, and the size of
 /// the whole.
@@ -16,7 +18,9 @@ use crate::commands::CommandError;
 pub async fn stitch_plan(
     paths: Vec<PathBuf>,
     options: StitchOptions,
+    grants: State<'_, PathGrants>,
 ) -> Result<Plan, CommandError> {
+    grants.require_read_all(&paths)?;
     tauri::async_runtime::spawn_blocking(move || {
         let sizes = paths
             .iter()
@@ -39,8 +43,14 @@ pub async fn stitch_export(
     options: StitchOptions,
     path: PathBuf,
     format: ExportOptions,
+    grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || write(&paths, &options, &path, format)).await?
+    grants.require_read_all(&paths)?;
+    grants.take_write(&path)?;
+    let written = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write(&paths, &options, &path, format)).await??;
+    grants.grant_read_file(&written);
+    Ok(())
 }
 
 fn write(

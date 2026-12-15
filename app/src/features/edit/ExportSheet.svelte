@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { save } from '@tauri-apps/plugin-dialog';
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -59,7 +58,7 @@
 
   async function choosePath(): Promise<void> {
     const rename = ops.length > 0 ? (stem: string) => t('export.editedName', { stem }) : undefined;
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(suggestedPath(source.path, format, rename)),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });

@@ -15,6 +15,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
+use crate::grants::PathGrants;
 use crate::registry::Registry;
 use crate::window::MAIN;
 
@@ -181,10 +182,13 @@ pub async fn qr_export(
     path: PathBuf,
     registry: State<'_, Registry>,
     edits: State<'_, Edits>,
+    grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
+    grants.take_write(&path)?;
     let logo = logo
         .map(|choice| Ok::<_, CommandError>((shown(choice.image, &registry, &edits)?, choice.area)))
         .transpose()?;
+    let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let logo = logo
             .as_ref()
@@ -195,9 +199,11 @@ pub async fn qr_export(
             qr::encode_png(&content, &options, logo)?.data
         };
         crate::export::write_image_file(&path, &bytes)?;
-        Ok(())
+        Ok::<(), CommandError>(())
     })
-    .await?
+    .await??;
+    grants.grant_read_file(&written);
+    Ok(())
 }
 
 fn is_svg(path: &Path) -> bool {

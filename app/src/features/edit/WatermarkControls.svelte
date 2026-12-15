@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ArrowLeft, Italic, LayoutGrid } from '@lucide/svelte';
-  import { open } from '@tauri-apps/plugin-dialog';
   import { RadioGroup } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
@@ -87,13 +86,12 @@
   /** Picks the image of an image mark through the open dialog; Rust reads it once and keeps it. */
   async function chooseImage(): Promise<void> {
     const extensions = await api.supportedExtensions();
-    const path = await open({
+    const [path] = await api.dialogOpenFiles({
       multiple: false,
-      directory: false,
       defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path !== 'string') return;
+    if (!path) return;
     rememberOpenPath(path);
     try {
       const image = await api.watermarkImage(path);

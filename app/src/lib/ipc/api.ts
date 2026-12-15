@@ -369,6 +369,12 @@ export const ABOUT_REQUESTED = 'about-requested';
  */
 export const REDUCE_MOTION_CHANGED = 'reduce-motion-changed';
 
+/** A file-type filter for native Open and Save dialogs (`grants.rs`). */
+export interface DialogFilter {
+  name: string;
+  extensions: readonly string[];
+}
+
 export const api = {
   openImage: (path: string) => invoke<OpenedImage>('open_image', { path }),
   listFolder: (path: string) => invoke<FolderListing>('list_folder', { path }),
@@ -393,6 +399,37 @@ export const api = {
   revealInFolder: (id: number) => invoke<void>('reveal_in_folder', { id }),
   /** Moves the file to the OS trash (Recycle Bin on Windows). */
   moveToTrash: (id: number) => invoke<void>('move_to_trash', { id }),
+  /** Native Open File dialog; Rust grants read access (and parent folder listing) for the picked file(s). */
+  dialogOpenFiles: (options: {
+    multiple?: boolean;
+    defaultPath?: string;
+    filters?: readonly DialogFilter[];
+    title?: string;
+  }) =>
+    invoke<string[]>('dialog_open_files', {
+      multiple: options.multiple ?? false,
+      defaultPath: options.defaultPath ?? null,
+      filters: options.filters ?? [],
+      title: options.title ?? null,
+    }),
+  /** Native Open Folder dialog; Rust grants read (and optional write) access for the picked folder. */
+  dialogOpenFolder: (options: { defaultPath?: string; title?: string; forWrite?: boolean } = {}) =>
+    invoke<string | null>('dialog_open_folder', {
+      defaultPath: options.defaultPath ?? null,
+      title: options.title ?? null,
+      forWrite: options.forWrite ?? false,
+    }),
+  /** Native Save File dialog; Rust grants a single-use write authorization for the picked path. */
+  dialogSaveFile: (options: {
+    defaultPath?: string;
+    filters?: readonly DialogFilter[];
+    title?: string;
+  }) =>
+    invoke<string | null>('dialog_save_file', {
+      defaultPath: options.defaultPath ?? null,
+      filters: options.filters ?? [],
+      title: options.title ?? null,
+    }),
   /** The edit document of the file behind `id` (the file's ID or an edited version's). */
   editState: (id: number) => invoke<EditState>('edit_state', { id }),
   /** Adds `op` after the operations in effect, dropping undone ones. */

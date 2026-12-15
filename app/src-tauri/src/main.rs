@@ -12,6 +12,7 @@ mod dock;
 mod edits;
 mod export;
 mod files;
+mod grants;
 mod launch;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -94,6 +95,7 @@ fn main() {
         .manage(batch::Batch::default())
         .manage(pdf::MadePdf::default())
         .manage(color::Palettes::default())
+        .manage(grants::PathGrants::default())
         .manage(qr::ScannedUrls::default())
         .manage(update::Download::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
@@ -123,6 +125,9 @@ fn main() {
             files::copy_path,
             files::reveal_in_folder,
             files::move_to_trash,
+            grants::dialog_open_files,
+            grants::dialog_open_folder,
+            grants::dialog_save_file,
             bench::bench_config,
             bench::bench_report,
             capture::start_capture,
@@ -196,19 +201,31 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.manage(tray_helper::TrayHelper::default());
             let cwd = std::env::current_dir().unwrap_or_default();
+            if let Some(dir) = app.state::<bench::Bench>().dir() {
+                app.state::<grants::PathGrants>()
+                    .grant_read_folder(std::path::Path::new(dir));
+            }
             if let Some(path) = open::path_from_args(std::env::args_os().skip(1), &cwd) {
                 app.state::<open::PendingOpen>().request(app.handle(), path);
             }
             window::create_main(app.handle(), profile.webview.as_deref())?;
             // Pins and captures belong to the session: none outlives the
-            // main window, so picos quits with it.
+            // main window, so picos quits with it. OS drag-and-drop paths on
+            // the main window are granted here before the webview opens them.
             if let Some(main) = app.get_webview_window(window::MAIN) {
                 let handle = app.handle().clone();
-                main.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                main.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Destroyed => {
                         pin::close_all(&handle);
                         capture::cancel(&handle);
                     }
+                    tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        let grants = handle.state::<grants::PathGrants>();
+                        for path in paths {
+                            grants.grant_open_target(path);
+                        }
+                    }
+                    _ => {}
                 });
             }
             Ok(())

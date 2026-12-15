@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ChevronsLeftRight, Expand, Scan, ZoomIn, ZoomOut } from '@lucide/svelte';
-  import { open } from '@tauri-apps/plugin-dialog';
   import { Tooltip } from 'bits-ui';
   import { untrack } from 'svelte';
 
@@ -203,13 +202,12 @@
   /** Picks the second image from any folder through the open dialog. */
   async function chooseFile(): Promise<void> {
     const extensions = await api.supportedExtensions();
-    const path = await open({
+    const [path] = await api.dialogOpenFiles({
       multiple: false,
-      directory: false,
       defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path === 'string') {
+    if (path) {
       rememberOpenPath(path);
       await choose(path);
     }

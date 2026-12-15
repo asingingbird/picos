@@ -11,6 +11,7 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::commands::{CommandError, file_name};
+use crate::grants::PathGrants;
 use crate::profile;
 
 /// Most files remembered.
@@ -116,13 +117,25 @@ fn with_newest(mut paths: Vec<String>, newest: String) -> Vec<String> {
 
 /// Recently opened files that still exist, newest first.
 #[tauri::command]
-pub async fn recent_files(list: State<'_, RecentList>) -> Result<Vec<RecentFile>, CommandError> {
-    Ok(list.existing())
+pub async fn recent_files(
+    list: State<'_, RecentList>,
+    grants: State<'_, PathGrants>,
+) -> Result<Vec<RecentFile>, CommandError> {
+    let files = list.existing();
+    for file in &files {
+        grants.grant_read_file(Path::new(&file.path));
+    }
+    Ok(files)
 }
 
 /// Remembers `path` as the most recently opened file.
 #[tauri::command]
-pub async fn add_recent(path: String, list: State<'_, RecentList>) -> Result<(), CommandError> {
+pub async fn add_recent(
+    path: String,
+    list: State<'_, RecentList>,
+    grants: State<'_, PathGrants>,
+) -> Result<(), CommandError> {
+    grants.require_read(Path::new(&path))?;
     Ok(list.add(path)?)
 }
 

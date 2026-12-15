@@ -1,7 +1,6 @@
 <script lang="ts">
   import { Check } from '@lucide/svelte';
   import { Channel } from '@tauri-apps/api/core';
-  import { open as openDialog } from '@tauri-apps/plugin-dialog';
   import { onDestroy, tick, untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -154,11 +153,11 @@
 
   async function chooseFolder(): Promise<void> {
     const start = chosen[0];
-    const picked = await openDialog({
-      directory: true,
+    const picked = await api.dialogOpenFolder({
       defaultPath: folder ?? defaultSaveDir(start ? folderOf(start) : undefined),
+      forWrite: true,
     });
-    if (typeof picked === 'string') {
+    if (picked) {
       folder = picked;
       rememberSavePath(picked, true);
     }

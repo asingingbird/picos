@@ -10,6 +10,7 @@ use picos_core::ImageInfo;
 use serde::{Serialize, Serializer};
 use tauri::State;
 
+use crate::grants::PathGrants;
 use crate::registry::{Entry, Registry};
 use crate::thumbnails::{Source, Thumbnails};
 
@@ -60,6 +61,10 @@ pub enum CommandError {
     /// The user stopped a download that is not a model's.
     #[error("cancelled")]
     Cancelled,
+    /// The UI asked to read or write a path the user never granted through a
+    /// native dialog, drop, CLI launch, screenshot, or recent-files entry.
+    #[error("path was not granted")]
+    PathNotGranted,
 }
 
 /// Sent to the UI as `{ kind, message }` so it can show a localized message;
@@ -85,6 +90,7 @@ impl Serialize for CommandError {
             {
                 "denied"
             }
+            Self::PathNotGranted => "denied",
             Self::Core(picos_core::Error::Io(_))
             | Self::Io(_)
             | Self::Reveal(tauri_plugin_opener::Error::Io(_))
@@ -192,8 +198,10 @@ impl OpenedImage {
 pub async fn open_image(
     path: String,
     registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
 ) -> Result<OpenedImage, CommandError> {
     let path = PathBuf::from(path);
+    grants.require_read(&path)?;
     let probe_path = path.clone();
     let (info, modified) = tauri::async_runtime::spawn_blocking(move || {
         let info = picos_core::probe_file(&probe_path)?;
@@ -246,7 +254,9 @@ pub struct FolderListing {
 pub async fn list_folder(
     path: String,
     thumbnails: State<'_, Thumbnails>,
+    grants: State<'_, PathGrants>,
 ) -> Result<FolderListing, CommandError> {
+    grants.require_list_folder(Path::new(&path))?;
     let (sources, index) = tauri::async_runtime::spawn_blocking(move || {
         let path = Path::new(&path);
         let (paths, index) = if path.is_dir() {

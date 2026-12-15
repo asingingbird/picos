@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ArrowLeft, ArrowRight, Maximize2, Plus, X } from '@lucide/svelte';
-  import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -71,13 +70,11 @@
 
   async function addImages(): Promise<void> {
     const extensions = await api.supportedExtensions();
-    const picked = await openDialog({
+    const list = await api.dialogOpenFiles({
       multiple: true,
-      directory: false,
       defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    const list = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
     if (list.length === 0) return;
     rememberOpenPath(list[0]!);
     const added = list.filter((p) => !chosen.includes(p));
@@ -191,7 +188,7 @@
   async function choosePath(): Promise<void> {
     const first = chosen[0];
     if (!plan || !first) return;
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(`${folderOf(first)}${t('stitch.fileName')}.${EXTENSIONS[format][0]}`),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });

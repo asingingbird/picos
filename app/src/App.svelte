@@ -3,7 +3,6 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { open } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { ContextMenu, Tooltip } from 'bits-ui';
   import { onMount, untrack } from 'svelte';
@@ -806,13 +805,12 @@
 
   async function openDialog(): Promise<void> {
     const extensions = await api.supportedExtensions();
-    const path = await open({
+    const [path] = await api.dialogOpenFiles({
       multiple: false,
-      directory: false,
       defaultPath: defaultOpenDir(),
       filters: [{ name: t('dialog.imageFiles'), extensions }],
     });
-    if (typeof path === 'string') {
+    if (path) {
       rememberOpenPath(path);
       await openFrom(path, false);
     }

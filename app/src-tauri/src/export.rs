@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
+use crate::grants::PathGrants;
 use crate::registry::{Entry, Registry};
 
 /// Writes the image `id`, a file or an edited version of one, to `path`
@@ -24,14 +25,19 @@ pub async fn export_image<R: Runtime>(
     options: ExportOptions,
     app: AppHandle<R>,
     registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    grants.take_write(Path::new(&path))?;
+    let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = encoded(&entry, options, &app.state::<Edits>())?;
         write_image_file(Path::new(&path), &bytes)?;
-        Ok(())
+        Ok::<(), CommandError>(())
     })
-    .await?
+    .await??;
+    grants.grant_read_file(Path::new(&written));
+    Ok(())
 }
 
 /// Writes the edited version `id` over the file it was made from, in that

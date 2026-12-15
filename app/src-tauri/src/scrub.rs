@@ -9,6 +9,7 @@ use picos_core::scrub::{self, ScrubOptions, ScrubReport};
 use tauri::State;
 
 use crate::commands::CommandError;
+use crate::grants::PathGrants;
 use crate::registry::Registry;
 
 /// What the file behind image `id` holds besides its pixels.
@@ -30,10 +31,15 @@ pub async fn scrub_copy(
     path: String,
     options: ScrubOptions,
     registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    grants.take_write(Path::new(&path))?;
+    let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || write(&entry.path, Path::new(&path), options))
-        .await?
+        .await??;
+    grants.grant_read_file(Path::new(&written));
+    Ok(())
 }
 
 /// Replaces the file behind image `id` with itself without its metadata.

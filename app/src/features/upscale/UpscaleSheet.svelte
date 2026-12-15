@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Channel } from '@tauri-apps/api/core';
-  import { save } from '@tauri-apps/plugin-dialog';
   import { onDestroy, onMount, untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -78,7 +77,7 @@
   async function start(): Promise<void> {
     if (!target || phase !== 'idle') return;
     const chosen = { model, scale };
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(upscaledPath(source.path, chosen.scale)),
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });

@@ -629,6 +629,8 @@ async fn capture_fullscreen<R: Runtime>(
     let image = DynamicImage::ImageRgba8(chosen.image).to_rgb8();
     let folder = screenshots_folder(app, captures)?;
     let path = tauri::async_runtime::spawn_blocking(move || save(&folder, &image)).await??;
+    app.state::<crate::grants::PathGrants>()
+        .grant_read_file(&path);
     *captures.lock() = Stage::Idle;
     #[cfg(target_os = "macos")]
     if accessory {
@@ -1188,6 +1190,8 @@ pub async fn finish_capture<R: Runtime>(
         window::bring_forward(&main);
         match outcome {
             Ok(Outcome::Saved(path)) => {
+                app.state::<crate::grants::PathGrants>()
+                    .grant_read_file(&path);
                 let _ = app.emit_to(MAIN, CAPTURED, path.to_string_lossy());
             }
             Ok(Outcome::Scanned(found)) => {

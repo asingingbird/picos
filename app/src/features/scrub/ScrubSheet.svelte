@@ -1,6 +1,5 @@
 <script lang="ts">
   import { MapPin } from '@lucide/svelte';
-  import { save } from '@tauri-apps/plugin-dialog';
 
   import Button from '../../lib/design/Button.svelte';
   import ConfirmDialog from '../../lib/design/ConfirmDialog.svelte';
@@ -70,7 +69,7 @@
   async function saveCopy(): Promise<void> {
     const format = savingFormat(image.info.format);
     if (!format) return;
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(cleanPath(image.path, (stem) => t('scrub.cleanName', { stem }))),
       filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
     });

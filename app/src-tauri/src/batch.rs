@@ -23,6 +23,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::commands::CommandError;
 use crate::export::write_image_file;
+use crate::grants::PathGrants;
 
 /// What the batch sheet keeps between calls.
 #[derive(Default)]
@@ -378,6 +379,11 @@ pub async fn batch_plan<R: Runtime>(
     folder: Option<PathBuf>,
     app: AppHandle<R>,
 ) -> Result<BatchPlan, CommandError> {
+    let grants = app.state::<PathGrants>();
+    grants.require_read_all(&paths)?;
+    if let Some(dir) = folder.as_deref() {
+        grants.require_write_folder(dir)?;
+    }
     Ok(tauri::async_runtime::spawn_blocking(move || {
         app.state::<Batch>().plan(&paths, &options, folder)
     })
@@ -399,6 +405,11 @@ pub async fn batch_run<R: Runtime>(
     on_progress: Channel<Event>,
     app: AppHandle<R>,
 ) -> Result<Summary, CommandError> {
+    let grants = app.state::<PathGrants>();
+    grants.require_read_all(&paths)?;
+    if let Some(dir) = folder.as_deref() {
+        grants.require_write_folder(dir)?;
+    }
     let cancel = app.state::<Batch>().begin();
     Ok(tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Batch>();
@@ -429,6 +440,9 @@ pub async fn batch_run<R: Runtime>(
             },
         };
         if !dry_run {
+            if let Some(out_folder) = summary.folder.as_deref().filter(|folder| folder.is_dir()) {
+                app.state::<PathGrants>().grant_read_folder(out_folder);
+            }
             let first = summary.outcomes.iter().find_map(|outcome| match outcome {
                 Some(Outcome::Done { path, .. }) => Some(path.clone()),
                 _ => None,

@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { save } from '@tauri-apps/plugin-dialog';
-
   import Button from '../../lib/design/Button.svelte';
   import ColorWell from '../../lib/design/ColorWell.svelte';
   import NumberField from '../../lib/design/NumberField.svelte';
@@ -97,7 +95,7 @@
   }
 
   async function exportAs(extension: 'png' | 'svg'): Promise<void> {
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(`${t('qr.fileName')}.${extension}`),
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });

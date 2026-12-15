@@ -9,8 +9,10 @@ use std::path::PathBuf;
 use picos_core::edit::Area;
 use picos_core::watermark::Watermark;
 use serde::Serialize;
+use tauri::State;
 
 use crate::commands::CommandError;
+use crate::grants::PathGrants;
 
 /// An image chosen as a watermark, as `Mark::Image` names it.
 #[derive(Debug, Serialize)]
@@ -23,7 +25,11 @@ pub struct WatermarkImage {
 
 /// Reads the image at `path` to use as a watermark.
 #[tauri::command]
-pub async fn watermark_image(path: PathBuf) -> Result<WatermarkImage, CommandError> {
+pub async fn watermark_image(
+    path: PathBuf,
+    grants: State<'_, PathGrants>,
+) -> Result<WatermarkImage, CommandError> {
+    grants.require_read(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
         let key = picos_core::watermark::load_image(&path)?;
         let name = path

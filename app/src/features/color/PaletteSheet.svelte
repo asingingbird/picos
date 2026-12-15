@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { save } from '@tauri-apps/plugin-dialog';
   import { Tooltip } from 'bits-ui';
 
   import Button from '../../lib/design/Button.svelte';
@@ -73,7 +72,7 @@
   async function exportStrip(): Promise<void> {
     const colors = swatches;
     if (!colors || colors.length === 0) return;
-    const path = await save({
+    const path = await api.dialogSaveFile({
       defaultPath: defaultSavePath(suggestedPath(image.path, 'png', (stem) => t('color.stripName', { stem }))),
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });
