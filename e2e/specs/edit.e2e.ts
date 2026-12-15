@@ -21,9 +21,35 @@ const confirmation = () => $('[role="alertdialog"]');
 const history = () => $$('aside .history li');
 
 describe('editing', () => {
+  it('keeps the lossless quality note inside the export panel', async () => {
+    await declineUpdateChecks();
+    await browser.keys('e');
+    await browser.keys('r');
+    await $(`button=${await message('action.export')}`).click();
+
+    const note = $('.lossless-note');
+    await expect(note).toBeDisplayed();
+    await expect(note).toHaveText(await message('export.lossless'));
+    const bounds = await browser.execute(() => {
+      const note = document.querySelector('.lossless-note')!;
+      const card = note.closest('.picos-card')!;
+      return {
+        noteLeft: note.getBoundingClientRect().left,
+        noteRight: note.getBoundingClientRect().right,
+        cardLeft: card.getBoundingClientRect().left,
+        cardRight: card.getBoundingClientRect().right,
+      };
+    });
+    expect(bounds.noteLeft).toBeGreaterThanOrEqual(bounds.cardLeft);
+    expect(bounds.noteRight).toBeLessThanOrEqual(bounds.cardRight);
+
+    await browser.keys(Key.Escape);
+    await $(`button=${await message('edit.reset')}`).click();
+    await $(`button=${await message('edit.done')}`).click();
+  });
+
   it('changes nothing on disk while editing or after leaving edit mode', async () => {
     await expectShowing(name);
-    await declineUpdateChecks();
     const before = digest();
     await browser.keys('e');
     await browser.keys('r');

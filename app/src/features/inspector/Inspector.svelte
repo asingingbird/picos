@@ -69,9 +69,6 @@
       <div class="badges">
         <span class="picos-pill-badge accent">{described.image.info.format.toUpperCase()}</span>
         <span class="picos-pill-badge tabular">{described.image.info.width} × {described.image.info.height}</span>
-        {#if described.metadata?.colorProfile}
-          <span class="picos-pill-badge">{described.metadata.colorProfile}</span>
-        {/if}
       </div>
     </div>
   {/if}

@@ -111,7 +111,7 @@
         <div class="field">
           <span class="label" id="{uid}-quality">{t('export.quality')}</span>
           {#if lossless}
-            <span class="picos-pill-badge success">{t('export.lossless')}</span>
+            <p class="lossless-note">{t('export.lossless')}</p>
           {:else}
             <div class="quality">
               <Slider
@@ -181,7 +181,17 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
+    min-width: 0;
     min-height: var(--control-height);
+  }
+
+  .lossless-note {
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--success-text);
+    font: var(--text-footnote);
+    overflow-wrap: anywhere;
   }
 
   .text {
