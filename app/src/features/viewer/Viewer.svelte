@@ -304,10 +304,10 @@
     if (zoomedPast && shown?.image.webviewNative) untrack(loadFull);
   });
 
-  // Decode the neighbors' display renditions ahead of time.
+  // Decode the neighbors' display renditions ahead of time when browsing; skip live edit preview ticks.
   $effect(() => {
-    const id = shown?.image.id;
-    if (id === undefined) return;
+    const id = viewer.current?.id;
+    if (id === undefined || edited !== null) return;
     untrack(() => {
       const width = viewport.width * dpr;
       const height = viewport.height * dpr;

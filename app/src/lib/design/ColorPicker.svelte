@@ -43,7 +43,9 @@
   }
 
   function setHex(color: string): void {
-    if (color !== value) oninput(color);
+    // Emit even when `color === value` so selecting the first recent color from
+    // `transparent` (where ColorChoice pre-fills `value` with `recentColors[0]`) applies.
+    oninput(color);
   }
 
   function pointAt(event: PointerEvent & { currentTarget: HTMLElement }): void {

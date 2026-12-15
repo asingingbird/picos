@@ -57,16 +57,25 @@
   );
 
   async function choosePath(): Promise<void> {
+    if (busy) return;
+    const targetId = image.id;
+    const targetFormat = format;
+    const targetQuality = quality;
+    const targetKeepMetadata = keepMetadata && carriesMetadata;
     const rename = ops.length > 0 ? (stem: string) => t('export.editedName', { stem }) : undefined;
-    const path = await api.dialogSaveFile({
-      defaultPath: defaultSavePath(suggestedPath(source.path, format, rename)),
-      filters: [{ name: FORMAT_NAMES[format], extensions: [...EXTENSIONS[format]] }],
-    });
-    if (!path) return;
-    rememberSavePath(path);
     busy = true;
     try {
-      await api.exportImage(image.id, path, { format, quality, keepMetadata: keepMetadata && carriesMetadata });
+      const path = await api.dialogSaveFile({
+        defaultPath: defaultSavePath(suggestedPath(source.path, targetFormat, rename)),
+        filters: [{ name: FORMAT_NAMES[targetFormat], extensions: [...EXTENSIONS[targetFormat]] }],
+      });
+      if (!path) return;
+      rememberSavePath(path);
+      await api.exportImage(targetId, path, {
+        format: targetFormat,
+        quality: targetQuality,
+        keepMetadata: targetKeepMetadata,
+      });
       open = false;
       onexported(path);
     } catch (error) {

@@ -38,6 +38,7 @@
   let scale = $state<UpscaleScale>(4);
   /** What is running: the model's download, or the upscale and how many tiles are done. */
   let phase = $state<'idle' | 'download' | 'run'>('idle');
+  let choosing = $state(false);
   let tiles = $state<UpscaleProgress | null>(null);
 
   const size = (bytes: number) => formatFileSize(bytes, i18n.locale);
@@ -75,13 +76,20 @@
 
   /** Asks where to save, downloads the model if it is missing, then upscales and saves. */
   async function start(): Promise<void> {
-    if (!target || phase !== 'idle') return;
+    if (!target || phase !== 'idle' || choosing) return;
+    const targetId = image.id;
     const chosen = { model, scale };
-    const path = await api.dialogSaveFile({
-      defaultPath: defaultSavePath(upscaledPath(source.path, chosen.scale)),
-      filters: [{ name: 'PNG', extensions: ['png'] }],
-    });
-    if (!path) return;
+    choosing = true;
+    let path: string | null;
+    try {
+      path = await api.dialogSaveFile({
+        defaultPath: defaultSavePath(upscaledPath(source.path, chosen.scale)),
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      });
+    } finally {
+      choosing = false;
+    }
+    if (!path || !open) return;
     rememberSavePath(path);
     if (!upscaleModels.installed(chosen.model)) {
       phase = 'download';
@@ -96,7 +104,7 @@
     const channel = new Channel<UpscaleProgress>();
     channel.onmessage = (progress) => (tiles = progress);
     try {
-      await api.upscaleRun(image.id, chosen.model, chosen.scale, path, channel);
+      await api.upscaleRun(targetId, chosen.model, chosen.scale, path, channel);
       phase = 'idle';
       open = false;
       onupscaled(path);

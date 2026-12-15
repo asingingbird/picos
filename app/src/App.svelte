@@ -1138,9 +1138,9 @@
         return;
       }
     }
-    if (event.key === 'Escape' && (slideshow.playing || fullscreen)) {
+    if (event.key === 'Escape' && slideshow.playing) {
       event.preventDefault();
-      void (slideshow.playing ? stopSlideshow() : setFullscreen(false));
+      void stopSlideshow();
       return;
     }
     if (event.key === 'Escape' && comparing) {
@@ -1172,7 +1172,7 @@
       void applyTool();
       return;
     }
-    // Escape hides the text layer first, then leaves edit mode.
+    // Escape hides the text layer first, then leaves edit mode, and finally exits fullscreen.
     if (event.key === 'Escape' && ocr && !tool) {
       event.preventDefault();
       closeText();
@@ -1181,6 +1181,11 @@
     if (event.key === 'Escape' && edit) {
       event.preventDefault();
       finishEditing();
+      return;
+    }
+    if (event.key === 'Escape' && fullscreen) {
+      event.preventDefault();
+      void setFullscreen(false);
       return;
     }
     if (event.key === ' ' && slideshow.playing) {
@@ -1453,6 +1458,7 @@
               base={comparing.base}
               other={comparing.other}
               entries={viewer.entries}
+              onpairchange={([base, other]) => (comparing = { base, other })}
               ondone={() => (comparing = null)}
             />
           {/if}
@@ -1475,9 +1481,12 @@
         {/if}
       </div>
       {#if showFilmstrip}
+        {@const comparePath = comparing?.other.path}
         <Filmstrip
           entries={viewer.entries}
-          index={viewer.index}
+          index={comparePath !== undefined
+            ? viewer.entries.findIndex((entry) => entry.path === comparePath)
+            : viewer.index}
           onselect={(index) => {
             // In compare mode a thumbnail becomes the image compared with.
             const entry = viewer.entries[index];

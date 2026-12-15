@@ -59,10 +59,11 @@
     other: OpenedImage;
     /** The open folder's images, which the picker offers. */
     entries: readonly FolderEntry[];
+    onpairchange?: (pair: [OpenedImage, OpenedImage]) => void;
     ondone: () => void;
   }
 
-  let { base, other, entries, ondone }: Props = $props();
+  let { base, other, entries, onpairchange, ondone }: Props = $props();
 
   // Made each time compare opens, so it starts from the images it was given.
   /** The image at the left or under, and the one at the right or over. */
@@ -193,7 +194,9 @@
     try {
       const image = await api.openImage(path);
       if (request !== picking || image.id === pair[0].id || image.id === pair[1].id) return;
-      pair = [pair[0], image];
+      const next: [OpenedImage, OpenedImage] = [pair[0], image];
+      pair = next;
+      onpairchange?.(next);
     } catch {
       if (request === picking) showToast(t('compare.openFailed', { name: fileName(path) }));
     }
@@ -214,7 +217,9 @@
   }
 
   function swap(): void {
-    pair = [pair[1], pair[0]];
+    const next: [OpenedImage, OpenedImage] = [pair[1], pair[0]];
+    pair = next;
+    onpairchange?.(next);
   }
 
   /** Zooms both images around `anchor` in a pane, its center by default. */

@@ -185,6 +185,8 @@ export class SettingsStore {
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** The latest write; writes run one at a time, so an older one never lands last. */
   #saved: Promise<void> = Promise.resolve();
+  /** Patches applied before `load()` resolved, re-applied on top of disk settings so they are never clobbered. */
+  #preLoadPatch: Partial<Settings> = {};
 
   constructor(backend: SettingsBackend) {
     this.#backend = backend;
@@ -202,10 +204,12 @@ export class SettingsStore {
   /** Reads the stored settings and applies them. The App awaits it before showing the window. */
   async load(): Promise<void> {
     try {
-      this.#value = await this.#backend.read();
+      const fromDisk = await this.#backend.read();
+      this.#value = Object.keys(this.#preLoadPatch).length > 0 ? { ...fromDisk, ...this.#preLoadPatch } : fromDisk;
     } catch (error) {
       console.error('picos: could not read the settings; using the defaults', error);
     }
+    this.#preLoadPatch = {};
     this.#loaded = true;
     this.#backend.apply(this.#value);
     this.#backend.beforeClose(() => this.flush());
@@ -217,6 +221,7 @@ export class SettingsStore {
     const next = { ...previous, ...patch };
     const keys = Object.keys(patch) as (keyof Settings)[];
     if (keys.every((key) => next[key] === previous[key])) return;
+    if (!this.#loaded) this.#preLoadPatch = { ...this.#preLoadPatch, ...patch };
     this.#value = next;
     if (APPEARANCE_KEYS.some((key) => next[key] !== previous[key])) this.#backend.apply(next);
     clearTimeout(this.#timer);

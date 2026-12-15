@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { displayUrl } from '../../lib/ipc/protocol';
   import { dragRect, HANDLES, straightenScale, type Handle, type Rect } from './crop';
   import type { CropTool } from './crop-tool.svelte';
@@ -89,6 +90,30 @@
   function onpointerup(event: PointerEvent): void {
     if (drag?.pointerId === event.pointerId) drag = null;
   }
+
+  /** Arrow keys move the crop box (10 px, or 1 px with Shift); Alt+Arrow resizes the bottom-right corner. */
+  function oncropkeydown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || box.scale === 0) return;
+    const step = (event.shiftKey ? 1 : 10) / box.scale;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === 'ArrowLeft') dx = -step;
+    else if (event.key === 'ArrowRight') dx = step;
+    else if (event.key === 'ArrowUp') dy = -step;
+    else if (event.key === 'ArrowDown') dy = step;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    tool.rect = dragRect(
+      tool.rect,
+      event.altKey ? 'se' : 'move',
+      dx,
+      dy,
+      tool.size,
+      tool.ratio,
+      MIN_SIDE / box.scale,
+    );
+  }
 </script>
 
 <!-- The crop tool's canvas (DESIGN.md §6.2): the image straightened live, the
@@ -121,8 +146,14 @@
       style:top="{crop.y}px"
       style:width="{crop.width}px"
       style:height="{crop.height}px"
-      role="presentation"
+      role="slider"
+      tabindex="0"
+      aria-label={t('edit.crop')}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={tool.size.width > 0 ? Math.round((tool.rect.width / tool.size.width) * 100) : 100}
       onpointerdown={(event) => begin(event, 'move')}
+      onkeydown={oncropkeydown}
     >
       {#if drag || tool.tenths !== 0}
         <div class="grid" aria-hidden="true"></div>

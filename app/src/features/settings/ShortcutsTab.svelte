@@ -74,8 +74,9 @@
     if (!id) return;
     const onkeydown = (event: KeyboardEvent) => {
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-      if (plain && event.key === 'Tab') {
-        // Tab keeps moving focus, so the keyboard never gets stuck here.
+      const tabOnly = !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab';
+      if (tabOnly) {
+        // Tab and Shift+Tab keep moving focus, so the keyboard never gets stuck here.
         recording = null;
         return;
       }

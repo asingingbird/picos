@@ -25,12 +25,17 @@
 
   let { value, oninput, variant = 'swatch', checked = false, label, labelledby, disabled = false }: Props = $props();
 
-  /** The color when the picker opened; a different one when it closes joins the recent colors. */
+  /** The color and checked state when the picker opened; a change when it closes joins recent colors. */
   let opened = '';
+  let openedChecked = false;
 
   function onOpenChange(open: boolean): void {
-    if (open) opened = value;
-    else if (value !== opened) rememberColor(value);
+    if (open) {
+      opened = value;
+      openedChecked = checked;
+    } else if (value !== opened || (!openedChecked && checked)) {
+      rememberColor(value);
+    }
   }
 </script>
 

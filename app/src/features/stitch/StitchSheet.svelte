@@ -128,9 +128,9 @@
     })),
   );
   const options = $derived<StitchOptions>({
-    layout: layoutOf(layout, columns),
-    spacing: Number.isFinite(spacing) ? spacing : 0,
-    padding: Number.isFinite(padding) ? padding : 0,
+    layout: layoutOf(layout, Math.max(1, Math.round(Number.isFinite(columns) ? columns : 2))),
+    spacing: Math.max(0, Math.round(Number.isFinite(spacing) ? spacing : 0)),
+    padding: Math.max(0, Math.round(Number.isFinite(padding) ? padding : 0)),
     background,
     align,
     match,

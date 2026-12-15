@@ -66,6 +66,8 @@ export class WatermarkTool {
   #shown = 0;
   /** The change whose area is known, likewise. */
   #located = 0;
+  /** Increments per drag so an earlier `endDrag()` never clears a newer active drag. */
+  #dragToken = 0;
 
   constructor(
     image: OpenedImage,
@@ -122,6 +124,7 @@ export class WatermarkTool {
   dragTo(change: Partial<WatermarkSettings>): void {
     const next: WatermarkSettings = { ...this.settings, ...change };
     for (const setting of SETTINGS) next[setting] = settingValue(setting, next[setting]);
+    this.#dragToken += 1;
     this.dragging = true;
     this.settings = next;
   }
@@ -129,8 +132,9 @@ export class WatermarkTool {
   /** Commits the final dragged position to Rust once and swaps back seamlessly when the preview arrives. */
   async endDrag(): Promise<void> {
     if (!this.dragging) return;
+    const token = this.#dragToken;
     await this.#refresh();
-    this.dragging = false;
+    if (token === this.#dragToken) this.dragging = false;
   }
 
   /**

@@ -108,7 +108,7 @@
   );
   const resizeModes = $derived(RESIZE_MODES.map((value) => ({ value, label: t(`batch.resize.${value}`) })));
 
-  // The preview from the headers alone; a newer request makes an older answer moot.
+  // The preview from the headers alone; debounced while typing/dragging, and a newer request makes an older answer moot.
   let asked = 0;
   $effect(() => {
     void revision;
@@ -122,18 +122,22 @@
       return;
     }
     planning = true;
-    api.batchPlan(paths, wanted, target).then(
-      (next) => {
-        if (request !== asked) return;
-        plan = next;
-        planning = false;
-      },
-      () => {
-        if (request !== asked) return;
-        plan = null;
-        planning = false;
-      },
-    );
+    const delay = untrack(() => plan === null) ? 0 : 120;
+    const timer = setTimeout(() => {
+      api.batchPlan(paths, wanted, target).then(
+        (next) => {
+          if (request !== asked) return;
+          plan = next;
+          planning = false;
+        },
+        () => {
+          if (request !== asked) return;
+          plan = null;
+          planning = false;
+        },
+      );
+    }, delay);
+    return () => clearTimeout(timer);
   });
 
   function say(message: Message): string {

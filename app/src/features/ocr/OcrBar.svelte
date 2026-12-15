@@ -194,7 +194,7 @@
     <Tooltip.Root bind:open={gripTipOpen} disabled={dragging}>
       <Tooltip.Trigger>
         {#snippet child({ props })}
-          <span {...props} class="grip" aria-label={t('viewer.hudDrag')}>
+          <span {...props} class="grip" role="img" aria-label={t('viewer.hudDrag')}>
             <GripVertical size={14} strokeWidth={1.5} />
           </span>
         {/snippet}

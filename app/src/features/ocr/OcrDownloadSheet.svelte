@@ -21,7 +21,7 @@
   const share = $derived(progress && progress.total > 0 ? progress.done / progress.total : 0);
 
   async function download(): Promise<void> {
-    if (await ocrModels.download()) {
+    if ((await ocrModels.download()) && open) {
       open = false;
       ondownloaded();
     }

@@ -44,8 +44,8 @@
     ecc: withLogo ? 'H' : ecc,
     dark,
     light: transparent ? 'transparent' : light,
-    quietZone: Number.isFinite(quietZone) ? quietZone : 4,
-    module: Number.isFinite(moduleSize) ? moduleSize : 8,
+    quietZone: Math.max(0, Math.round(Number.isFinite(quietZone) ? quietZone : 4)),
+    module: Math.max(1, Math.round(Number.isFinite(moduleSize) ? moduleSize : 8)),
   });
   const logo = $derived<QrLogo | null>(withLogo && imageId !== null ? { image: imageId, area: logoArea } : null);
 

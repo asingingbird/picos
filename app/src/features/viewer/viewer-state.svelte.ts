@@ -73,6 +73,12 @@ export class ViewerState {
   async openFile(path: string): Promise<void> {
     const request = ++this.#request;
     this.#opened.clear();
+    // Clear stale entries from a previous folder immediately while `listFolder` is in flight;
+    // keep them when reloading a file already listed in the current folder.
+    if (!this.entries.some((entry) => entry.path === path)) {
+      this.entries = [];
+      this.index = -1;
+    }
     await this.#show(path, request);
     try {
       const listing = await api.listFolder(path);
