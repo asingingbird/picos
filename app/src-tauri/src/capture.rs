@@ -443,7 +443,8 @@ fn show_crosshair<R: Runtime>(window: &WebviewWindow<R>) {
 fn follow_spaces<R: Runtime>(app: AppHandle<R>, capture: u64) {
     std::thread::spawn(move || {
         let mut watched = 0;
-        let mut pointed = 0;
+        let mut crosshair_set = false;
+        let mut seen = std::collections::HashSet::new();
         let mut away = std::collections::HashSet::new();
         loop {
             std::thread::sleep(SPACE_CHECK_EVERY);
@@ -458,6 +459,8 @@ fn follow_spaces<R: Runtime>(app: AppHandle<R>, capture: u64) {
                 }
                 if session.id != watched {
                     watched = session.id;
+                    crosshair_set = false;
+                    seen.clear();
                     away.clear();
                 }
                 (0..session.screens.len())
@@ -465,31 +468,37 @@ fn follow_spaces<R: Runtime>(app: AppHandle<R>, capture: u64) {
                     .collect()
             };
             let mut moved = false;
+            let mut needs_accessory = false;
             for label in labels {
                 let Some(overlay) = app.get_webview_window(&label) else {
                     continue;
                 };
                 match whereabouts(&overlay) {
                     Whereabouts::Unknown => {}
-                    Whereabouts::Elsewhere => moved = true,
+                    Whereabouts::Elsewhere => {
+                        moved = true;
+                        // An overlay that never came in sight on its monitor
+                        // could not enter that monitor's Space (e.g. Split View
+                        // on a secondary display), so promote to accessory mode.
+                        if !seen.contains(&label) {
+                            needs_accessory = true;
+                        }
+                    }
                     Whereabouts::OutOfSight => {
                         away.insert(label);
                     }
                     Whereabouts::InSight => {
+                        seen.insert(label.clone());
                         moved |= away.remove(&label);
-                        if pointed != watched {
-                            pointed = watched;
+                        if !crosshair_set {
+                            crosshair_set = true;
                             show_crosshair(&overlay);
                         }
                     }
                 }
             }
             if moved {
-                // Overlays that never came in sight did not get into the
-                // Space they opened for: one of a full-screen app that
-                // `full_screen_app` did not tell (as two apps side by side),
-                // which only an accessory app's enter.
-                follow(&app, capture, pointed != watched);
+                follow(&app, capture, needs_accessory);
             }
         }
     });
@@ -509,6 +518,14 @@ fn full_screen_app(screens: &[Screen]) -> bool {
                 && window.height >= screen.height
         })
     })
+}
+
+#[cfg(target_os = "macos")]
+fn is_active_session(captures: &Captures, capture: u64, session_id: u64) -> bool {
+    matches!(
+        &*captures.lock(),
+        Stage::Open(session) if session.capture == capture && session.id == session_id
+    )
 }
 
 /// macOS: opens capture `capture`'s overlays again on the Space the user is
@@ -545,20 +562,37 @@ fn follow<R: Runtime>(app: &AppHandle<R>, capture: u64, accessory: bool) {
             std::mem::replace(&mut session.hid_dock, accessory),
         )
     };
+    // Re-check session ownership around Dock and overlay mutations so a
+    // concurrent cancel/finish cannot be stranded in Accessory mode or left
+    // with zombie overlays (#35).
+    if !is_active_session(&captures, capture, session_id) {
+        return;
+    }
     match (was_accessory, accessory) {
         (false, true) => {
             let _ = crate::dock::hide(app);
+            if !is_active_session(&captures, capture, session_id) {
+                crate::dock::show(app);
+                return;
+            }
         }
         (true, false) => crate::dock::show(app),
         _ => {}
     }
     for (index, (units, place)) in places.into_iter().enumerate() {
+        if !is_active_session(&captures, capture, session_id) {
+            break;
+        }
         if open_overlay(app, &captures, session_id, index, units, place).is_err() {
             continue;
         }
         let Some(overlay) = app.get_webview_window(&overlay_label(session_id, index)) else {
             continue;
         };
+        if !is_active_session(&captures, capture, session_id) {
+            let _ = overlay.destroy();
+            break;
+        }
         // Transparent until its page loads (about 50 ms; WKWebView draws
         // no background), so the crosshair (`follow_spaces`) and the
         // keyboard are there that much sooner; a key pressed before the
@@ -590,7 +624,8 @@ async fn capture_fullscreen<R: Runtime>(
         })
     })
     .await??;
-    let chosen = pick_fullscreen_screen(screens, pointer).ok_or(CommandError::NoCapture)?;
+    let chosen = pick_fullscreen_screen(screens, pointer, cfg!(target_os = "macos"))
+        .ok_or(CommandError::NoCapture)?;
     let image = DynamicImage::ImageRgba8(chosen.image).to_rgb8();
     let folder = screenshots_folder(app, captures)?;
     let path = tauri::async_runtime::spawn_blocking(move || save(&folder, &image)).await??;
@@ -621,12 +656,22 @@ fn pointer_position<R: Runtime>(app: &AppHandle<R>) -> Option<(f64, f64)> {
 fn pick_fullscreen_screen(
     screens: Vec<picos_capture::Screen>,
     pointer: Option<(f64, f64)>,
+    logical_pointer: bool,
 ) -> Option<picos_capture::Screen> {
     if let Some((px, py)) = pointer
         && let Some(pos) = screens.iter().position(|s| {
-            let (left, top) = (f64::from(s.x), f64::from(s.y));
-            (left..left + f64::from(s.width)).contains(&px)
-                && (top..top + f64::from(s.height)).contains(&py)
+            // On HiDPI Linux, `cursor_position()` is in physical pixels while
+            // `xcap` reports `Units::Logical` bounds; scale Logical bounds to
+            // physical pixels when comparing against a physical pointer (#36).
+            let scale = match (s.units, logical_pointer) {
+                (Units::Logical, false) => f64::from(s.scale_factor).max(1.0),
+                _ => 1.0,
+            };
+            let left = f64::from(s.x) * scale;
+            let top = f64::from(s.y) * scale;
+            let width = f64::from(s.width) * scale;
+            let height = f64::from(s.height) * scale;
+            (left..left + width).contains(&px) && (top..top + height).contains(&py)
         })
     {
         return Some(screens.into_iter().nth(pos).unwrap());
@@ -1332,5 +1377,39 @@ mod tests {
             free_name(dir.path(), stem),
             dir.path().join(format!("{stem} (3).png"))
         );
+    }
+
+    #[test]
+    fn pick_fullscreen_screen_handles_hidpi_linux_logical_bounds() {
+        let make =
+            |name: &str, primary: bool, x: i32, w: u32, h: u32, scale: f32| picos_capture::Screen {
+                name: name.to_owned(),
+                primary,
+                x,
+                y: 0,
+                width: w,
+                height: h,
+                units: Units::Logical,
+                scale_factor: scale,
+                image: image::RgbaImage::new(1, 1),
+                icc_profile: None,
+                windows: Vec::new(),
+            };
+        // HiDPI Linux (2×): logical primary [0..1920), logical secondary [1920..3840).
+        // Physical pointer at x = 4500 lands on secondary [3840..7680).
+        let screens = vec![
+            make("primary", true, 0, 1920, 1080, 2.0),
+            make("secondary", false, 1920, 1920, 1080, 2.0),
+        ];
+        let picked = pick_fullscreen_screen(screens, Some((4500.0, 500.0)), false).unwrap();
+        assert_eq!(picked.name, "secondary");
+
+        // macOS (logical pointer): logical pointer at x = 2500 lands on secondary [1920..3840).
+        let screens = vec![
+            make("primary", true, 0, 1920, 1080, 2.0),
+            make("secondary", false, 1920, 1920, 1080, 1.0),
+        ];
+        let picked = pick_fullscreen_screen(screens, Some((2500.0, 500.0)), true).unwrap();
+        assert_eq!(picked.name, "secondary");
     }
 }

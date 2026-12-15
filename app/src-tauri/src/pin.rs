@@ -13,6 +13,8 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, State, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, LogicalSize};
 
 use crate::commands::CommandError;
 use crate::profile::Profile;
@@ -127,9 +129,10 @@ pub async fn pin_image<R: Runtime>(
         inner.made += 1;
         inner.made
     };
-    let (scale, size, position) = match &monitor {
+    let (scale, target_scale, size, position) = match &monitor {
         Some(monitor) => {
             let area = monitor.work_area();
+            let target_scale = monitor.scale_factor().max(1.0);
             let (area_width, area_height) =
                 (f64::from(area.size.width), f64::from(area.size.height));
             let scale = (FIT * area_width / f64::from(width))
@@ -137,15 +140,17 @@ pub async fn pin_image<R: Runtime>(
                 .min(1.0);
             let size = PhysicalSize::new(scaled(width, scale), scaled(height, scale));
             // The cascade wraps after eight pins so they stay on screen.
-            let step = CASCADE * monitor.scale_factor() * ((made - 1) % 8) as f64;
+            let step = CASCADE * target_scale * ((made - 1) % 8) as f64;
             let position = PhysicalPosition::new(
                 area.position.x + ((area_width - f64::from(size.width)) / 2.0 + step) as i32,
                 area.position.y + ((area_height - f64::from(size.height)) / 2.0 + step) as i32,
             );
-            (scale, size, Some(position))
+            (scale, target_scale, size, Some(position))
         }
-        None => (1.0, PhysicalSize::new(width, height), None),
+        None => (1.0, 1.0, PhysicalSize::new(width, height), None),
     };
+    #[cfg(not(target_os = "macos"))]
+    let _ = target_scale;
 
     let label = format!("{PIN}{made}");
     let name = entry.path.file_name().map_or_else(
@@ -186,9 +191,29 @@ pub async fn pin_image<R: Runtime>(
     );
     let setup = (|| -> tauri::Result<WebviewWindow<R>> {
         let window = builder.build()?;
-        window.set_size(size)?;
-        if let Some(position) = position {
-            window.set_position(position)?;
+        // Position onto the target monitor BEFORE sizing so mixed-DPI setups
+        // do not apply the primary monitor's scale factor to the target size.
+        // On macOS, pass Logical coordinates derived from the target monitor's
+        // scale factor so `tao` does not divide by the primary monitor's scale (#37).
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(position) = position {
+                window.set_position(LogicalPosition::new(
+                    f64::from(position.x) / target_scale,
+                    f64::from(position.y) / target_scale,
+                ))?;
+            }
+            window.set_size(LogicalSize::new(
+                f64::from(size.width) / target_scale,
+                f64::from(size.height) / target_scale,
+            ))?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(position) = position {
+                window.set_position(position)?;
+            }
+            window.set_size(size)?;
         }
         Ok(window)
     })();
