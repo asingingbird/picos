@@ -1871,4 +1871,21 @@ pub(crate) mod tests {
             None
         );
     }
+
+    #[test]
+    fn read_preview_rejects_oversized_preview_without_allocating() {
+        let preview = Preview {
+            offset: 0,
+            length: MAX_PREVIEW_BYTES + 1,
+            width: 100,
+            height: 100,
+            orientation: Orientation::NoTransforms,
+            icc_profile: false,
+        };
+        let mut empty = Cursor::new(Vec::<u8>::new());
+        assert!(matches!(
+            read_preview(&mut empty, &preview),
+            Err(Error::Decode(_))
+        ));
+    }
 }

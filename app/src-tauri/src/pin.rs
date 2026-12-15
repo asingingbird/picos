@@ -363,3 +363,50 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
 fn changed<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit_to(MAIN, PINS_CHANGED, app.state::<Pins>().state());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_isolate_image_ids_and_track_click_through_state() {
+        let pins = Pins {
+            webview_data: None,
+            inner: Mutex::default(),
+        };
+        assert_eq!(pins.image_for("pin-1"), None);
+        assert_eq!(pins.state().count, 0);
+        assert_eq!(pins.state().click_through, 0);
+
+        {
+            let mut inner = pins.lock();
+            inner.open.insert(
+                "pin-1".into(),
+                Pin {
+                    image: 10,
+                    width: 100,
+                    height: 80,
+                    scale: 1.0,
+                    click_through: false,
+                },
+            );
+            inner.open.insert(
+                "pin-2".into(),
+                Pin {
+                    image: 20,
+                    width: 200,
+                    height: 150,
+                    scale: 1.0,
+                    click_through: true,
+                },
+            );
+        }
+
+        assert_eq!(pins.image_for("pin-1"), Some(10));
+        assert_eq!(pins.image_for("pin-2"), Some(20));
+        assert_eq!(pins.image_for("pin-3"), None);
+        let state = pins.state();
+        assert_eq!(state.count, 2);
+        assert_eq!(state.click_through, 1);
+    }
+}

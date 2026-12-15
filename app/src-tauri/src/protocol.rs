@@ -86,9 +86,7 @@ fn serve<R: Runtime>(
     uri: &Uri,
 ) -> Result<Response<Vec<u8>>, ProtocolError> {
     if let Some(id) = thumb_id(uri) {
-        if webview_label != MAIN {
-            return Err(ProtocolError::Forbidden);
-        }
+        authorize_thumb(webview_label)?;
         return thumbnail(app, id?);
     }
     let route = Route::parse(uri)?;
@@ -187,6 +185,15 @@ fn display_serves_original(
     encoding.is_none() && entry.shows_original() && (fits || info.animated)
 }
 
+/// Only the main window may read folder thumbnails (DESIGN.md §8.2).
+fn authorize_thumb(webview_label: &str) -> Result<(), ProtocolError> {
+    if webview_label == MAIN {
+        Ok(())
+    } else {
+        Err(ProtocolError::Forbidden)
+    }
+}
+
 /// Only the main window may read arbitrary registered images; a pin window may
 /// read only the single image it was created to display; capture overlays and
 /// unknown webviews may read none (DESIGN.md §8.2).
@@ -195,12 +202,22 @@ fn authorize_image<R: Runtime>(
     webview_label: &str,
     image_id: u64,
 ) -> Result<(), ProtocolError> {
+    let pin_image = webview_label
+        .starts_with(PIN)
+        .then(|| app.state::<Pins>().image_for(webview_label))
+        .flatten();
+    authorize_image_with(webview_label, pin_image, image_id)
+}
+
+fn authorize_image_with(
+    webview_label: &str,
+    pin_image: Option<u64>,
+    image_id: u64,
+) -> Result<(), ProtocolError> {
     if webview_label == MAIN {
         return Ok(());
     }
-    if webview_label.starts_with(PIN)
-        && app.state::<Pins>().image_for(webview_label) == Some(image_id)
-    {
+    if webview_label.starts_with(PIN) && pin_image == Some(image_id) {
         return Ok(());
     }
     Err(ProtocolError::Forbidden)
@@ -677,5 +694,79 @@ mod tests {
             Err(ProtocolError::PayloadTooLarge)
         ));
         assert!(read_bounded_file(dir.path(), 64).is_err());
+    }
+
+    #[test]
+    fn webview_authorization_isolates_main_pin_and_capture_windows() {
+        // Main window may access any registered image and thumbnails.
+        assert!(authorize_thumb(MAIN).is_ok());
+        assert!(authorize_image_with(MAIN, None, 42).is_ok());
+
+        // Pin windows may read only their own image and never thumbnails.
+        assert!(matches!(
+            authorize_thumb("pin-1"),
+            Err(ProtocolError::Forbidden)
+        ));
+        assert!(authorize_image_with("pin-1", Some(42), 42).is_ok());
+        assert!(matches!(
+            authorize_image_with("pin-1", Some(42), 99),
+            Err(ProtocolError::Forbidden)
+        ));
+        assert!(matches!(
+            authorize_image_with("pin-1", None, 42),
+            Err(ProtocolError::Forbidden)
+        ));
+
+        // Capture overlays and unknown labels may read neither images nor thumbnails.
+        for label in ["capture-0", "capture-1", "other", ""] {
+            assert!(matches!(
+                authorize_thumb(label),
+                Err(ProtocolError::Forbidden)
+            ));
+            assert!(matches!(
+                authorize_image_with(label, Some(42), 42),
+                Err(ProtocolError::Forbidden)
+            ));
+        }
+    }
+
+    #[test]
+    fn capture_and_pin_capabilities_cannot_touch_filesystem_or_opener() {
+        let capture: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/capture.json")).unwrap();
+        let pin: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/pin.json")).unwrap();
+        let forbidden = [
+            "open_image",
+            "save_image",
+            "export_image",
+            "list_folder",
+            "resolve_open",
+            "dialog_open_files",
+            "dialog_open_folder",
+            "dialog_save_file",
+            "open_scanned_url",
+            "batch_run",
+            "stitch_export",
+            "pdf_export",
+            "scrub_copy",
+            "upscale_run",
+            "dialog:allow-open",
+            "dialog:allow-save",
+        ];
+        for (name, cap) in [("capture", &capture), ("pin", &pin)] {
+            let perms: Vec<&str> = cap["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            for cmd in forbidden {
+                assert!(
+                    !perms.iter().any(|p| p.contains(cmd)),
+                    "{name}.json must not grant {cmd}: {perms:?}"
+                );
+            }
+        }
     }
 }

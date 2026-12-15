@@ -844,4 +844,16 @@ pub(crate) mod tests {
         assert_eq!(bytes[0..4], [128, 255, 0, 128]);
         assert_eq!(bytes[4..8], [0, 0, 0, 0]);
     }
+
+    #[test]
+    fn output_budget_rejects_oversized_jxl_frames() {
+        // 20,000 × 20,000 × 3 = 1.2 GB > 512 MiB cap.
+        assert!(check_output_budget(20_000, 20_000, 3, false).is_err());
+        // 16-bit RGBA 10,000 × 10,000 × 4 × 2 = 800 MB > 512 MiB cap.
+        assert!(check_output_budget(10_000, 10_000, 4, true).is_err());
+        // Arithmetic overflow rejected.
+        assert!(check_output_budget(u32::MAX, u32::MAX, 4, true).is_err());
+        // Reasonable 4K RGBA 8-bit (~33 MB) allowed.
+        assert!(check_output_budget(3840, 2160, 4, false).is_ok());
+    }
 }

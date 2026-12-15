@@ -687,4 +687,29 @@ pub(crate) mod tests {
             Some("picos red-blue swap")
         );
     }
+
+    #[test]
+    fn progressive_oversized_jpeg_thumbnail_is_refused() {
+        // Minimal progressive JPEG (SOF2) declaring 65535 × 65535 3-channel
+        // dimensions (~12.8 GB decoded) so the thumbnail reduced-decode path
+        // must refuse it against the 512 MiB cap without OOMing.
+        let mut bomb = Vec::new();
+        bomb.extend_from_slice(&[0xFF, 0xD8]); // SOI
+        bomb.extend_from_slice(&[
+            0xFF, 0xC2, // SOF2 (progressive)
+            0x00, 0x11, // length = 17
+            0x08, // 8-bit precision
+            0xFF, 0xFF, // height = 65535
+            0xFF, 0xFF, // width = 65535
+            0x03, // 3 components
+            0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+        ]);
+        bomb.extend_from_slice(&[0xFF, 0xD9]); // EOI
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bomb.jpg");
+        std::fs::write(&path, &bomb).unwrap();
+        assert!(render_thumbnail(&path, 256).is_err());
+        assert!(decode_file(&path).is_err());
+    }
 }

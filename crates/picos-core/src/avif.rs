@@ -650,4 +650,16 @@ pub(crate) mod tests {
             }
         }
     }
+
+    #[test]
+    fn decode_budget_rejects_oversized_avif_frames() {
+        // 20,000 × 20,000 × 3 = 1.2 GB > 512 MiB cap.
+        assert!(check_decode_budget(20_000, 20_000, 8, false, false).is_err());
+        // 12-bit RGBA 10,000 × 10,000 × 4 × 2 = 800 MB > 512 MiB cap.
+        assert!(check_decode_budget(10_000, 10_000, 12, false, true).is_err());
+        // Arithmetic overflow rejected.
+        assert!(check_decode_budget(u32::MAX, u32::MAX, 12, false, true).is_err());
+        // Reasonable 4K 10-bit RGB (~50 MB) allowed.
+        assert!(check_decode_budget(3840, 2160, 10, false, false).is_ok());
+    }
 }

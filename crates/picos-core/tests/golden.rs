@@ -14,10 +14,12 @@
 use std::path::PathBuf;
 
 use image::{DynamicImage, ImageBuffer, Rgb, RgbImage, Rgba, RgbaImage};
+use picos_core::adjust::Adjustments;
 use picos_core::annotate::{Point, Rect, RedactMode, Shape};
 use picos_core::edit::{Filter, Op, apply};
 use picos_core::render::Decoded;
 use picos_core::stitch::{Align, Background, Layout, StitchOptions, stitch};
+use picos_core::watermark::{Corner, Mark, Placement, Watermark, Weight};
 
 /// Most a resampled channel may differ from its reference, out of 255.
 const RESAMPLING_TOLERANCE: u8 = 2;
@@ -171,7 +173,60 @@ fn resize_keeps_16_bits() {
         height: 30,
         filter: Filter::Lanczos3,
     };
-    check("resize-16-bit", deep, &[down], RESAMPLING_TOLERANCE);
+    check(
+        "resize-16-bit",
+        deep,
+        std::slice::from_ref(&down),
+        RESAMPLING_TOLERANCE,
+    );
+
+    let deep_rgba = DynamicImage::ImageRgba16(ImageBuffer::from_fn(64, 48, |x, y| {
+        Rgba([
+            (x * 1000) as u16,
+            (y * 1300) as u16,
+            40_000,
+            if x < 16 { 32_768 } else { u16::MAX },
+        ])
+    }));
+    check(
+        "resize-16-bit-rgba",
+        deep_rgba,
+        &[down],
+        RESAMPLING_TOLERANCE,
+    );
+}
+
+#[test]
+fn adjust() {
+    let op = Op::Adjust(Adjustments {
+        exposure: 25,
+        contrast: 20,
+        saturation: 30,
+        temperature: -15,
+        tint: 10,
+    });
+    check("adjust", source(), &[op], RESAMPLING_TOLERANCE);
+}
+
+#[test]
+fn watermark() {
+    let op = Op::Watermark(Watermark {
+        mark: Mark::Text {
+            text: "PICOS".into(),
+            weight: Weight::Bold,
+            color: "#ffffff".into(),
+            shadow: true,
+            font: None,
+            italic: false,
+        },
+        placement: Placement::Corner {
+            corner: Corner::BottomRight,
+            margin: 50,
+        },
+        size: 400,
+        opacity: 80,
+    });
+    check("watermark", source(), &[op], RESAMPLING_TOLERANCE);
 }
 
 #[test]
