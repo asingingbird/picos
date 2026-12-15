@@ -8,7 +8,6 @@
     {"name":"@fontsource-variable/inter","version":"5.3.1","kind":"npm","license":"OFL-1.1","texts":[3]},
     {"name":"@lucide/svelte","version":"1.89.0","kind":"npm","license":"ISC","texts":[4]},
     {"name":"@tauri-apps/api","version":"2.13.0","kind":"npm","license":"Apache-2.0 OR MIT","texts":[5,6]},
-    {"name":"@tauri-apps/plugin-dialog","version":"2.9.0","kind":"npm","license":"MIT OR Apache-2.0","texts":[7]},
     {"name":"@tauri-apps/plugin-opener","version":"2.7.3","kind":"npm","license":"MIT OR Apache-2.0","texts":[7]},
     {"name":"bits-ui","version":"2.24.0","kind":"npm","license":"MIT","texts":[8]},
     {"name":"clsx","version":"2.1.1","kind":"npm","license":"MIT","texts":[9]},

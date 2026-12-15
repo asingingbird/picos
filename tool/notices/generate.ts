@@ -68,9 +68,8 @@ const NPM_FIXES: Record<string, { license?: string; end?: string; crate?: string
   vite: { end: '# Licenses of bundled dependencies' },
   // package.json names no license; LICENSE is the MIT license.
   'svelte-toolbelt': { license: 'MIT' },
-  // These hold LICENSE.spdx alone, no license text. Each is built from the
+  // This holds LICENSE.spdx alone, no license text. It is built from the
   // same plugin folder as its Rust crate, under the same license.
-  '@tauri-apps/plugin-dialog': { crate: 'tauri-plugin-dialog' },
   '@tauri-apps/plugin-opener': { crate: 'tauri-plugin-opener' },
 };
 

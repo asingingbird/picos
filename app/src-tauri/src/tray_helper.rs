@@ -254,3 +254,62 @@ impl Drop for TrayHelper {
 pub fn stop_for<R: Runtime>(app: &AppHandle<R>) {
     app.state::<TrayHelper>().stop();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Running, stop_running};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "PICOS_TRAY_HELPER_STOP_TEST_CHILD";
+
+    #[test]
+    fn child_process_for_stop_test() {
+        if std::env::var_os(CHILD).is_some() {
+            println!("ready");
+            std::io::stdout().flush().unwrap();
+            thread::sleep(Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn stop_running_kills_a_helper_that_does_not_exit_on_stdin_close() {
+        let exe = std::env::current_exe().unwrap();
+        let mut child = Command::new(exe)
+            .arg("--exact")
+            .arg("tray_helper::tests::child_process_for_stop_test")
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut output = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                output.read_line(&mut line).unwrap(),
+                0,
+                "child exited before ready"
+            );
+            if line.trim() == "ready" {
+                break;
+            }
+        }
+        drop(output);
+        let stdin = child.stdin.take().unwrap();
+        let running = Running { child, stdin };
+        let mut slot = Some(running);
+
+        let start = Instant::now();
+        stop_running(&mut slot);
+
+        assert!(slot.is_none());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+}

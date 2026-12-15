@@ -127,18 +127,7 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
         }));
         if alpha {
             if premultiplied {
-                for px in samples.as_chunks_mut::<4>().0 {
-                    let a = u32::from(px[3]);
-                    if a == 0 {
-                        px[0] = 0;
-                        px[1] = 0;
-                        px[2] = 0;
-                    } else if a < 65535 {
-                        for c in &mut px[..3] {
-                            *c = ((u32::from(*c) * 65535 + a / 2) / a).min(65535) as u16;
-                        }
-                    }
-                }
+                unpremultiply_16(&mut samples);
             }
             Pixels::Rgba16(samples)
         } else {
@@ -146,24 +135,61 @@ pub(crate) fn decode(path: &Path, codec: Codec) -> Result<Image, Error> {
         }
     } else if alpha {
         if premultiplied {
-            for px in bytes.as_chunks_mut::<4>().0 {
-                let a = u32::from(px[3]);
-                if a == 0 {
-                    px[0] = 0;
-                    px[1] = 0;
-                    px[2] = 0;
-                } else if a < 255 {
-                    for c in &mut px[..3] {
-                        *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
-                    }
-                }
-            }
+            unpremultiply_8(&mut bytes);
         }
         Pixels::Rgba8(bytes)
     } else {
         Pixels::Rgb8(bytes)
     };
     Image::new(width, height, pixels, icc_profile(heif, &handle), 1)
+}
+
+/// Converts premultiplied RGBA8 pixels to straight alpha.
+fn unpremultiply_8(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(px[3]);
+        if alpha == 0 {
+            px[..3].fill(0);
+        } else if alpha < 255 {
+            for channel in &mut px[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// Converts premultiplied RGBA16 pixels to straight alpha.
+fn unpremultiply_16(rgba: &mut [u16]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(px[3]);
+        if alpha == 0 {
+            px[..3].fill(0);
+        } else if alpha < u32::from(u16::MAX) {
+            for channel in &mut px[..3] {
+                *channel = ((u32::from(*channel) * u32::from(u16::MAX) + alpha / 2) / alpha)
+                    .min(u32::from(u16::MAX)) as u16;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{unpremultiply_8, unpremultiply_16};
+
+    #[test]
+    fn unpremultiplies_eight_bit_alpha_and_clears_transparent_color() {
+        let mut rgba = [32, 64, 96, 128, 90, 40, 20, 0, 8, 9, 10, 255];
+        unpremultiply_8(&mut rgba);
+        assert_eq!(rgba, [64, 128, 191, 128, 0, 0, 0, 0, 8, 9, 10, 255]);
+    }
+
+    #[test]
+    fn unpremultiplies_sixteen_bit_alpha_and_clears_transparent_color() {
+        let mut rgba = [8192, 16384, 24576, 32768, 900, 400, 200, 0];
+        unpremultiply_16(&mut rgba);
+        assert_eq!(rgba, [16384, 32768, 49151, 32768, 0, 0, 0, 0]);
+    }
 }
 
 /// Maximum ICC profile size accepted from libheif (64 MiB).

@@ -279,3 +279,43 @@ pub async fn ocr_delete(ai: State<'_, Ai>) -> Result<(), CommandError> {
     let ai = Arc::clone(&ai.0);
     tauri::async_runtime::spawn_blocking(move || ai.delete()).await?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Inner, Store};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    fn inner() -> Inner {
+        Inner {
+            store: Arc::new(Store::new(PathBuf::new())),
+            download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            engine: Mutex::new(None),
+            reading: Mutex::new(Arc::new(AtomicBool::new(false))),
+        }
+    }
+
+    #[test]
+    fn a_new_download_cancels_only_the_previous_job() {
+        let inner = inner();
+        let old = inner.begin_download();
+        let current = inner.begin_download();
+
+        assert!(old.load(Ordering::Relaxed));
+        assert!(!current.load(Ordering::Relaxed));
+        inner.cancel_active_download();
+        assert!(current.load(Ordering::Relaxed));
+        assert!(old.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_new_recognition_cancels_the_previous_job() {
+        let inner = inner();
+        let old = inner.begin_reading();
+        let current = inner.begin_reading();
+
+        assert!(old.load(Ordering::Relaxed));
+        assert!(!current.load(Ordering::Relaxed));
+    }
+}

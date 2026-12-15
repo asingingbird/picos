@@ -252,3 +252,43 @@ pub fn upscale_cancel(upscale: State<'_, Upscale>) {
         .unwrap_or_else(PoisonError::into_inner)
         .store(true, Ordering::Relaxed);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{HashMap, Inner, Store};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    fn inner() -> Inner {
+        Inner {
+            store: Arc::new(Store::new(PathBuf::new())),
+            download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            upscalers: Mutex::new(HashMap::new()),
+            running: Mutex::new(Arc::new(AtomicBool::new(false))),
+        }
+    }
+
+    #[test]
+    fn a_new_upscale_cancels_the_previous_job() {
+        let inner = inner();
+        let old = inner.begin();
+        let current = inner.begin();
+
+        assert!(old.load(Ordering::Relaxed));
+        assert!(!current.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_new_download_does_not_revive_a_cancelling_job() {
+        let inner = inner();
+        let old = inner.begin_download();
+        let current = inner.begin_download();
+
+        assert!(old.load(Ordering::Relaxed));
+        assert!(!current.load(Ordering::Relaxed));
+        inner.cancel_active_download();
+        assert!(old.load(Ordering::Relaxed));
+        assert!(current.load(Ordering::Relaxed));
+    }
+}

@@ -211,3 +211,27 @@ fn unpremultiply<T: Copy + Into<u32> + TryFrom<u32>>(rgba: &mut [T], max: T) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{rgb, unpremultiply};
+
+    #[test]
+    fn drops_the_fourth_channel_without_reordering_rgb() {
+        assert_eq!(rgb(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap(), [1, 2, 3, 5, 6, 7]);
+    }
+
+    #[test]
+    fn unpremultiplies_eight_bit_pixels_and_clears_transparent_color() {
+        let mut rgba = [32_u8, 64, 96, 128, 90, 40, 20, 0];
+        unpremultiply(&mut rgba, u8::MAX);
+        assert_eq!(rgba, [64, 128, 191, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn unpremultiplies_sixteen_bit_pixels_and_clears_transparent_color() {
+        let mut rgba = [8192_u16, 16384, 24576, 32768, 900, 400, 200, 0];
+        unpremultiply(&mut rgba, u16::MAX);
+        assert_eq!(rgba, [16384, 32768, 49151, 32768, 0, 0, 0, 0]);
+    }
+}
