@@ -143,12 +143,23 @@ fn read_tiff_profile(reader: &mut (impl Read + Seek)) -> Option<Vec<u8>> {
     if u16_of(&header[2..4]) != 42 {
         return None;
     }
-    reader
-        .seek(SeekFrom::Start(u64::from(u32_of(&header[4..]))))
-        .ok()?;
+    let file_len = reader.seek(SeekFrom::End(0)).ok()?;
+    let ifd_offset = u64::from(u32_of(&header[4..]));
+    if ifd_offset.checked_add(2)? > file_len {
+        return None;
+    }
+    reader.seek(SeekFrom::Start(ifd_offset)).ok()?;
     let mut count = [0; 2];
     reader.read_exact(&mut count).ok()?;
-    let mut entries = vec![0; usize::from(u16_of(&count)) * 12];
+    let entries_bytes = usize::from(u16_of(&count)) * 12;
+    if ifd_offset
+        .checked_add(2)?
+        .checked_add(entries_bytes as u64)?
+        > file_len
+    {
+        return None;
+    }
+    let mut entries = vec![0; entries_bytes];
     reader.read_exact(&mut entries).ok()?;
     let (entries, _) = entries.as_chunks::<12>();
     let entry = entries
@@ -165,9 +176,11 @@ fn read_tiff_profile(reader: &mut (impl Read + Seek)) -> Option<Vec<u8>> {
     if length > MAX_TIFF_PROFILE {
         return None;
     }
-    reader
-        .seek(SeekFrom::Start(u64::from(u32_of(&entry[8..]))))
-        .ok()?;
+    let profile_offset = u64::from(u32_of(&entry[8..]));
+    if profile_offset.checked_add(length as u64)? > file_len {
+        return None;
+    }
+    reader.seek(SeekFrom::Start(profile_offset)).ok()?;
     let mut profile = vec![0; length];
     reader.read_exact(&mut profile).ok()?;
     Some(profile)

@@ -12,7 +12,11 @@ use crate::{ImageFormat, Result};
 pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut images: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| {
+            entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_file() || (kind.is_symlink() && entry.path().is_file()))
+        })
         .map(|entry| entry.path())
         .filter(|path| is_listed(path))
         .collect();
@@ -23,9 +27,14 @@ pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
 /// The images in the folder containing `file`, and the position of `file`
 /// among them (`None` when `file` itself is not a listed image).
 pub fn siblings(file: &Path) -> Result<(Vec<PathBuf>, Option<usize>)> {
-    let dir = file.parent().unwrap_or_else(|| Path::new("."));
+    let dir = match file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
     let images = list_images(dir)?;
-    let index = images.iter().position(|path| path == file);
+    let index = images.iter().position(|path| {
+        path == file || (file.file_name().is_some() && path.file_name() == file.file_name())
+    });
     Ok((images, index))
 }
 

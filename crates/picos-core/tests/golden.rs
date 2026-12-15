@@ -77,12 +77,14 @@ fn compare(name: &str, result: &DynamicImage, tolerance: u8) {
         .map(|(a, b)| a.abs_diff(b))
         .max()
         .unwrap_or(0);
-    let tolerance = u16::from(tolerance)
-        * if result.color().bytes_per_pixel() > 4 {
-            257
-        } else {
-            1
-        };
+    let is_16bit = matches!(
+        result,
+        DynamicImage::ImageLuma16(_)
+            | DynamicImage::ImageLumaA16(_)
+            | DynamicImage::ImageRgb16(_)
+            | DynamicImage::ImageRgba16(_)
+    );
+    let tolerance = u16::from(tolerance) * if is_16bit { 257 } else { 1 };
     assert!(
         worst <= tolerance,
         "{name}: a channel is off by {worst}, more than {tolerance}"
@@ -92,7 +94,10 @@ fn compare(name: &str, result: &DynamicImage, tolerance: u8) {
 /// Every channel value, widened so 8- and 16-bit images compare alike.
 fn channels(image: &DynamicImage) -> Box<dyn Iterator<Item = u16> + '_> {
     match image {
+        DynamicImage::ImageLuma16(buffer) => Box::new(buffer.as_raw().iter().copied()),
+        DynamicImage::ImageLumaA16(buffer) => Box::new(buffer.as_raw().iter().copied()),
         DynamicImage::ImageRgb16(buffer) => Box::new(buffer.as_raw().iter().copied()),
+        DynamicImage::ImageRgba16(buffer) => Box::new(buffer.as_raw().iter().copied()),
         _ => Box::new(image.as_bytes().iter().map(|&value| u16::from(value))),
     }
 }

@@ -114,8 +114,24 @@ pub struct ColorProfile {
 }
 
 /// Reads what the image file at `path` holds besides its pixels.
+/// Formats picos cannot scrub return `ScrubReport::default()` from the header
+/// alone without reading the entire file into memory.
 pub fn inspect_file(path: &Path) -> Result<ScrubReport> {
-    inspect(std::fs::read(path)?)
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut head = [0u8; 512];
+    let n = file.read(&mut head)?;
+    let format = ImageFormat::detect_named(&head[..n], path);
+    if !matches!(
+        format,
+        Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp)
+    ) {
+        return Ok(ScrubReport::default());
+    }
+    let mut data = Vec::with_capacity(n);
+    data.extend_from_slice(&head[..n]);
+    file.read_to_end(&mut data)?;
+    inspect(data)
 }
 
 /// What the image file `data` holds besides its pixels. Formats picos
@@ -278,7 +294,7 @@ fn jpeg(data: Bytes, options: ScrubOptions) -> Result<TakenApart> {
         let rest = data.slice(data.len() - (scan.len_with_entropy() - scan.len())..);
         let scans = jpeg_scans(&rest, |marker, contents| {
             found.keep(jpeg_part(marker, contents), options)
-        });
+        })?;
         found.trailer |= scans.trailer;
         let entropy = match scans.kept.as_slice() {
             [range] => rest.slice(range.clone()),
@@ -365,9 +381,9 @@ struct Scans {
 
 /// Walks `data`, the rest of a JPEG after its first scan header, to the end
 /// of the image, asking `keep` about each segment between scans (further
-/// scan headers, tables, comments, application data). Without an end, all
-/// of it is kept.
-fn jpeg_scans(data: &[u8], mut keep: impl FnMut(u8, &[u8]) -> bool) -> Scans {
+/// scan headers, tables, comments, application data). Fails closed on
+/// malformed or truncated segments so trailing metadata/MPF cannot slip past.
+fn jpeg_scans(data: &[u8], mut keep: impl FnMut(u8, &[u8]) -> bool) -> Result<Scans> {
     let mut kept = Vec::new();
     let mut from = 0;
     let mut at = 0;
@@ -379,16 +395,16 @@ fn jpeg_scans(data: &[u8], mut keep: impl FnMut(u8, &[u8]) -> bool) -> Scans {
             marker_at += 1;
         }
         let Some(&marker) = data.get(marker_at) else {
-            break;
+            return Err(damaged(ImageFormat::Jpeg, "truncated JPEG marker"));
         };
         match marker {
             markers::EOI => {
                 let end = marker_at + 1;
                 kept.push(from..end);
-                return Scans {
+                return Ok(Scans {
                     kept,
                     trailer: end < data.len(),
-                };
+                });
             }
             // A stuffed 0xFF byte in the scan data, a restart marker, TEM,
             // or a stray start of image: nothing follows them.
@@ -399,11 +415,14 @@ fn jpeg_scans(data: &[u8], mut keep: impl FnMut(u8, &[u8]) -> bool) -> Scans {
                 let length = read_u16(data, marker_at + 1, true).map(usize::from);
                 let end = length
                     .filter(|&length| length >= 2)
-                    .map(|length| marker_at + 1 + length);
+                    .and_then(|length| marker_at.checked_add(1)?.checked_add(length));
                 let Some((contents, end)) =
                     end.and_then(|end| Some((data.get(marker_at + 3..end)?, end)))
                 else {
-                    break;
+                    return Err(damaged(
+                        ImageFormat::Jpeg,
+                        "malformed or truncated segment after JPEG scan",
+                    ));
                 };
                 if !keep(marker, contents) {
                     kept.push(from..start);
@@ -413,11 +432,10 @@ fn jpeg_scans(data: &[u8], mut keep: impl FnMut(u8, &[u8]) -> bool) -> Scans {
             }
         }
     }
-    kept.push(from..data.len());
-    Scans {
-        kept,
-        trailer: false,
-    }
+    Err(damaged(
+        ImageFormat::Jpeg,
+        "missing JPEG end-of-image marker",
+    ))
 }
 
 fn png(data: Bytes, options: ScrubOptions) -> Result<TakenApart> {
@@ -626,7 +644,7 @@ fn clip(text: &str) -> Option<String> {
 }
 
 /// A container `img-parts` could not read: the file is damaged.
-fn damaged(format: ImageFormat, error: img_parts::Error) -> Error {
+fn damaged(format: ImageFormat, error: impl std::fmt::Display) -> Error {
     Error::Decode(ImageError::Decoding(DecodingError::new(
         format
             .to_image_format()
@@ -1097,5 +1115,20 @@ mod tests {
         // Cut short: not read past its end.
         assert!(!holds_iptc(&resolution[..resolution.len() - 4]));
         assert!(!holds_iptc(b"Adobe_CM"));
+    }
+
+    #[test]
+    fn malformed_post_sos_segment_fails_closed() {
+        let mut jpeg = encoded(Kind::Jpeg, None, None);
+        // Replace final EOI (FF D9) with a malformed APP1 segment (length = 1 < 2)
+        // followed by trailing secret bytes.
+        assert!(jpeg.ends_with(&[0xFF, 0xD9]));
+        jpeg.truncate(jpeg.len() - 2);
+        jpeg.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x01]);
+        jpeg.extend_from_slice(b"SECRET_TRAILER");
+        assert!(matches!(
+            scrub(jpeg, ScrubOptions::default()),
+            Err(Error::Decode(_))
+        ));
     }
 }

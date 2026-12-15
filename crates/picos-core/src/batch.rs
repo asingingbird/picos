@@ -681,7 +681,9 @@ pub enum Conflict {
 }
 
 /// `name` with the first number that makes it free: `photo (1).jpg`, then
-/// `photo (2).jpg`, and so on. `taken` says whether a name is in use.
+/// `photo (2).jpg`, and so on, truncating the stem at a UTF-8 boundary when
+/// needed so the result stays within [`MAX_NAME_BYTES`]. `taken` says whether
+/// a name is in use.
 pub fn numbered(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
@@ -689,12 +691,26 @@ pub fn numbered(name: &str, taken: impl Fn(&str) -> bool) -> String {
     };
     let mut number = 1_u64;
     loop {
-        let candidate = format!("{stem} ({number}){extension}");
+        let suffix = format!(" ({number}){extension}");
+        let budget = MAX_NAME_BYTES.saturating_sub(suffix.len());
+        let clipped_stem = truncate_utf8(stem, budget);
+        let candidate = format!("{clipped_stem}{suffix}");
         if !taken(&candidate) {
             return candidate;
         }
         number += 1;
     }
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// The bytes of `item`'s result: its source decoded as the viewer shows
@@ -1312,5 +1328,13 @@ mod tests {
         opts.start = 2;
         let items = plan(&numbered_sources, &opts, &alias, &existing, Rules::native()).unwrap();
         assert_eq!(items[0].issue, Some(Issue::ReplacesSource));
+    }
+
+    #[test]
+    fn numbered_respects_max_name_bytes_on_utf8_stems() {
+        let long = format!("{}.jpg", "é".repeat(125)); // 250 bytes + 4 bytes = 254 bytes
+        let next = numbered(&long, |_| false);
+        assert!(next.len() <= MAX_NAME_BYTES, "len = {}", next.len());
+        assert!(next.ends_with(" (1).jpg"));
     }
 }

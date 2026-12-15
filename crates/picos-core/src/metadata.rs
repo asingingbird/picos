@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Cursor, Seek};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -255,6 +255,15 @@ fn exif_of(format: ImageFormat, reader: &mut BufReader<File>) -> Result<Option<E
             Err(_) => None,
         },
         ImageFormat::Raw(raw) => raw::exif(reader, raw)?,
+        ImageFormat::Webp => {
+            if let Some(exif) = read_exif(reader)? {
+                return Ok(Some(exif));
+            }
+            // Some encoders prefix WebP EXIF chunks with JPEG's `Exif\0\0`,
+            // which `kamadak-exif`'s container reader rejects; retry raw TIFF.
+            reader.seek(SeekFrom::Start(0))?;
+            read_webp_exif_chunk(reader)?
+        }
         format if carries_exif(format) => return read_exif(reader),
         _ => None,
     };
@@ -265,6 +274,56 @@ fn exif_of(format: ImageFormat, reader: &mut BufReader<File>) -> Result<Option<E
             Err(_) => None,
         },
     ))
+}
+
+/// Streaming RIFF scan for a WebP `EXIF` chunk, stripping an optional
+/// `Exif\0\0` prefix if present. Bounds reads to 16 MiB.
+fn read_webp_exif_chunk<R: Read + Seek>(reader: &mut R) -> Result<Option<Vec<u8>>> {
+    const MAX_EXIF_BYTES: u64 = 16 * 1024 * 1024;
+    let file_len = reader.seek(SeekFrom::End(0))?;
+    reader.seek(SeekFrom::Start(0))?;
+    let mut header = [0u8; 12];
+    if reader.read_exact(&mut header).is_err()
+        || &header[0..4] != b"RIFF"
+        || &header[8..12] != b"WEBP"
+    {
+        return Ok(None);
+    }
+    let mut pos = 12u64;
+    while pos + 8 <= file_len {
+        let mut chunk_head = [0u8; 8];
+        if reader.read_exact(&mut chunk_head).is_err() {
+            break;
+        }
+        let size = u64::from(u32::from_le_bytes([
+            chunk_head[4],
+            chunk_head[5],
+            chunk_head[6],
+            chunk_head[7],
+        ]));
+        let padded = size.saturating_add(size & 1);
+        let data_start = pos + 8;
+        let Some(next) = data_start.checked_add(padded) else {
+            break;
+        };
+        if &chunk_head[0..4] == b"EXIF" {
+            if size == 0 || size > MAX_EXIF_BYTES || data_start.checked_add(size) > Some(file_len) {
+                return Ok(None);
+            }
+            let mut raw = vec![0u8; size as usize];
+            reader.read_exact(&mut raw)?;
+            if let Some(stripped) = raw.strip_prefix(b"Exif\0\0") {
+                return Ok(Some(stripped.to_vec()));
+            }
+            return Ok(Some(raw));
+        }
+        if next > file_len {
+            break;
+        }
+        reader.seek(SeekFrom::Start(next))?;
+        pos = next;
+    }
+    Ok(None)
 }
 
 /// The EXIF data of the file `reader` starts with. Fields that parse

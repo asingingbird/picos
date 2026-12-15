@@ -240,6 +240,7 @@ fn vcard(text: &str) -> Option<Content> {
             });
         }
         if let Some((property, value)) = content_line(line)
+            && !value.trim().is_empty()
             && let Some(slot) = VCARD_PROPERTIES
                 .iter()
                 .position(|known| known.eq_ignore_ascii_case(property))
@@ -1725,5 +1726,20 @@ mod tests {
         let found = decode(&image);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].content, content);
+    }
+
+    #[test]
+    fn vcard_skips_empty_duplicate_property_values() {
+        let card = "BEGIN:VCARD\nVERSION:3.0\nFN:\nFN:Ada Lovelace\nEMAIL:\nEMAIL:ada@example.com\nEND:VCARD";
+        assert_eq!(
+            vcard(card),
+            Some(Content::Vcard {
+                name: "Ada Lovelace".to_owned(),
+                phone: None,
+                email: Some("ada@example.com".to_owned()),
+                organization: None,
+                url: None,
+            })
+        );
     }
 }

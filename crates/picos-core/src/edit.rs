@@ -81,6 +81,9 @@ impl Op {
     /// The size this operation turns a `width` × `height` image into, or
     /// why it cannot apply to one.
     pub fn output_size(&self, (width, height): (u32, u32)) -> Result<(u32, u32)> {
+        if width == 0 || height == 0 {
+            return Err(Error::InvalidEdit("the image is empty"));
+        }
         match *self {
             Op::Rotate90 { turns: 1 | 3 } => Ok((height, width)),
             Op::Rotate90 { turns: 2 } => Ok((width, height)),
@@ -140,6 +143,9 @@ impl Op {
 /// fit the image, so its bounding box `s·(w·cos + h·sin)` ×
 /// `s·(w·sin + h·cos)` must, which bounds the scale `s`.
 fn straightened_size((width, height): (u32, u32), tenths: i16) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (width, height);
+    }
     let (sin, cos) = (f64::from(tenths.unsigned_abs()) / 10.0)
         .to_radians()
         .sin_cos();
@@ -166,7 +172,10 @@ impl Area {
     /// of `(w, h)`, the height is the one nearest `w:h` for the width, and
     /// the crop stays centered where the area was.
     pub fn crop(self, (width, height): (u32, u32), aspect: Option<(u32, u32)>) -> Op {
+        let (width, height) = (width.max(1), height.max(1));
         let span = |start: f64, length: f64, limit: u32| {
+            let start = if start.is_finite() { start } else { 0.0 };
+            let length = if length.is_finite() { length } else { 1.0 };
             let limit = f64::from(limit);
             let first = (start * limit).round().clamp(0.0, limit - 1.0);
             let end = ((start + length) * limit).round().clamp(first + 1.0, limit);
@@ -815,5 +824,11 @@ mod tests {
             area(0.0, 0.0, 1.0, 1.0).crop((4000, 3000), Some((16, 9))),
             crop(0, 375, 4000, 2250)
         );
+        // Non-finite or zero-dimension inputs must not panic.
+        assert_eq!(
+            area(f64::NAN, f64::INFINITY, f64::NAN, f64::NEG_INFINITY).crop((0, 0), None),
+            crop(0, 0, 1, 1)
+        );
+        assert!(Op::Rotate90 { turns: 1 }.output_size((0, 10)).is_err());
     }
 }

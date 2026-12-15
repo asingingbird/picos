@@ -97,7 +97,7 @@ pub struct Embedded {
 }
 
 /// The EXIF and XMP of the file at `path`. Formats picos cannot read them
-/// from (AVIF, XMP in HEIF and RAW, and EXIF in TIFF, BMP, ICO) have none.
+/// from (XMP in AVIF, HEIF, and RAW, and EXIF in TIFF, BMP, ICO) have none.
 /// A RAW file's EXIF is written out again as `raw::exif` says, without
 /// what only describes the RAW file itself.
 pub fn read_embedded(path: &Path) -> Result<Embedded> {
@@ -106,7 +106,6 @@ pub fn read_embedded(path: &Path) -> Result<Embedded> {
         ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
     // Damaged metadata costs only the metadata, not the copy.
     match format {
-        ImageFormat::Avif => return Ok(Embedded::default()),
         ImageFormat::Jxl => {
             return match jxl::read_embedded(reader) {
                 Err(error @ Error::Io(_)) => Err(error),
@@ -114,7 +113,7 @@ pub fn read_embedded(path: &Path) -> Result<Embedded> {
             };
         }
         // The `Exif` item, as the info panel reads it.
-        ImageFormat::Heif => {
+        ImageFormat::Avif | ImageFormat::Heif => {
             let exif = crate::metadata::read_exif(&mut reader)?;
             return Ok(Embedded {
                 exif: exif.map(|exif| exif.buf().to_vec()),
@@ -157,32 +156,36 @@ pub fn encode(
     match format {
         ExportFormat::Jpeg => {
             let quality = options.quality.clamp(1, 100);
+            let target = for_jpeg(image);
             let mut encoder = JpegEncoder::new_with_quality(&mut out, quality);
             // A JPEG APP1 EXIF segment holds at most 65,533 bytes including its
             // 6-byte `Exif\0\0` header; larger blobs would overflow `u16` in
             // `JpegEncoder` and corrupt the file.
             let jpeg_exif = exif.filter(|data| data.len() <= JPEG_EXIF_MAX);
-            prepare(&mut encoder, icc_profile, jpeg_exif)?;
-            write(encoder, &for_jpeg(image))?;
+            prepare(&mut encoder, icc_for(&target, icc_profile), jpeg_exif)?;
+            write(encoder, &target)?;
         }
         ExportFormat::Png => {
+            let target = for_png(image);
             let mut encoder = PngEncoder::new_with_quality(
                 &mut out,
                 CompressionType::Default,
                 FilterType::Adaptive,
             );
-            prepare(&mut encoder, icc_profile, exif)?;
-            write(encoder, &for_png(image))?;
+            prepare(&mut encoder, icc_for(&target, icc_profile), exif)?;
+            write(encoder, &target)?;
         }
         ExportFormat::Webp => {
+            let target = for_webp(image);
             let mut encoder = WebPEncoder::new_lossless(&mut out);
-            prepare(&mut encoder, icc_profile, exif)?;
-            write(encoder, &for_webp(image))?;
+            prepare(&mut encoder, icc_for(&target, icc_profile), exif)?;
+            write(encoder, &target)?;
         }
         ExportFormat::Tiff => {
+            let target = for_tiff(image);
             let mut encoder = TiffEncoder::new(&mut out);
-            prepare(&mut encoder, icc_profile, None)?;
-            write(encoder, &for_tiff(image))?;
+            prepare(&mut encoder, icc_for(&target, icc_profile), None)?;
+            write(encoder, &target)?;
         }
     }
     let bytes = out.into_inner();
@@ -216,7 +219,7 @@ pub fn encode_png_unless(
         other => unreachable!("for_png leaves 8 or 16-bit gray or RGB, not {other:?}"),
     };
     let mut info = png::Info::with_size(image.width(), image.height());
-    info.icc_profile = icc_profile.map(Cow::Borrowed);
+    info.icc_profile = icc_for(&image, icc_profile).map(Cow::Borrowed);
     let mut out = Vec::new();
     let mut encoder = png::Encoder::with_info(&mut out, info).map_err(failed)?;
     encoder.set_color(color);
@@ -253,6 +256,22 @@ pub fn encode_png_unless(
     stream.finish().map_err(failed)?;
     writer.finish().map_err(failed)?;
     Ok(Some(out))
+}
+
+/// Drops an ICC profile whose data color space disagrees with `image`
+/// (e.g. an RGB profile on a grayscale output, or a GRAY profile on RGB).
+fn icc_for<'a>(image: &DynamicImage, icc: Option<&'a [u8]>) -> Option<&'a [u8]> {
+    let profile = icc?;
+    if profile.len() >= 20 {
+        let space = &profile[16..20];
+        if is_gray(image) && space != b"GRAY" {
+            return None;
+        }
+        if !is_gray(image) && space == b"GRAY" {
+            return None;
+        }
+    }
+    Some(profile)
 }
 
 fn prepare(encoder: &mut impl ImageEncoder, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Result<()> {
@@ -420,10 +439,23 @@ fn add_xmp(bytes: Vec<u8>, format: ExportFormat, xmp: &[u8]) -> Result<Vec<u8>> 
             let mut webp = WebP::from_bytes(bytes).map_err(container)?;
             let chunk = RiffContent::Data(Bytes::copy_from_slice(xmp));
             webp.chunks_mut().push(RiffChunk::new(CHUNK_XMP, chunk));
-            // Setting the EXIF again brings the VP8X header, which lists
-            // the chunks present, in step with the new one.
+            // Setting the EXIF again ensures a VP8X header is created when
+            // missing, and explicitly setting bit 2 (0x04) guarantees the
+            // VP8X XMP flag stays set even when VP8X already existed for
+            // EXIF or ICC.
             let exif = webp.exif();
             webp.set_exif(exif);
+            if let Some(vp8x) = webp
+                .chunks_mut()
+                .iter_mut()
+                .find(|chunk| chunk.id() == *b"VP8X")
+                && let RiffContent::Data(data) = vp8x.content()
+                && !data.is_empty()
+            {
+                let mut updated = data.to_vec();
+                updated[0] |= 0x04;
+                *vp8x = RiffChunk::new(*b"VP8X", RiffContent::Data(Bytes::from(updated)));
+            }
             webp.encoder().bytes()
         }
         ExportFormat::Jpeg | ExportFormat::Tiff => bytes,
@@ -1350,5 +1382,59 @@ mod tests {
         .unwrap();
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert_eq!(decoded.dimensions(), ramp().dimensions());
+    }
+
+    #[test]
+    fn webp_with_xmp_and_exif_sets_vp8x_xmp_flag() {
+        let embedded = Embedded {
+            exif: Some(orientation_exif(1)),
+            xmp: Some(b"<x:xmpmeta/>".to_vec()),
+        };
+        let bytes = encode(
+            &ramp(),
+            None,
+            &embedded,
+            ExportOptions {
+                format: ExportFormat::Webp,
+                quality: 90,
+                keep_metadata: true,
+            },
+        )
+        .unwrap();
+        let webp = WebP::from_bytes(Bytes::from(bytes)).unwrap();
+        let vp8x = webp
+            .chunks()
+            .iter()
+            .find(|chunk| chunk.id() == *b"VP8X")
+            .expect("VP8X chunk must exist");
+        let RiffContent::Data(data) = vp8x.content() else {
+            panic!("VP8X must be a data chunk");
+        };
+        assert_ne!(data[0] & 0x04, 0, "VP8X XMP flag bit must be set");
+        assert_ne!(data[0] & 0x08, 0, "VP8X EXIF flag bit must be set");
+    }
+
+    #[test]
+    fn grayscale_export_drops_rgb_icc_profile() {
+        let mut rgb_profile = vec![0u8; 32];
+        rgb_profile[16..20].copy_from_slice(b"RGB ");
+        let gray = DynamicImage::ImageLuma8(image::GrayImage::from_pixel(4, 4, image::Luma([128])));
+        let bytes = encode(
+            &gray,
+            Some(&rgb_profile),
+            &Embedded::default(),
+            ExportOptions {
+                format: ExportFormat::Png,
+                quality: 90,
+                keep_metadata: false,
+            },
+        )
+        .unwrap();
+        use img_parts::ImageICC;
+        let png = Png::from_bytes(Bytes::from(bytes)).unwrap();
+        assert!(
+            png.icc_profile().is_none(),
+            "RGB ICC must not be embedded in grayscale PNG"
+        );
     }
 }

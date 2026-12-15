@@ -83,8 +83,9 @@ pub(crate) fn sps(hvcc: &[u8]) -> Option<Sps> {
     }
     if bits.flag()? {
         // Each long-term reference picture: its POC's low bits and a flag.
+        let skip = usize::try_from(poc_lsb_bits).ok()?.checked_add(1)?;
         for _ in 0..bits.ue()? {
-            bits.skip(poc_lsb_bits as usize + 1)?;
+            bits.skip(skip)?;
         }
     }
     bits.skip(2)?; // sps_temporal_mvp_enabled_flag, strong_intra_smoothing_enabled_flag

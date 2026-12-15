@@ -280,6 +280,9 @@ pub fn load_image(path: &Path) -> Result<String> {
 /// BLAKE3 hash of its size and pixels. Its color profile, if it had one,
 /// is not applied: its values are drawn as sRGB, as annotations' are.
 pub fn keep_image(image: DynamicImage) -> Result<String> {
+    if image.width() == 0 || image.height() == 0 {
+        return Err(Error::InvalidEdit("the watermark image is empty"));
+    }
     let mut image = DynamicImage::ImageRgba8(image.into_rgba8());
     let (width, height) = (image.width(), image.height());
     let (fit_width, fit_height) = render::fit_within(width, height, MAX_IMAGE_SIDE, MAX_IMAGE_SIDE);
@@ -389,6 +392,9 @@ pub fn apply(image: DynamicImage, watermark: &Watermark) -> Result<DynamicImage>
 /// [`Watermark::validate`] does.
 pub fn area(watermark: &Watermark, (width, height): (u32, u32)) -> Result<Option<Area>> {
     watermark.validate()?;
+    if width == 0 || height == 0 {
+        return Err(Error::InvalidEdit("the image is empty"));
+    }
     if matches!(watermark.placement, Placement::Tiled { .. }) {
         return Ok(None);
     }
