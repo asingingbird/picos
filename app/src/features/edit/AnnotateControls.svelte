@@ -192,7 +192,7 @@
 
     {#if hasColor}
       <ColorChoice
-        value={tool.color}
+        value={tool.shownColor}
         presets={colors}
         label={t('annotate.color')}
         onchange={(color, live) => tool.setStyle({ color }, live)}
@@ -250,7 +250,7 @@
       <div class="row">
         <span id="{uid}-fill" class="field-label">{t('annotate.fill')}</span>
         <Switch
-          checked={tool.fill}
+          checked={tool.shownFill}
           onCheckedChange={(fill) => tool.setStyle({ fill })}
           labelledby="{uid}-fill"
         />
@@ -259,13 +259,13 @@
 
     {#if kind === 'redact'}
       <SegmentedControl
-        value={tool.redactMode}
+        value={tool.shownRedactMode}
         options={modes}
         onValueChange={(value) => tool.setStyle({ redactMode: value as RedactMode })}
         labelledby="{uid}-style"
         fullWidth
       />
-      {#if tool.redactMode === 'solid'}
+      {#if tool.shownRedactMode === 'solid'}
         <p class="note">{t('annotate.redact.solidNote')}</p>
       {:else}
         <div class="picos-callout warning">

@@ -243,14 +243,23 @@ export class AnnotateTool {
     if (kind !== 'select') this.selected = null;
   }
 
-  /** The kind of shape the style section is about: the selected shape's, else the one drawn next. */
+  /** The kind of shape the style section is about: active text edit, selected shape, else next shape. */
   get styleKind(): AnnotateKind {
+    if (this.editing !== null) return 'text';
     const shape = this.selected === null ? undefined : this.shapes[this.selected];
     return shape?.kind ?? this.kind;
   }
 
   get #selectedShape(): Shape | undefined {
     return this.selected === null ? undefined : this.shapes[this.selected];
+  }
+
+  /** The color the style section shows: active text edit's, selected shape's, else next shape's. */
+  get shownColor(): string {
+    if (this.editing) return this.editing.color;
+    const shape = this.#selectedShape;
+    if (shape && 'color' in shape) return shape.color;
+    return this.color;
   }
 
   /** The line width the style section shows: the selected shape's, else the one drawn next. */
@@ -261,6 +270,7 @@ export class AnnotateTool {
 
   /** The text size the style section shows, as `shownWidth` does. */
   get shownTextSize(): number {
+    if (this.editing) return this.editing.size;
     const shape = this.#selectedShape;
     return (shape && textSizeOf(shape)) ?? this.textSize;
   }
@@ -277,6 +287,19 @@ export class AnnotateTool {
     if (this.editing) return Boolean(this.editing.italic);
     const shape = this.#selectedShape;
     return shape?.kind === 'text' ? Boolean(shape.italic) : this.italic;
+  }
+
+  /** Whether fill is active for the selected rect/ellipse or next one. */
+  get shownFill(): boolean {
+    const shape = this.#selectedShape;
+    if (shape && (shape.kind === 'rect' || shape.kind === 'ellipse')) return shape.fill;
+    return this.fill;
+  }
+
+  /** The redaction mode for the selected redaction shape or next one. */
+  get shownRedactMode(): RedactMode {
+    const shape = this.#selectedShape;
+    return shape?.kind === 'redact' ? shape.mode : this.redactMode;
   }
 
   /** The magnifier zoom the style section shows, as `shownWidth` does. */

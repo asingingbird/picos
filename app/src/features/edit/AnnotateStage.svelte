@@ -356,6 +356,21 @@
     );
   }
 
+  function onTextBlur(event: FocusEvent): void {
+    const next = event.relatedTarget;
+    // Keep typing open when focus moves to style controls in `.panel-body`
+    // (or a portalled Select/ColorChoice popover), so clicking Font, Italic,
+    // Color, or Size edits the active text live rather than discarding/committing it (#50).
+    if (
+      next instanceof Element &&
+      ((next.closest('.panel-body') && !next.closest('.kinds')) ||
+        next.closest('[data-bits-floating-content-wrapper], [role="listbox"], [role="dialog"]'))
+    ) {
+      return;
+    }
+    finishText();
+  }
+
   function ontextkeydown(event: KeyboardEvent): void {
     // Escape, or Mod+Enter, ends typing; Enter alone starts a new line. While an input method
     // composes (Pinyin, say), its keys are its own: Escape cancels the composition, not the text.
@@ -445,7 +460,7 @@
         style:color={tool.editing.color}
         onpointerdown={(event) => event.stopPropagation()}
         onkeydown={ontextkeydown}
-        onblur={finishText}
+        onblur={onTextBlur}
         style:font-family={fontFamilyFor(tool.editing.font)}
         style:font-weight={FONT_WEIGHT}
         style:font-style={tool.editing.italic ? 'italic' : 'normal'}

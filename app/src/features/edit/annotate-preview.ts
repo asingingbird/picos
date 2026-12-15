@@ -136,6 +136,9 @@ function magnify(
   shape: Extract<Effect, { kind: 'magnifier' }>,
   scale: number,
 ): void {
+  const sw = source.width;
+  const sh = source.height;
+  if (sw <= 0 || sh <= 0) return;
   const radius = shape.radius * scale;
   const reach = radius / shape.zoom;
   const [tx, ty] = [shape.target.x * scale, shape.target.y * scale];
@@ -144,6 +147,42 @@ function magnify(
   context.beginPath();
   context.arc(tx, ty, radius, 0, Math.PI * 2);
   context.clip();
-  context.drawImage(source, sx - reach, sy - reach, reach * 2, reach * 2, tx - radius, ty - radius, radius * 2, radius * 2);
+  // Match Rust (`picos_core::edit::sample`), which clamps out-of-bounds
+  // magnifier coordinates to edge pixels rather than clipping to blank (#51).
+  if (sx - reach >= 0 && sy - reach >= 0 && sx + reach <= sw && sy + reach <= sh) {
+    context.drawImage(
+      source,
+      sx - reach,
+      sy - reach,
+      reach * 2,
+      reach * 2,
+      tx - radius,
+      ty - radius,
+      radius * 2,
+      radius * 2,
+    );
+  } else {
+    const zoom = shape.zoom;
+    const dx0 = tx - sx * zoom;
+    const dy0 = ty - sy * zoom;
+    const dx1 = dx0 + sw * zoom;
+    const dy1 = dy0 + sh * zoom;
+    const cx0 = tx - radius;
+    const cy0 = ty - radius;
+    const cx1 = tx + radius;
+    const cy1 = ty + radius;
+    // Four clamped corners
+    if (cx0 < dx0 && cy0 < dy0) context.drawImage(source, 0, 0, 1, 1, cx0, cy0, dx0 - cx0, dy0 - cy0);
+    if (dx1 < cx1 && cy0 < dy0) context.drawImage(source, sw - 1, 0, 1, 1, dx1, cy0, cx1 - dx1, dy0 - cy0);
+    if (cx0 < dx0 && dy1 < cy1) context.drawImage(source, 0, sh - 1, 1, 1, cx0, dy1, dx0 - cx0, cy1 - dy1);
+    if (dx1 < cx1 && dy1 < cy1) context.drawImage(source, sw - 1, sh - 1, 1, 1, dx1, dy1, cx1 - dx1, cy1 - dy1);
+    // Four clamped edge strips
+    if (cy0 < dy0) context.drawImage(source, 0, 0, sw, 1, dx0, cy0, dx1 - dx0, dy0 - cy0);
+    if (dy1 < cy1) context.drawImage(source, 0, sh - 1, sw, 1, dx0, dy1, dx1 - dx0, cy1 - dy1);
+    if (cx0 < dx0) context.drawImage(source, 0, 0, 1, sh, cx0, dy0, dx0 - cx0, dy1 - dy0);
+    if (dx1 < cx1) context.drawImage(source, sw - 1, 0, 1, sh, dx1, dy0, cx1 - dx1, dy1 - dy0);
+    // Main image interior
+    context.drawImage(source, 0, 0, sw, sh, dx0, dy0, dx1 - dx0, dy1 - dy0);
+  }
   context.restore();
 }

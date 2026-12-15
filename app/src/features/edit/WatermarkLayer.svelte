@@ -59,7 +59,7 @@
     };
   });
 
-  /** Exact CSS pixel placement of the single transparent stamp inside `.grab` so box and mark move as one. */
+  /** Exact CSS pixel placement and view orientation transform of the single stamp inside `.grab`. */
   const singleStamp = $derived.by(() => {
     if (tiled || !tool.dragging || !tool.stamp || !box) return null;
     const area = tool.area;
@@ -68,17 +68,17 @@
     const cx = position === 'free' ? x / 1000 : area.x + area.width / 2;
     const cy = position === 'free' ? y / 1000 : area.y + area.height / 2;
     const { inkWidth, inkHeight, padLeft, padTop, padRight, padBottom } = tool.stamp;
-    const rect = onScreen({
-      x: cx - inkWidth / 2 - padLeft,
-      y: cy - inkHeight / 2 - padTop,
-      width: inkWidth + padLeft + padRight,
-      height: inkHeight + padTop + padBottom,
-    });
+    const imgX = (cx - inkWidth / 2 - padLeft) * size.width;
+    const imgY = (cy - inkHeight / 2 - padTop) * size.height;
+    const imgW = (inkWidth + padLeft + padRight) * size.width;
+    const imgH = (inkHeight + padTop + padBottom) * size.height;
+    const origin = transformPoint(matrix, { x: imgX, y: imgY });
     return {
-      left: rect.left - box.left,
-      top: rect.top - box.top,
-      width: rect.width,
-      height: rect.height,
+      left: view.x + origin.x * view.scale - box.left,
+      top: view.y + origin.y * view.scale - box.top,
+      width: imgW * view.scale,
+      height: imgH * view.scale,
+      transform: `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)`,
     };
   });
 
@@ -97,9 +97,11 @@
     return { left, top, width, height };
   });
 
-  // Paint tiled stamp at 60 fps while dragging a tiled watermark, clipped to the visible viewport.
+  // Paint tiled stamp at 60 fps while dragging a tiled watermark, clipped to the visible viewport
+  // and transformed by `matrix` so rotated/flipped views match the exported pixels (#22, #51).
   $effect(() => {
     if (!tiled || !tool.dragging || !tileCanvas || !stampImage || !tool.stamp || !box || !tileClip) return;
+    if (view.scale <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     const bw = Math.max(1, Math.round(tileClip.width * dpr));
     const bh = Math.max(1, Math.round(tileClip.height * dpr));
@@ -111,35 +113,43 @@
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, bw, bh);
-    ctx.setTransform(dpr, 0, 0, dpr, -tileClip.left * dpr, -tileClip.top * dpr);
+    // Map unrotated image pixels `(px, py)` directly into `tileCanvas` backing pixels.
+    const s = view.scale * dpr;
+    const tx = (view.x + matrix.e * view.scale - box.left - tileClip.left) * dpr;
+    const ty = (view.y + matrix.f * view.scale - box.top - tileClip.top) * dpr;
+    ctx.setTransform(matrix.a * s, matrix.b * s, matrix.c * s, matrix.d * s, tx, ty);
     const { angle, spacing, offsetX, offsetY } = tool.settings;
     const { inkWidth, inkHeight, padLeft, padTop, padRight, padBottom } = tool.stamp;
-    const markW = inkWidth * box.width;
-    const markH = inkHeight * box.height;
-    const drawW = (inkWidth + padLeft + padRight) * box.width;
-    const drawH = (inkHeight + padTop + padBottom) * box.height;
-    const drawOffX = -((inkWidth / 2 + padLeft) * box.width);
-    const drawOffY = -((inkHeight / 2 + padTop) * box.height);
-    const gap = Math.min(box.width, box.height) * (spacing / 1000);
+    const markW = inkWidth * size.width;
+    const markH = inkHeight * size.height;
+    const drawW = (inkWidth + padLeft + padRight) * size.width;
+    const drawH = (inkHeight + padTop + padBottom) * size.height;
+    const drawOffX = -((inkWidth / 2 + padLeft) * size.width);
+    const drawOffY = -((inkHeight / 2 + padTop) * size.height);
+    const gap = Math.min(size.width, size.height) * (spacing / 1000);
     const stepX = Math.max(4, markW + gap);
     const stepY = Math.max(4, markH + gap);
-    const ox = box.width / 2 + (offsetX / 1000) * box.width;
-    const oy = box.height / 2 + (offsetY / 1000) * box.height;
+    const ox = size.width / 2 + (offsetX / 1000) * size.width;
+    const oy = size.height / 2 + (offsetY / 1000) * size.height;
     const rad = (-angle * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    // Project the visible clip rectangle into the rotated tile grid so we only draw visible tiles.
-    const corners: [number, number][] = [
-      [tileClip.left - ox, tileClip.top - oy],
-      [tileClip.left + tileClip.width - ox, tileClip.top - oy],
-      [tileClip.left - ox, tileClip.top + tileClip.height - oy],
-      [tileClip.left + tileClip.width - ox, tileClip.top + tileClip.height - oy],
+    // Project the visible clip rectangle back into image pixel coordinates, then into the tile grid.
+    const inv = invert(matrix);
+    const screenCorners: [number, number][] = [
+      [box.left + tileClip.left, box.top + tileClip.top],
+      [box.left + tileClip.left + tileClip.width, box.top + tileClip.top],
+      [box.left + tileClip.left, box.top + tileClip.top + tileClip.height],
+      [box.left + tileClip.left + tileClip.width, box.top + tileClip.top + tileClip.height],
     ];
     let minGx = Infinity;
     let maxGx = -Infinity;
     let minGy = Infinity;
     let maxGy = -Infinity;
-    for (const [dx, dy] of corners) {
+    for (const [sx, sy] of screenCorners) {
+      const imgPt = transformPoint(inv, { x: (sx - view.x) / view.scale, y: (sy - view.y) / view.scale });
+      const dx = imgPt.x - ox;
+      const dy = imgPt.y - oy;
       const gx = dx * cos + dy * sin;
       const gy = -dx * sin + dy * cos;
       if (gx < minGx) minGx = gx;
@@ -301,6 +311,7 @@
           style:top="{singleStamp.top}px"
           style:width="{singleStamp.width}px"
           style:height="{singleStamp.height}px"
+          style:transform={singleStamp.transform}
         />
       {:else if tiled && tool.dragging && tool.stamp && tileClip}
         <canvas
@@ -349,6 +360,7 @@
 
   .live-stamp {
     position: absolute;
+    transform-origin: 0 0;
     pointer-events: none;
     user-select: none;
   }

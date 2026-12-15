@@ -518,60 +518,82 @@
     }
   }
 
+  /** Prevents overlapping async openTool/applyTool/cancelTool transitions (#49). */
+  let toolBusy = $state(false);
+
   /**
    * Opens a tool on the image as edited so far, entering edit mode first if needed. The crop,
    * annotate, adjust, and watermark tools open on what their own last steps started from, so
    * those steps are edited, not stacked.
    */
   async function openTool(kind: EditTool['kind']): Promise<void> {
-    if (!edit) await startEditing();
-    if (!edit) return;
-    if (kind === 'resize') {
-      const { width, height } = edit.image.info;
-      tool = { kind, resize: new ResizeTool({ width, height }) };
-      return;
-    }
-    const crop = kind === 'crop' ? trailingCropSteps(edit.ops) : null;
-    const annotation = kind === 'annotate' ? trailingAnnotation(edit.ops) : null;
-    const adjustment = kind === 'adjust' ? trailingAdjustment(edit.ops) : null;
-    const watermark = kind === 'watermark' ? trailingWatermark(edit.ops) : null;
-    const steps = crop?.count ?? (annotation || adjustment || watermark ? 1 : 0);
-    const before = edit.image;
-    let state = edit;
+    if (toolBusy) return;
+    toolBusy = true;
     try {
-      for (let step = 0; step < steps; step++) state = await api.editUndo(state.image.id);
-    } catch {
-      showToast(t('toast.editFailed'));
-      return;
+      if (!edit) await startEditing();
+      if (!edit) return;
+      if (kind === 'resize') {
+        const { width, height } = edit.image.info;
+        tool = { kind, resize: new ResizeTool({ width, height }) };
+        return;
+      }
+      const crop = kind === 'crop' ? trailingCropSteps(edit.ops) : null;
+      const annotation = kind === 'annotate' ? trailingAnnotation(edit.ops) : null;
+      const adjustment = kind === 'adjust' ? trailingAdjustment(edit.ops) : null;
+      const watermark = kind === 'watermark' ? trailingWatermark(edit.ops) : null;
+      const steps = crop?.count ?? (annotation || adjustment || watermark ? 1 : 0);
+      const before = edit.image;
+      const sourceId = editSource;
+      let state = edit;
+      let undone = 0;
+      try {
+        for (let step = 0; step < steps; step++) {
+          state = await api.editUndo(state.image.id);
+          undone += 1;
+        }
+      } catch {
+        for (let step = 0; step < undone; step++) {
+          await api.editRedo(state.image.id).catch(() => {});
+        }
+        showToast(t('toast.editFailed'));
+        return;
+      }
+      if (!edit || editSource !== sourceId) {
+        for (let step = 0; step < undone; step++) {
+          await api.editRedo(state.image.id).catch(() => {});
+        }
+        return;
+      }
+      edit = state;
+      if (kind === 'adjust') {
+        const { image } = state;
+        // Until the first preview arrives, the reopened step shows as it was.
+        const earlier = adjustment && { settings: adjustment, shown: before };
+        tool = { kind, adjust: new AdjustTool(image, (op) => previewOn(image, op), earlier) };
+        return;
+      }
+      if (kind === 'watermark') {
+        const { image } = state;
+        const earlier = watermark && { settings: watermark, shown: before };
+        const { width, height } = image.info;
+        tool = {
+          kind,
+          watermark: new WatermarkTool(
+            image,
+            (op) => previewOn(image, op),
+            (mark) => api.watermarkArea(mark, width, height),
+            earlier,
+            (mark) => api.watermarkStamp(mark, width, height),
+          ),
+        };
+        return;
+      }
+      tool = crop
+        ? { kind: 'crop', crop: new CropTool(state.image, crop) }
+        : { kind: 'annotate', annotate: new AnnotateTool(state.image, annotation) };
+    } finally {
+      toolBusy = false;
     }
-    if (!edit) return;
-    edit = state;
-    if (kind === 'adjust') {
-      const { image } = state;
-      // Until the first preview arrives, the reopened step shows as it was.
-      const earlier = adjustment && { settings: adjustment, shown: before };
-      tool = { kind, adjust: new AdjustTool(image, (op) => previewOn(image, op), earlier) };
-      return;
-    }
-    if (kind === 'watermark') {
-      const { image } = state;
-      const earlier = watermark && { settings: watermark, shown: before };
-      const { width, height } = image.info;
-      tool = {
-        kind,
-        watermark: new WatermarkTool(
-          image,
-          (op) => previewOn(image, op),
-          (mark) => api.watermarkArea(mark, width, height),
-          earlier,
-          (mark) => api.watermarkStamp(mark, width, height),
-        ),
-      };
-      return;
-    }
-    tool = crop
-      ? { kind: 'crop', crop: new CropTool(state.image, crop) }
-      : { kind: 'annotate', annotate: new AnnotateTool(state.image, annotation) };
   }
 
   /**
@@ -605,43 +627,56 @@
 
   /** Closes the open tool without applying it. */
   async function cancelTool(): Promise<void> {
-    const open = tool;
-    const current = edit;
-    tool = null;
-    if (!current) return;
+    if (toolBusy) return;
+    toolBusy = true;
     try {
-      const state = await putBack(open, current.image.id);
-      if (state && edit) edit = state;
-    } catch {
-      showToast(t('toast.editFailed'));
+      const open = tool;
+      const current = edit;
+      const sourceId = editSource;
+      tool = null;
+      if (!current) return;
+      try {
+        const state = await putBack(open, current.image.id);
+        if (state && edit && editSource === sourceId) edit = state;
+      } catch {
+        showToast(t('toast.editFailed'));
+      }
+    } finally {
+      toolBusy = false;
     }
   }
 
   /** Adds what the open tool does to the document, then closes it; a failed change keeps it open. */
   async function applyTool(): Promise<void> {
+    if (toolBusy) return;
     const open = tool;
     if (!open) return;
-    if (open.kind === 'crop') {
-      const { crop } = open;
-      if (crop.changed && !(await changeEdit((id) => api.editCrop(id, crop.tenths, crop.area, crop.aspect)))) return;
-    } else if (open.kind === 'annotate') {
-      // Applied with nothing drawn, a reopened annotation is left out.
-      const op = open.annotate.op;
-      if (open.annotate.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
-    } else if (open.kind === 'adjust') {
-      // Applied with every setting at 0, a reopened adjustment is left out.
-      const op = open.adjust.op;
-      if (open.adjust.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
-    } else if (open.kind === 'watermark') {
-      // Nothing to draw (no text, no image) keeps the tool open; Apply is off then.
-      const op = open.watermark.op;
-      if (!op || !(await changeEdit((id) => api.editPush(id, op)))) return;
-    } else {
-      const op = open.resize.op;
-      if (open.resize.target === null) return;
-      if (op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+    toolBusy = true;
+    try {
+      if (open.kind === 'crop') {
+        const { crop } = open;
+        if (crop.changed && !(await changeEdit((id) => api.editCrop(id, crop.tenths, crop.area, crop.aspect)))) return;
+      } else if (open.kind === 'annotate') {
+        // Applied with nothing drawn, a reopened annotation is left out.
+        const op = open.annotate.op;
+        if (open.annotate.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+      } else if (open.kind === 'adjust') {
+        // Applied with every setting at 0, a reopened adjustment is left out.
+        const op = open.adjust.op;
+        if (open.adjust.changed && op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+      } else if (open.kind === 'watermark') {
+        // Nothing to draw (no text, no image) keeps the tool open; Apply is off then.
+        const op = open.watermark.op;
+        if (!op || !(await changeEdit((id) => api.editPush(id, op)))) return;
+      } else {
+        const op = open.resize.op;
+        if (open.resize.target === null) return;
+        if (op && !(await changeEdit((id) => api.editPush(id, op)))) return;
+      }
+      if (tool === open) tool = null;
+    } finally {
+      toolBusy = false;
     }
-    if (tool === open) tool = null;
   }
 
   // Another file opened from outside (a drop, "Open with") ends edit mode.
