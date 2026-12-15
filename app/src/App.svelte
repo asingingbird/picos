@@ -1087,8 +1087,36 @@
     return owner !== null && !owner.hasAttribute('data-passes-shortcuts');
   }
 
+  /** Whether any modal sheet or confirmation dialog is open, blocking background viewer/tool shortcuts (#47). */
+  const modalOpen = $derived(
+    paletteOpen ||
+      settingsOpen ||
+      customizing ||
+      showingScanChooser ||
+      confirmingTrash ||
+      captureDenied ||
+      exporting ||
+      upscaling ||
+      stitching ||
+      makingPdf ||
+      batching ||
+      scrubbing ||
+      creatingQr ||
+      extractingPalette ||
+      showingScan ||
+      showingCaptureChooser ||
+      downloadingOcr ||
+      showingAbout ||
+      showingUpdate ||
+      confirmingSave,
+  );
+
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || paletteOpen || settingsOpen || confirmingTrash || confirmingSave || exporting) {
+    if (
+      event.defaultPrevented ||
+      modalOpen ||
+      document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
+    ) {
       return;
     }
     // A tool's number field keeps its keys, but Escape still cancels the tool.

@@ -14,6 +14,8 @@
     headerExtra?: Snippet;
     /** Accessible name of the close button. */
     closeLabel: string;
+    /** Whether the sheet may be dismissed via close button, Escape, or backdrop click. */
+    dismissible?: boolean;
     /** CSS width; the sheet never grows past the window. */
     width?: string;
     /** CSS height; sized to the content when unset. */
@@ -29,6 +31,7 @@
     subtitle,
     headerExtra,
     closeLabel,
+    dismissible = true,
     width = 'calc(520px * var(--ui-scale))',
     height,
     onOpenAutoFocus,
@@ -58,10 +61,22 @@
 </script>
 
 <!-- A modal sheet below the title bar (DESIGN.md §7.4). -->
-<Dialog.Root bind:open>
+<Dialog.Root
+  open={open}
+  onOpenChange={(next) => {
+    if (next || dismissible) open = next;
+  }}
+>
   <Dialog.Portal>
     <Dialog.Overlay class="picos-sheet-overlay" />
-    <Dialog.Content class="picos-sheet" style={size} bind:ref={content} onOpenAutoFocus={autofocus}>
+    <Dialog.Content
+      class="picos-sheet"
+      style={size}
+      bind:ref={content}
+      onOpenAutoFocus={autofocus}
+      escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
+      interactOutsideBehavior={dismissible ? 'close' : 'ignore'}
+    >
       <div class="header">
         <div class="title-block">
           <div class="title-row">
@@ -71,7 +86,7 @@
           {#if subtitle}<p class="subtitle">{subtitle}</p>{/if}
         </div>
         <span class="close">
-          <IconButton label={closeLabel} onclick={() => (open = false)}>
+          <IconButton label={closeLabel} disabled={!dismissible} onclick={() => (open = false)}>
             <X size={16} strokeWidth={1.5} />
           </IconButton>
         </span>

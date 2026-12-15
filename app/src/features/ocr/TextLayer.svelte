@@ -154,10 +154,13 @@
     return order.map((_, index) => {
       const span = spans[index];
       const text = span?.firstChild;
-      if (!span || !text || !range.intersectsNode(span)) return null;
+      // Intersect on the Text node (not its wrapper span) so a selection ending
+      // at `(nextSpan, 0)` does not copy the entire next line (#53).
+      if (!span || !text || !range.intersectsNode(text)) return null;
       const content = text.textContent ?? '';
       const start = range.startContainer === text ? range.startOffset : 0;
       const end = range.endContainer === text ? range.endOffset : content.length;
+      if (end <= start) return null;
       return content.slice(start, end);
     });
   }

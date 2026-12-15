@@ -226,9 +226,13 @@
     view = clampView(zoomAround(view, clampScale(scale, dpr), anchor), frame, pane);
   }
 
-  function pointIn(event: { clientX: number; clientY: number }): Point {
+  function canvasPoint(event: { clientX: number; clientY: number }): Point {
     const rect = canvas.getBoundingClientRect();
-    return toPane({ x: event.clientX - rect.left, y: event.clientY - rect.top }, area, layout);
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function pointIn(event: { clientX: number; clientY: number }): Point {
+    return toPane(canvasPoint(event), area, layout);
   }
 
   function onwheel(event: WheelEvent): void {
@@ -249,7 +253,9 @@
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     stopGlide();
     canvas.setPointerCapture(event.pointerId);
-    const at = pointIn(event);
+    // Keep drag and pinch pointers in continuous canvas coordinates so crossing
+    // the Side-by-Side center seam never teleports the image (#52).
+    const at = canvasPoint(event);
     pointers.set(event.pointerId, at);
     if (pointers.size === 2) startPinch();
     else if (pointers.size === 1 && pannable) startDrag(at, event.timeStamp);
@@ -269,7 +275,7 @@
 
   function onpointermove(event: PointerEvent): void {
     if (!pointers.has(event.pointerId)) return;
-    const at = pointIn(event);
+    const at = canvasPoint(event);
     pointers.set(event.pointerId, at);
     if (pinch) {
       const [a, b] = [...pointers.values()];
@@ -277,8 +283,12 @@
       const [from0, from1] = pinch.from;
       const ratio = distance(a, b) / Math.max(1, distance(from0, from1));
       const scale = clampScale(pinch.base.scale * ratio, dpr);
+      const midFrom = midpoint(from0, from1);
+      const midNow = midpoint(a, b);
+      const fromAnchor = toPane(midFrom, area, layout);
+      const toAnchor = { x: fromAnchor.x + (midNow.x - midFrom.x), y: fromAnchor.y + (midNow.y - midFrom.y) };
       mode = null;
-      view = clampView(anchorAt(pinch.base, scale, midpoint(from0, from1), midpoint(a, b)), frame, pane);
+      view = clampView(anchorAt(pinch.base, scale, fromAnchor, toAnchor), frame, pane);
     } else if (drag) {
       mode = null;
       samples.push({ t: event.timeStamp, ...at });

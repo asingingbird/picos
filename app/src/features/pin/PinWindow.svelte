@@ -63,24 +63,26 @@
     for (const stop of unlisten) void stop.then((off) => off());
   });
 
-  /** Scales the pin to `next`, keeping the image point under `anchor` (CSS pixels in the window) in place. */
-  function zoomTo(next: number, anchor?: Point): void {
+  /** Scales the pin via `compute(currentScale)`, keeping the image point under `anchor` in place (#55). */
+  function zoomTo(compute: (current: number) => number, anchor?: Point): void {
     const pin = info;
     if (!pin) return;
-    queue = queue.then(async () => {
-      const to = clampScale(next, pin.width, pin.height);
-      if (to === scale) return;
-      const ratio = window.devicePixelRatio;
-      const size = sizeAt(pin.width, pin.height, scale);
-      const at = anchor ? { x: anchor.x * ratio, y: anchor.y * ratio } : { x: size.width / 2, y: size.height / 2 };
-      const position = await win.outerPosition();
-      const place = anchoredPosition(position, at, scale, to);
-      const resized = sizeAt(pin.width, pin.height, to);
-      scale = to;
-      await win.setSize(new PhysicalSize(resized.width, resized.height));
-      await win.setPosition(new PhysicalPosition(place.x, place.y));
-      tell(percent(to));
-    });
+    queue = queue
+      .then(async () => {
+        const to = clampScale(compute(scale), pin.width, pin.height);
+        if (to === scale) return;
+        const ratio = window.devicePixelRatio;
+        const size = sizeAt(pin.width, pin.height, scale);
+        const at = anchor ? { x: anchor.x * ratio, y: anchor.y * ratio } : { x: size.width / 2, y: size.height / 2 };
+        const position = await win.outerPosition();
+        const place = anchoredPosition(position, at, scale, to);
+        const resized = sizeAt(pin.width, pin.height, to);
+        scale = to;
+        await win.setSize(new PhysicalSize(resized.width, resized.height));
+        await win.setPosition(new PhysicalPosition(place.x, place.y));
+        tell(percent(to));
+      })
+      .catch(() => {});
   }
 
   function setOpacity(value: number): void {
@@ -125,7 +127,7 @@
     menu = await Menu.new({
       items: [
         await item('pin.copy', () => void copy()),
-        await item('pin.actualSize', () => zoomTo(1)),
+        await item('pin.actualSize', () => zoomTo(() => 1)),
         await Submenu.new({ text: t('pin.opacity'), items: opacityItems }),
         clickThroughItem,
         await PredefinedMenuItem.new({ item: 'Separator' }),
@@ -149,7 +151,7 @@
       const next = wheelOpacity(opacity, event.deltaY);
       if (next !== opacity) setOpacity(next);
     } else {
-      zoomTo(wheelScale(scale, event.deltaY), { x: event.clientX, y: event.clientY });
+      zoomTo((current) => wheelScale(current, event.deltaY), { x: event.clientX, y: event.clientY });
     }
   }
 
@@ -157,9 +159,9 @@
     const mod = isMac ? event.metaKey : event.ctrlKey;
     if (event.key === 'Escape' || (mod && event.key.toLowerCase() === 'w')) close();
     else if (mod && event.key.toLowerCase() === 'c') void copy();
-    else if (event.key === '1') zoomTo(1);
-    else if (event.key === '+' || event.key === '=') zoomTo(scale * 1.25);
-    else if (event.key === '-') zoomTo(scale / 1.25);
+    else if (event.key === '1') zoomTo(() => 1);
+    else if (event.key === '+' || event.key === '=') zoomTo((current) => current * 1.25);
+    else if (event.key === '-') zoomTo((current) => current / 1.25);
     else return;
     event.preventDefault();
   }

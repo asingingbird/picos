@@ -571,6 +571,8 @@ export interface DownloadProgress {
   done: number;
   /** 0 while an update's size is unknown. */
   total: number;
+  /** True once an update download finished and the non-cancellable install phase began. */
+  installing?: boolean;
 }
 
 /** `update::Available`: a release newer than this picos. */

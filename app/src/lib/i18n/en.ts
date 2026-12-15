@@ -267,6 +267,7 @@ export const en = {
   'update.installNow': 'Install Update',
   'update.tryAgain': 'Try Again',
   'update.cancel': 'Cancel',
+  'update.releasePage': 'Open Release Page',
   'update.error.offline': 'Couldn’t reach GitHub. Check your connection, then try again.',
   'update.error.damaged': 'The download didn’t match its signature and was discarded. Try again.',
   'update.error.denied': 'picos isn’t allowed to replace itself. Download the update from the release page instead.',

@@ -48,10 +48,10 @@
 
 <style>
   .region {
-    position: absolute;
+    position: fixed;
     top: calc(var(--titlebar-height) + var(--space-3));
     left: 50%;
-    z-index: 50;
+    z-index: 80;
     display: grid;
     transform: translateX(-50%);
     pointer-events: none;

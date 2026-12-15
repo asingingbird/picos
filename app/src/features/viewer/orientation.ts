@@ -139,6 +139,7 @@ export function reorientView(
   image: Size,
   anchor: Point,
 ): View {
+  if (view.scale <= 0 || !Number.isFinite(view.scale)) return view;
   const under = { x: (anchor.x - view.x) / view.scale, y: (anchor.y - view.y) / view.scale };
   const pixel = transformPoint(invert(orientationMatrix(from, image)), under);
   const moved = transformPoint(orientationMatrix(to, image), pixel);

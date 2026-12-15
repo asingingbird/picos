@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Channel } from '@tauri-apps/api/core';
-  import { RefreshCw } from '@lucide/svelte';
+  import { openUrl } from '@tauri-apps/plugin-opener';
+  import { ExternalLink, RefreshCw } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
@@ -9,6 +10,7 @@
   import { api, errorKind, type AvailableUpdate, type CommandErrorKind, type DownloadProgress } from '../../lib/ipc/api';
   import { platform } from '../../lib/platform';
   import { formatFileSize } from '../inspector/format';
+  import { RELEASES_PAGE } from './release';
 
   interface Props {
     open: boolean;
@@ -45,7 +47,7 @@
     channel.onmessage = (next) => {
       if (!progress) return;
       progress = next;
-      installing = next.total > 0 && next.done >= next.total;
+      installing = Boolean(next.installing) || (next.total > 0 && next.done >= next.total);
     };
     try {
       // Resolves only if the install fails: on success picos exits or restarts.
@@ -62,8 +64,9 @@
     void api.updateCancel();
   }
 
-  // Closing the sheet stops the download; the install itself cannot be stopped.
+  // Reset stale errors on reopen; closing the sheet stops a download in progress.
   $effect(() => {
+    if (open && !progress) failure = null;
     if (!open && progress && !installing) cancel();
   });
   onDestroy(() => {
@@ -76,6 +79,7 @@
   bind:open
   title={t('update.title', { version: update.version })}
   closeLabel={t('update.close')}
+  dismissible={!installing}
   width="calc(440px * var(--ui-scale))"
 >
   <div class="body">
@@ -112,6 +116,12 @@
         </span>
       {:else if failure}
         <p class="failure" role="alert">{t(failureMessage(failure))}</p>
+        {#if failure !== 'offline' && failure !== 'damaged'}
+          <Button size="sm" onclick={() => void openUrl(RELEASES_PAGE)}>
+            <ExternalLink size={14} strokeWidth={1.5} />
+            {t('update.releasePage')}
+          </Button>
+        {/if}
       {/if}
     </div>
   </div>

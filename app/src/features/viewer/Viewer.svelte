@@ -159,7 +159,7 @@
   let loadToken = 0;
   /** Display renditions, one at a time: images skipped past are never decoded. */
   const displays = new LatestLoader(decodeImage);
-  let fullRequestedFor = -1;
+  let fullRequestedFor: number | null = null;
   /** The image whose decoded pixels Rust keeps for its tiles. */
   let tiledImage: number | null = null;
   /** Tiles of the current image that have loaded, by key. */
@@ -227,7 +227,11 @@
 
   $effect(() => {
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) viewport = { width: entry.contentRect.width, height: entry.contentRect.height };
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      // Ignore 0×0 measurements when the window is minimized so `ready` stays
+      // true and zoom/pan/rotation are preserved on restore (#46).
+      if (width > 0 && height > 0) viewport = { width, height };
     });
     observer.observe(canvas);
     return () => observer.disconnect();
@@ -276,6 +280,7 @@
     if (viewer.error || !target) {
       untrack(() => {
         loadToken++;
+        fullRequestedFor = null;
         shown = null;
         releaseTiles();
       });
@@ -339,10 +344,12 @@
         view = modeView(mode, next, viewport, dpr);
       }
       shown = { image, url, pixels: bitmap.naturalWidth, full: false };
+      fullRequestedFor = null;
       ondisplay?.({ image, variant: 'display' });
     } catch {
       if (token !== loadToken) return;
       failed = true;
+      fullRequestedFor = null;
       shown = null;
     }
   }
@@ -350,18 +357,21 @@
   /** Swaps in the original for a format the webview decodes. */
   function loadFull(): void {
     const target = shown;
-    if (!target || fullRequestedFor === loadToken) return;
-    fullRequestedFor = loadToken;
+    if (!target || fullRequestedFor === target.image.id) return;
+    const imageId = target.image.id;
+    fullRequestedFor = imageId;
     const token = loadToken;
-    const url = fullUrl(target.image.id);
+    const url = fullUrl(imageId);
     decodeImage(url)
       .then((bitmap) => {
-        if (token !== loadToken) return;
+        if (token !== loadToken || shown?.image.id !== imageId) return;
         shown = { ...target, url, pixels: bitmap.naturalWidth, full: true };
         ondisplay?.({ image: target.image, variant: 'full' });
       })
-      // The display rendition stays on screen.
-      .catch(() => {});
+      // The display rendition stays on screen; clear the flag so a later retry can run.
+      .catch(() => {
+        if (fullRequestedFor === imageId) fullRequestedFor = null;
+      });
   }
 
   /** Reports full resolution on screen once every wanted tile has loaded. */

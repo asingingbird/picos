@@ -40,6 +40,8 @@ pub struct Available {
 pub struct Progress {
     pub done: u64,
     pub total: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub installing: bool,
 }
 
 /// Serializes `update_install` and tracks cancellable downloads vs
@@ -240,6 +242,7 @@ pub async fn update_install<R: Runtime>(
     // `DOWNLOAD_TIMEOUT`) inside the abortable task so `update_cancel` stops
     // immediately even during the check phase.
     let app_for_task = app.clone();
+    let progress_for_task = on_progress.clone();
     let task = async_runtime::spawn(async move {
         let updater = app_for_task
             .updater_builder()
@@ -255,18 +258,18 @@ pub async fn update_install<R: Runtime>(
                 |chunk, total| {
                     progress.done += chunk as u64;
                     progress.total = total.unwrap_or(0);
-                    let _ = on_progress.send(progress);
+                    let _ = progress_for_task.send(progress);
                 },
                 || {},
             )
             .await?;
-        Ok::<_, CommandError>((update, bytes))
+        Ok::<_, CommandError>((update, bytes, progress))
     });
     let abort = task.inner().abort_handle();
     if !download.attach_abort(generation, Box::new(move || abort.abort())) {
         return Err(CommandError::Cancelled);
     }
-    let (update, bytes) = match task.await {
+    let (update, bytes, final_progress) = match task.await {
         Ok(downloaded) => downloaded?,
         Err(tauri::Error::JoinError(error)) if error.is_cancelled() => {
             return Err(CommandError::Cancelled);
@@ -277,6 +280,11 @@ pub async fn update_install<R: Runtime>(
     if !download.begin_install(generation) {
         return Err(CommandError::Cancelled);
     }
+    let _ = on_progress.send(Progress {
+        done: final_progress.done,
+        total: final_progress.total,
+        installing: true,
+    });
     async_runtime::spawn_blocking(move || install(&update, bytes)).await??;
     app.restart()
 }

@@ -265,6 +265,7 @@ export const zhCN: Messages = {
   'update.installNow': '安装更新',
   'update.tryAgain': '重试',
   'update.cancel': '取消',
+  'update.releasePage': '打开发布页面',
   'update.error.offline': '无法连接 GitHub。请检查网络后重试。',
   'update.error.damaged': '下载的文件与签名不符，已丢弃。请重试。',
   'update.error.denied': 'picos 无权替换自身。请改从发布页面下载更新。',

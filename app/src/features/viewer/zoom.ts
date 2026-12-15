@@ -34,8 +34,12 @@ export const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1]!;
 
 /** Scale that fits the whole image, never enlarging it beyond 100 %. */
 export function fitScale(image: Size, viewport: Size, dpr: number): number {
+  const ratio = dpr > 0 ? dpr : 1;
+  if (image.width <= 0 || image.height <= 0 || viewport.width <= 0 || viewport.height <= 0) {
+    return 1 / ratio;
+  }
   const fit = Math.min(viewport.width / image.width, viewport.height / image.height);
-  return Math.min(fit, 1 / dpr);
+  return Math.min(fit, 1 / ratio);
 }
 
 /** The image centered in the viewport at `scale`. */
@@ -78,6 +82,9 @@ export function midpoint(a: Point, b: Point): Point {
  * ends up under `to`; a pinch that also slides uses both.
  */
 export function anchorAt(view: View, scale: number, from: Point, to: Point): View {
+  if (view.scale <= 0 || !Number.isFinite(view.scale)) {
+    return { scale, x: to.x, y: to.y };
+  }
   return {
     scale,
     x: to.x - ((from.x - view.x) / view.scale) * scale,

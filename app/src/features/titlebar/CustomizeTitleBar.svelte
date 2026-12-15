@@ -217,20 +217,29 @@
     if (!choosingSide) return;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       addToSide(choosingSide, 'leading');
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       addToSide(choosingSide, 'trailing');
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       const back = choosingSide;
       choosingSide = null;
       void tick().then(() => shelfList?.querySelector<HTMLElement>(`[data-shelf-tool="${back}"]`)?.focus());
     }
   }
+
+  // Intercept side-chooser Escape/Arrows in capture phase on document so Escape
+  // closes only the side chooser (not the entire Sheet via Bits UI) and Arrows
+  // do not also fire onshelfkey/onbarkey (#55).
+  $effect(() => {
+    if (!choosingSide) return;
+    document.addEventListener('keydown', onchooserkey, { capture: true });
+    return () => document.removeEventListener('keydown', onchooserkey, { capture: true });
+  });
 
   async function focusTool(id: ActionId): Promise<void> {
     await tick();
@@ -315,8 +324,6 @@
      shelf of the tools it does not hold. Changes apply as they are made.
      Only the shelf scrolls, so the bar stays in view for a tool dragged
      from anywhere on it. -->
-<svelte:window onkeydown={onchooserkey} />
-
 <Sheet bind:open title={t('titleBar.title')} closeLabel={t('titleBar.done')} width="calc(720px * var(--ui-scale))">
   <div class="body" bind:this={body}>
     <p class="note">{t('titleBar.intro')}</p>

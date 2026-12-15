@@ -34,7 +34,11 @@ followReducedMotion();
  * once as it opens; the main window follows every change (`App.svelte`).
  */
 async function useChosenLanguage(): Promise<void> {
-  setLanguage((await api.getSettings()).language);
+  try {
+    setLanguage((await api.getSettings()).language);
+  } catch {
+    // Fall back to system locale so CaptureOverlay and PinWindow always mount (#48).
+  }
 }
 
 // One bundle for every window: the capture overlays (`capture.rs`) are
