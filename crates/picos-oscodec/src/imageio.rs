@@ -195,11 +195,15 @@ fn rgb<T: Copy>(rgbx: &[T]) -> Result<Vec<T>, Error> {
 }
 
 /// Divides the color samples of every RGBA pixel by its alpha.
-fn unpremultiply<T: Copy + Into<u32> + TryFrom<u32>>(rgba: &mut [T], max: T) {
+fn unpremultiply<T: Copy + Default + Into<u32> + TryFrom<u32>>(rgba: &mut [T], max: T) {
     let max: u32 = max.into();
     for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha: u32 = pixel[3].into();
-        if alpha == 0 || alpha == max {
+        if alpha == 0 {
+            pixel[..3].fill(T::default());
+            continue;
+        }
+        if alpha == max {
             continue;
         }
         for sample in &mut pixel[..3] {

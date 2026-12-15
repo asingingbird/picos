@@ -95,7 +95,8 @@ fn get_window_cg_rect(window_cf_dictionary: &CFDictionary) -> XCapResult<CGRect>
         .ok_or_else(|| XCapError::new("kCGWindowBounds is not a CFDictionary"))?;
 
     let mut cg_rect = CGRect::default();
-    let is_success = CGRectMakeWithDictionaryRepresentation(Some(window_bounds), &mut cg_rect);
+    let is_success =
+        unsafe { CGRectMakeWithDictionaryRepresentation(Some(window_bounds), &mut cg_rect) };
 
     if !is_success {
         return Err(XCapError::new(

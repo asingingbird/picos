@@ -173,25 +173,6 @@ fn unpremultiply_16(rgba: &mut [u16]) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{unpremultiply_8, unpremultiply_16};
-
-    #[test]
-    fn unpremultiplies_eight_bit_alpha_and_clears_transparent_color() {
-        let mut rgba = [32, 64, 96, 128, 90, 40, 20, 0, 8, 9, 10, 255];
-        unpremultiply_8(&mut rgba);
-        assert_eq!(rgba, [64, 128, 191, 128, 0, 0, 0, 0, 8, 9, 10, 255]);
-    }
-
-    #[test]
-    fn unpremultiplies_sixteen_bit_alpha_and_clears_transparent_color() {
-        let mut rgba = [8192, 16384, 24576, 32768, 900, 400, 200, 0];
-        unpremultiply_16(&mut rgba);
-        assert_eq!(rgba, [16384, 32768, 49151, 32768, 0, 0, 0, 0]);
-    }
-}
-
 /// Maximum ICC profile size accepted from libheif (64 MiB).
 const MAX_ICC_BYTES: usize = 64 * 1024 * 1024;
 
@@ -432,5 +413,24 @@ impl Drop for Decoded {
             // SAFETY: releases the image libheif decoded, once.
             unsafe { (self.0.image_release)(self.1) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{unpremultiply_8, unpremultiply_16};
+
+    #[test]
+    fn unpremultiplies_eight_bit_alpha_and_clears_transparent_color() {
+        let mut rgba = [32, 64, 96, 128, 90, 40, 20, 0, 8, 9, 10, 255];
+        unpremultiply_8(&mut rgba);
+        assert_eq!(rgba, [64, 128, 191, 128, 0, 0, 0, 0, 8, 9, 10, 255]);
+    }
+
+    #[test]
+    fn unpremultiplies_sixteen_bit_alpha_and_clears_transparent_color() {
+        let mut rgba = [8192, 16384, 24576, 32768, 900, 400, 200, 0];
+        unpremultiply_16(&mut rgba);
+        assert_eq!(rgba, [16384, 32768, 49151, 32768, 0, 0, 0, 0]);
     }
 }
