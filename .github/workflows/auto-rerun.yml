@@ -1,0 +1,57 @@
+name: Auto Rerun Failed Runners
+
+# GitHub-hosted macOS runners can fail before starting any step when the
+# backend cannot provision one within ~15 minutes. Retries only runs whose
+# failed jobs hit that runner-acquisition timeout, up to two retries
+# (3 attempts total).
+on:
+  workflow_run:
+    workflows: ['CI', 'E2E', 'Release']
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    name: Rerun timed-out runner acquisitions
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun failed jobs on runner-acquisition timeout
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+            --jq '.jobs[]' | jq -s '.')"
+          failed_ids="$(jq -r '.[] | select(.conclusion == "failure") | .id' <<<"$jobs")"
+          if [ -z "$failed_ids" ]; then
+            echo "Run ${RUN_ID} attempt ${ATTEMPT}: no failed jobs found."
+            exit 0
+          fi
+
+          for job_id in $failed_ids; do
+            no_runner="$(jq --argjson id "$job_id" \
+              'any(.[]; .id == $id and (.runner_id == null or .runner_id == 0) and (.steps | length) == 0)' \
+              <<<"$jobs")"
+            if [ "$no_runner" != "true" ]; then
+              echo "Skipping rerun: job ${job_id} ran on a runner or executed steps."
+              exit 0
+            fi
+
+            timed_out="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" \
+              --jq '.[]' | jq -s 'any(.[]; .annotation_level == "failure" and (.message | test("not acquired by Runner"; "i")))')"
+            if [ "$timed_out" != "true" ]; then
+              echo "Skipping rerun: job ${job_id} failure annotation is not a runner-acquisition timeout."
+              exit 0
+            fi
+          done
+
+          echo "Run ${RUN_ID} attempt ${ATTEMPT}: all failed jobs timed out waiting for a runner; rerunning..."
+          gh run rerun "$RUN_ID" --failed
