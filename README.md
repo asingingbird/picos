@@ -16,23 +16,43 @@ and a few extras such as AI upscaling and OCR.
 ## Installing
 
 Installers for each system are attached to the
-[releases](https://github.com/asingingbird/picos/releases). picos is not
-code-signed, so each system asks once before it first opens it:
+[releases](https://github.com/asingingbird/picos/releases) (`macos-arm64.dmg`
+for Apple Silicon, `macos-x64.dmg` for Intel, `windows-x64-setup.exe` /
+`windows-x64.msi`, and `linux-x64.deb` / `.rpm` / `.AppImage`; ignore
+`.app.tar.gz`, `.sig`, and `latest.json`, which are only for the built-in
+updater). picos is not code-signed by Apple or Microsoft, so each system asks
+once before it first opens it:
 
-- **macOS 11 or later:** open the `.dmg` for your Mac (`aarch64` for Apple
-  silicon, `x64` for Intel) and drag picos to Applications. Open it; when
-  macOS says it could not verify picos, click Done. Then open System
-  Settings → Privacy & Security, click Open Anyway (offered for about an
+- **macOS 11 or later:** open the `.dmg` for your Mac (`arm64` for Apple
+  Silicon, `x64` for Intel) and drag `picos.app` to Applications. Open it; when
+  macOS says it could not verify picos, click **Done**. Then open **System
+  Settings → Privacy & Security**, click **Open Anyway** (offered for about an
   hour), and confirm with your password
   ([Apple's steps](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
-- **Windows 10 or 11:** run the `.exe` installer (or the `.msi`). If
-  SmartScreen says "Windows protected your PC", click More info, then Run
-  anyway. Windows 11's Smart App Control, when it is on, blocks unsigned
+  Alternatively, after dragging to Applications, run
+  `xattr -cr /Applications/picos.app` in Terminal. Once allowed, macOS won't
+  ask again, and in-app updates preserve your Screen Recording permission (if
+  macOS ever denies screenshots after an update, remove picos with `−` in
+  **System Settings → Privacy & Security → Screen & System Audio Recording**
+  and allow it again).
+- **Windows 10 or 11:** run `picos-*-windows-x64-setup.exe` (per-user
+  installer, recommended — no admin privileges needed) or `.msi` (system-wide).
+  If SmartScreen says "Windows protected your PC", click **More info**, then
+  **Run anyway**. Windows 11's Smart App Control, when it is on, blocks unsigned
   apps without that choice
   ([Microsoft's explanation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
-- **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the
-  `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage`
-  executable (`chmod +x`) and run it.
+- **Linux:** install the `.deb`
+  (`sudo apt install ./picos-*-linux-x64.deb`) or the `.rpm`
+  (`sudo dnf install ./picos-*-linux-x64.rpm`), or make the `.AppImage`
+  executable (`chmod +x picos-*-linux-x64.AppImage && ./picos-*-linux-x64.AppImage`).
+  On Ubuntu 22.04+ and Debian, running AppImages directly may require
+  `libfuse2` / `libfuse2t64`.
+- **Verifying downloads:** every release includes `SHA256SUMS.txt`. After
+  downloading your installer and `SHA256SUMS.txt` into the same folder, you
+  can verify the checksum with
+  `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` (macOS),
+  `sha256sum -c --ignore-missing SHA256SUMS.txt` (Linux), or
+  `Get-FileHash <installer> -Algorithm SHA256` (Windows PowerShell).
 
 ## Building from source
 

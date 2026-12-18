@@ -28,8 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      release_id: ${{ steps.release.outputs.release_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -43,7 +41,6 @@ jobs:
           fi
 
       - name: Create or find the draft release
-        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -51,23 +48,40 @@ jobs:
           release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             --jq ".[] | select(.tag_name == \"${TAG}\" and .draft) | .id" | head -n 1)"
           if [ -z "$release_id" ]; then
+            version="${TAG#v}"
             body="$(cat <<'EOF'
-          picos is not code-signed, so each system asks once before it first opens it.
+          ### Which file should I download?
 
-          - **macOS:** open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag picos to Applications. Open it; when macOS says it could not verify picos, click Done. Then open System Settings → Privacy & Security, click Open Anyway (offered for about an hour), and confirm with your password.
-          - **Windows:** run the `.exe` installer (or the `.msi`). If SmartScreen says "Windows protected your PC", click More info, then Run anyway. Windows 11's Smart App Control, when it is on, blocks unsigned apps without that choice.
-          - **Linux:** install the `.deb` (`sudo apt install ./picos_*.deb`) or the `.rpm` (`sudo dnf install ./picos-*.rpm`), or make the `.AppImage` executable (`chmod +x`) and run it.
+          | Platform | Download | Notes |
+          |---|---|---|
+          | **macOS (Apple Silicon — M1/M2/M3/M4+)** | `picos-__VERSION__-macos-arm64.dmg` | Recommended for Apple Silicon Macs |
+          | **macOS (Intel)** | `picos-__VERSION__-macos-x64.dmg` | For Intel-based Macs |
+          | **Windows (x64)** | `picos-__VERSION__-windows-x64-setup.exe` | Per-user installer (recommended, no admin needed) |
+          | **Windows (x64, MSI)** | `picos-__VERSION__-windows-x64.msi` | System-wide installer |
+          | **Linux (Debian / Ubuntu)** | `picos-__VERSION__-linux-x64.deb` | Installs system integration |
+          | **Linux (Fedora / RHEL)** | `picos-__VERSION__-linux-x64.rpm` | Installs system integration |
+          | **Linux (Portable)** | `picos-__VERSION__-linux-x64.AppImage` | Single-file executable |
+
+          > **Note:** `.app.tar.gz`, `.sig`, and `latest.json` files are only used by picos's built-in updater — you don't need to download them manually. `SHA256SUMS.txt` lists SHA-256 checksums for all downloads.
+
+          ### First-time setup (unsigned build)
+
+          picos is not code-signed by Apple or Microsoft, so your OS will ask once before opening it the first time:
+
+          - **macOS:** open the `.dmg` (`arm64` for Apple Silicon, `x64` for Intel) and drag `picos.app` to Applications. Open it; when macOS says it could not verify picos, click **Done**. Then open **System Settings → Privacy & Security**, click **Open Anyway** (offered for about an hour), and confirm with your password. Alternatively, after dragging to Applications, run `xattr -cr /Applications/picos.app` in Terminal. Once allowed, macOS won't ask again, and future in-app updates preserve your Screen Recording permission.
+          - **Windows:** run `picos-__VERSION__-windows-x64-setup.exe` (or the `.msi`). If SmartScreen says *"Windows protected your PC"*, click **More info**, then **Run anyway**. Windows 11's Smart App Control, when enabled, blocks unsigned apps without that option.
+          - **Linux:** install with `sudo apt install ./picos-__VERSION__-linux-x64.deb` or `sudo dnf install ./picos-__VERSION__-linux-x64.rpm`, or make the AppImage executable (`chmod +x picos-__VERSION__-linux-x64.AppImage && ./picos-__VERSION__-linux-x64.AppImage`). On Ubuntu 22.04+/Debian, running AppImages directly may require `libfuse2` / `libfuse2t64`.
           EOF
           )"
-            release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+            body="${body//__VERSION__/$version}"
+            gh api "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$TAG" \
               -f name="picos $TAG" \
               -f body="$body" \
               -F draft=true \
               -F prerelease=false \
-              --jq '.id')"
+              > /dev/null
           fi
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ matrix.name }}
@@ -154,9 +168,12 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
+      # Build with updater artifacts enabled (tool/release/updater.conf.json),
+      # then rename and upload via stage-assets.ts so release assets follow the
+      # `picos-<version>-<os>-<arch>` scheme consistently across all platforms.
+      - name: Build release bundles
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The certificate imported above, by its common name: Tauri signs
           # the whole bundle with it, without the hardened runtime
           # (tauri.conf.json). Only macOS reads it.
@@ -165,14 +182,18 @@ jobs:
           # setup .exe, .msi); the build fails without the key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          releaseId: ${{ needs.prepare.outputs.release_id }}
-          # Updater bundles are made here only, so local builds need no key.
-          # Each build would also rewrite latest.json, losing a platform
-          # when two finish together (tauri-apps/tauri-action#1270): the
-          # `manifest` job writes it once instead.
-          args: --target ${{ matrix.target }} --config {"bundle":{"createUpdaterArtifacts":true}}
-          uploadUpdaterJson: false
+        run: bun tauri build --target "${{ matrix.target }}" --config tool/release/updater.conf.json
+
+      - name: Stage and upload release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          stage="target/${{ matrix.target }}/release/stage"
+          rm -rf "$stage"
+          bun tool/release/stage-assets.ts "$TAG" "${{ matrix.target }}" "target/${{ matrix.target }}/release/bundle" "$stage"
+          gh release upload "$TAG" "$stage"/* --clobber
 
       - name: Remove temporary macOS signing keychain
         if: always() && runner.os == 'macOS'
@@ -198,15 +219,31 @@ jobs:
         with:
           bun-version: '1.4.3'
 
-      - name: Write latest.json and attach it to the draft
+      - name: Write latest.json and SHA256SUMS.txt and attach to the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          version="${TAG#v}"
           work="$RUNNER_TEMP/manifest"
-          mkdir -p "$work/sig"
+          mkdir -p "$work/assets"
           # `gh release` finds a draft by the tag it will get.
           gh release view "$TAG" --json assets --jq '.assets[].name' > "$work/assets.txt"
-          gh release download "$TAG" --pattern '*.sig' --dir "$work/sig"
-          bun tool/release/updater-manifest.ts "$TAG" "$work/assets.txt" "$work/sig" "$work/latest.json"
-          gh release upload "$TAG" "$work/latest.json" --clobber
+          gh release download "$TAG" --pattern "picos-${version}-*" --dir "$work/assets"
+          bun tool/release/updater-manifest.ts "$TAG" "$work/assets.txt" "$work/assets" "$work/latest.json"
+          (
+            cd "$work/assets"
+            shopt -s nullglob
+            mapfile -t files < <(
+              for f in "picos-${version}-"*; do
+                [[ "$f" == *.sig ]] && continue
+                printf '%s\n' "$f"
+              done | LC_ALL=C sort
+            )
+            if [ "${#files[@]}" -ne 9 ]; then
+              echo "Expected 9 release bundles for ${TAG}, found ${#files[@]}: ${files[*]}" >&2
+              exit 1
+            fi
+            sha256sum "${files[@]}" > "$work/SHA256SUMS.txt"
+          )
+          gh release upload "$TAG" "$work/latest.json" "$work/SHA256SUMS.txt" --clobber

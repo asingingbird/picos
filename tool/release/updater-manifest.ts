@@ -75,15 +75,15 @@ export function verifyMinisignSignature(signatureText: string, pubkeyText: strin
  * looks for: `{os}-{arch}-{installer}` first, then `{os}-{arch}`, which a
  * copy not installed from a bundle uses to learn of the update.
  */
-const PLATFORMS: ReadonlyArray<{ keys: readonly string[]; bundle: RegExp }> = [
-  { keys: ['darwin-aarch64-app', 'darwin-aarch64'], bundle: /_aarch64\.app\.tar\.gz$/ },
-  { keys: ['darwin-x86_64-app', 'darwin-x86_64'], bundle: /_x64\.app\.tar\.gz$/ },
-  { keys: ['linux-x86_64-appimage', 'linux-x86_64'], bundle: /_amd64\.AppImage$/ },
-  { keys: ['linux-x86_64-deb'], bundle: /_amd64\.deb$/ },
-  { keys: ['linux-x86_64-rpm'], bundle: /\.x86_64\.rpm$/ },
+const PLATFORMS: ReadonlyArray<{ keys: readonly string[]; suffix: string }> = [
+  { keys: ['darwin-aarch64-app', 'darwin-aarch64'], suffix: 'macos-arm64.app.tar.gz' },
+  { keys: ['darwin-x86_64-app', 'darwin-x86_64'], suffix: 'macos-x64.app.tar.gz' },
+  { keys: ['linux-x86_64-appimage', 'linux-x86_64'], suffix: 'linux-x64.AppImage' },
+  { keys: ['linux-x86_64-deb'], suffix: 'linux-x64.deb' },
+  { keys: ['linux-x86_64-rpm'], suffix: 'linux-x64.rpm' },
   // The release notes point Windows users to the setup .exe first.
-  { keys: ['windows-x86_64-nsis', 'windows-x86_64'], bundle: /_x64-setup\.exe$/ },
-  { keys: ['windows-x86_64-msi'], bundle: /_x64_[A-Za-z-]+\.msi$/ },
+  { keys: ['windows-x86_64-nsis', 'windows-x86_64'], suffix: 'windows-x64-setup.exe' },
+  { keys: ['windows-x86_64-msi'], suffix: 'windows-x64.msi' },
 ];
 
 interface Platform {
@@ -100,12 +100,11 @@ export function manifest(
   pubkey?: string,
 ): { version: string; notes: string; pub_date: string; platforms: Record<string, Platform> } {
   const version = tag.replace(/^v/, '');
-  // `picos_0.2.0_…` and the RPM's `picos-0.2.0-1…`: never a bundle of another version.
-  const ofVersion = assets.filter((name) => name.includes(`_${version}_`) || name.includes(`-${version}-`));
   const platforms: Record<string, Platform> = {};
   const problems: string[] = [];
-  for (const { keys, bundle } of PLATFORMS) {
-    const found = ofVersion.filter((name) => bundle.test(name));
+  for (const { keys, suffix } of PLATFORMS) {
+    const expected = `picos-${version}-${suffix}`;
+    const found = assets.filter((name) => name === expected);
     if (found.length !== 1) {
       problems.push(`${keys[0]}: ${found.length === 0 ? 'no bundle' : `several bundles (${found.join(', ')})`}`);
       continue;
