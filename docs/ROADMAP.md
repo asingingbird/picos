@@ -28,7 +28,7 @@ flowchart LR
 Actions, plus measurements that confirm the stack before features are built
 on it.
 
-- [x] Add `LICENSE-MIT` and `LICENSE-APACHE` (MIT OR Apache-2.0) and a real
+- [x] Add `LICENSE-MITNC` and `LICENSE-APACHE` (MITNC-1.0 OR Apache-2.0) and a real
       `README.md`.
 - [x] Cargo workspace with `picos-core` and the app crate;
       `rust-toolchain.toml`. `picos-capture` and `picos-ai` are created in
