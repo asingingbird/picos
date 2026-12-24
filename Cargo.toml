@@ -63,7 +63,7 @@ natord = "1.0.9"
 png = "0.18.1"
 # Image→PDF pages (DESIGN.md §6.10). No HTML, text layout, or image
 # codecs: picos embeds its own image streams.
-printpdf = { version = "0.13.1", default-features = false }
+printpdf = { version = "0.14.0", default-features = false }
 # Makes QR codes (DESIGN.md §6.6); picos draws their PNG and SVG itself.
 qrcode = { version = "0.15", default-features = false }
 rayon = "1.12"
