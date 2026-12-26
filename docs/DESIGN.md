@@ -6,7 +6,7 @@
 | Date | 2026-12-07 |
 | Platforms | macOS, Windows, Linux (desktop only) |
 | Stack | Tauri 2 (Rust) + Svelte 5 + TypeScript |
-| License | MITNC-1.0 OR Apache-2.0, at the user's option (`LICENSE-MITNC`, `LICENSE-APACHE`) |
+| License | MITNC-1.1 OR Apache-2.0, at the user's option (`LICENSE-MITNC`, `LICENSE-APACHE`) |
 | Repository | [github.com/asingingbird/picos](https://github.com/asingingbird/picos); built, tested, and released with GitHub Actions |
 
 Facts marked **[verified]** were checked on 2026-12-07 against the cited or
@@ -63,7 +63,7 @@ must serve looking at, tidying up, or sharing images.
 | Icons | Lucide (`@lucide/svelte`, ISC license) **[verified]** | Flat line icons close to SF Symbols in spirit; SF Symbols themselves are licensed for Apple platforms only. |
 | Headless UI primitives | Bits UI (MIT) **[verified]** | Accessible popovers, menus, dialogs, and sliders that we style ourselves. |
 | Package manager | Bun (1.4.3 installed) | Already on the development machine; pnpm is not installed. |
-| License | MITNC-1.0 OR Apache-2.0 | MIT replaced with MITNC-1.0. |
+| License | MITNC-1.1 OR Apache-2.0 | MIT replaced with MITNC-1.1. |
 | Minimum macOS | macOS 11 | Decided 2026-12-07. Above Tauri's default floor of 10.13 (config schema **[verified]**). |
 | Languages at launch | English and Simplified Chinese | Decided 2026-12-07. The UI follows the system language, any `zh` locale getting Simplified Chinese, unless Settings → General → Language picks one (2026-12-10). The main window switches at once; a pin or a capture overlay reads the choice as it opens. **[verified on macOS 27.2, 2026-12-11]**: English, 简体中文, and System each switched the whole window at once and survived a relaunch; a pin opened after the switch had its menu in the language chosen, while one opened before kept its old language. AppKit's own text stays English with macOS in Chinese, the menu bar and the Save panel ("Where:", "Save As:") alike: the bundle names English as its development region and declares no other localization. **[verified on Ubuntu 24.04, X11, 2026-12-11]**: 简体中文 switched the whole window at once (the title "第 2 张，共 2 张", the tabs, the buttons) and survived a relaunch; the palette still found 贴到屏幕 for "Pin"; a pin's right-click menu read 复制图像, 不透明度, 穿透点击, 关闭, and after a switch to English Copy Image, Opacity, Click Through, Close; System gave English with `LANG=C.UTF-8`. |
 | Typed IPC | Hand-written TypeScript types in `app/src/lib/ipc/api.ts` | `tauri-specta`'s stable release (1.0.2) depends on Tauri 1 and its Tauri 2 line is still a release candidate (2.0.0-rc.29) **[verified, crates.io]**. Revisit when 2.0 is stable. |
@@ -3271,7 +3271,7 @@ notice) ships inside the app's About window.
   sheet waits in it). Windows and Linux have no menu bar. The sheet
   shows the app icon (`app/icon.svg`), the name, the version Tauri reports
   (`getVersion()`, the workspace `Cargo.toml` version), "Licensed under
-  LicenseRef-MITNC-1.0 OR Apache-2.0", the copyright line (a test keeps both equal to
+  LicenseRef-MITNC-1.1 OR Apache-2.0", the copyright line (a test keeps both equal to
   `tauri.conf.json`'s), a button that opens the repository, and, where OCR
   and AI upscale are offered, a note that ONNX Runtime (MIT) and their
   models (Apache-2.0, BSD-3-Clause) download on first use under their own

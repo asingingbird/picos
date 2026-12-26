@@ -5,7 +5,7 @@
  * `third-party-notices.json`.
  */
 
-export const LICENSE = 'LicenseRef-MITNC-1.0 OR Apache-2.0';
+export const LICENSE = 'LicenseRef-MITNC-1.1 OR Apache-2.0';
 export const COPYRIGHT = '© 2026 The picos contributors';
 /** With a trailing slash: the opener scope allows `https://github.com/asingingbird/picos/*`. */
 export const REPOSITORY = 'https://github.com/asingingbird/picos/';

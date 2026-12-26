@@ -149,6 +149,6 @@ two and previous two images and drops a decode whose image is gone.
 Keep a pull request to one topic, fill in the template, and make sure CI
 passes. Unless you explicitly state otherwise, any contribution you
 intentionally submit for inclusion in picos, as defined in the Apache-2.0
-license, is dual licensed under LicenseRef-MITNC-1.0 OR Apache-2.0, as the
+license, is dual licensed under LicenseRef-MITNC-1.1 OR Apache-2.0, as the
 [README](README.md#license) says, without any additional terms or
 conditions.
