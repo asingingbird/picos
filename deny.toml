@@ -30,9 +30,9 @@ ignore = [
 ]
 
 [licenses]
-# Permissive licenses compatible with shipping picos under MIT OR
-# Apache-2.0. Each appears in the license of at least one crate in the
-# graph; cargo-deny warns when one no longer does.
+# Permissive licenses compatible with shipping picos under MITNC-1.1.
+# Each appears in the license of at least one crate in the graph;
+# cargo-deny warns when one no longer does.
 allow = [
   "0BSD",
   "Apache-2.0",
@@ -49,6 +49,8 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.8
+# picos's own crates (`publish = false`), whose license is MITNC-1.1.
+private = { ignore = true }
 # MPL-2.0 is file-level copyleft: picos uses these crates unmodified, and
 # their source stays available on crates.io (DESIGN.md §11). Allowed per
 # crate, so a new MPL-2.0 dependency needs a decision of its own.
