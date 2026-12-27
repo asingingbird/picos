@@ -27,6 +27,11 @@ ignore = [
   # reports no vulnerability, only that nobody maintains the crate. Moving
   # to jiff or time is a code change for later.
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; picos only formats local dates with it" },
+  # zbus 6.9.0 is patched, but zbus 5.19.0 stays in the tree through
+  # tauri-plugin-opener, tauri-plugin-single-instance, and ksni (all require
+  # zbus ^5); picos only talks to the user session bus on Linux, not a
+  # system-bus service.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.0 is pinned by tauri-plugin-opener, tauri-plugin-single-instance, and ksni; zbus 6 is updated to 6.9.0" },
 ]
 
 [licenses]
