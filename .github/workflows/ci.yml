@@ -116,8 +116,15 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
+      # domutils@3.2.2 and parse5@7.3.0 are pulled in only by webdriverio > cheerio
+      # for E2E tests (never bundled into picos); cheerio@1.2.0 still constrains
+      # them to ^3.2.2 and ^7.3.0, while the fixes are major bumps (4.1.0 / 8.1.1).
       - name: Audit JavaScript dependencies (high and critical advisories)
-        run: bun audit --audit-level=high
+        run: >-
+          bun audit --audit-level=high
+          --ignore=GHSA-42h4-gpjh-8xhf
+          --ignore=GHSA-67qx-9g9r-35qr
+          --ignore=GHSA-wp8c-jm64-5g84
 
   # bun.lock must not name a registry (DESIGN.md §10.5). Bun records the full
   # download URL of every package that came from a registry other than
