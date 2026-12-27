@@ -21,7 +21,7 @@
         "@wdio/local-runner": "^10.2.0",
         "@wdio/mocha-framework": "^10.2.0",
         "@wdio/spec-reporter": "^10.2.0",
-        "@wdio/tauri-service": "2.0.0-next.1",
+        "@wdio/tauri-service": "2.0.0",
         "@wdio/types": "^10.2.0",
         "svelte": "^5.60.2",
         "svelte-check": "^4.7.9",
@@ -299,13 +299,13 @@
 
     "@wdio/mocha-framework": ["@wdio/mocha-framework@10.2.0", "", { "dependencies": { "@types/mocha": "^10.0.10", "@types/node": "^22.20.4", "@wdio/logger": "10.2.0", "@wdio/types": "10.2.0", "@wdio/utils": "10.2.0", "mocha": "^12.0.2" } }, "sha512-ZuA1VRKudRA3T7losHmJg36w5KudHsVWXruJn7zMVCvstMBTs4e4CV77nuwR5kR3bx21/BNmxf0yXFVC7wf7Ng=="],
 
-    "@wdio/native-core": ["@wdio/native-core@2.0.0-next.1", "", { "dependencies": { "@wdio/native-types": "3.0.0-next.1", "@wdio/native-utils": "3.0.0-next.1", "debug": "^4.4.3", "get-port": "^7.1.0", "tslib": "^2.9.1" } }, "sha512-5OaEAzyW2ZsOSXH5+3VGovFVRre/WTYI8I4gveXUuBhHhCi6l4lmFwEI5oO3WdWaocvDOr2wupFlFGsPsnL0VA=="],
+    "@wdio/native-core": ["@wdio/native-core@2.0.0", "", { "dependencies": { "@wdio/native-types": "3.0.0", "@wdio/native-utils": "3.0.0", "debug": "^4.4.3", "get-port": "^7.1.0", "tslib": "^2.9.1" } }, "sha512-RSVcaSPh97TI/RvVSZ6N5BzrNrtmQql4ImpNEFaQBAX2sZOTyHhAelPga6aCUl30E1A+mCm/bZ4EvTFYNlwdeg=="],
 
-    "@wdio/native-spy": ["@wdio/native-spy@2.0.0-next.1", "", {}, "sha512-WsphTlj4ffOQS2Ub7Km+USDy5OCHYpmR/UoHyZJOfAiXFw7zrEEX2W7ZYrcYHnOnD2FaXh4OiBmucSvUCSaAog=="],
+    "@wdio/native-spy": ["@wdio/native-spy@2.0.0", "", {}, "sha512-Agt6kFPRyClZMceBvokRFjuFYwHOindgxMEUxfP2ilhwbsd4OBYQ7czsUXjuJZv5Dwvv5rzP4u2QyKRMx/jtSw=="],
 
-    "@wdio/native-types": ["@wdio/native-types@3.0.0-next.1", "", { "dependencies": { "@wdio/native-spy": "2.0.0-next.1" }, "peerDependencies": { "@wdio/types": "^9.33.0 || ^10.2.0", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/types", "webdriverio"] }, "sha512-nA/2fGSb2R26iief4AVPOQAfQMjowCNUJER9jPvvIvgwBFx5L8PU7AngVmQFcAllWNTdpOqo+R9gXIhU8LPn8A=="],
+    "@wdio/native-types": ["@wdio/native-types@3.0.0", "", { "dependencies": { "@wdio/native-spy": "2.0.0" }, "peerDependencies": { "@wdio/types": "^9.33.0 || ^10.2.0", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/types", "webdriverio"] }, "sha512-Ddxld/PCAEOD9pwwyXkThYTu6lqK+a8F0r1dlRHTTQgIgat6RF7XZx8r6aCfyQw5CXSJbosrdovIoInFm8IKuw=="],
 
-    "@wdio/native-utils": ["@wdio/native-utils@3.0.0-next.1", "", { "dependencies": { "@wdio/native-types": "3.0.0-next.1", "debug": "^4.4.3", "esbuild": "^0.28.2", "find-up-simple": "^1.0.1", "json5": "^2.2.3", "smol-toml": "^1.9.1", "yaml": "^2.9.1" }, "peerDependencies": { "@wdio/logger": "^9.33.0 || ^10.2.0", "tsx": "^4.22.4", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/logger", "tsx", "webdriverio"] }, "sha512-k1i+U0xPHpt/GzDlh4RutvDDC6XES5Q8lUEj66trrNbrznWf9jfcjL5B+ahz4307n/jfkWFPpSvLel+5/lux2Q=="],
+    "@wdio/native-utils": ["@wdio/native-utils@3.0.0", "", { "dependencies": { "@wdio/native-types": "3.0.0", "debug": "^4.4.3", "esbuild": "^0.28.2", "find-up-simple": "^1.0.1", "json5": "^2.2.3", "smol-toml": "^1.9.1", "yaml": "^2.9.1" }, "peerDependencies": { "@wdio/logger": "^9.33.0 || ^10.2.0", "tsx": "^4.22.4", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/logger", "tsx", "webdriverio"] }, "sha512-gq3H8hal0+nVOmMXF+cBsxcbRWK0eKslX2JCh4dxjHRYBNGgQe0p8vehFHjg7t3zzDrvowvg5GPCVMN6TUy2dQ=="],
 
     "@wdio/protocols": ["@wdio/protocols@10.2.0", "", {}, "sha512-HuSsvpv7hV8hbhFdlMraz7c+Bpu9O4FiKg2XdztZupj59wx0c7n7YPnZRGEY5yW3/wRt9PfqWkBI0EO81Y+Zqw=="],
 
@@ -321,7 +321,7 @@
 
     "@wdio/spec-reporter": ["@wdio/spec-reporter@10.2.0", "", { "dependencies": { "@wdio/reporter": "10.2.0", "@wdio/types": "10.2.0", "chalk": "^6.0.1", "easy-table": "^1.2.0", "pretty-ms": "^10.0.0" } }, "sha512-RCuGXCJae/GM2ml2mB5M4yx56/nvjAvzN8cfMCF9zQnSearBOQ52fQ8qo+NSLJ/RJkjfhkTeC97CSUDrlBKo1A=="],
 
-    "@wdio/tauri-service": ["@wdio/tauri-service@2.0.0-next.1", "", { "dependencies": { "@wdio/native-core": "2.0.0-next.1", "@wdio/native-spy": "2.0.0-next.1", "@wdio/native-types": "3.0.0-next.1", "@wdio/native-utils": "3.0.0-next.1", "debug": "^4.4.3", "get-port": "^7.1.0", "tslib": "^2.9.1" }, "peerDependencies": { "@wdio/types": "^9.33.0 || ^10.2.0", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/types", "webdriverio"] }, "sha512-H4m9pFfuBaWb3DUflnF/6rsrb2dEZwfdxUneNntG55MBCvoSIPO+9jx3jyQoUs/DeIU6InUKuM0zANd5fsUCJw=="],
+    "@wdio/tauri-service": ["@wdio/tauri-service@2.0.0", "", { "dependencies": { "@wdio/native-core": "2.0.0", "@wdio/native-spy": "2.0.0", "@wdio/native-types": "3.0.0", "@wdio/native-utils": "3.0.0", "debug": "^4.4.3", "get-port": "^7.1.0", "tslib": "^2.9.1" }, "peerDependencies": { "@wdio/types": "^9.33.0 || ^10.2.0", "webdriverio": "^9.33.0 || ^10.2.0" }, "optionalPeers": ["@wdio/types", "webdriverio"] }, "sha512-xhSxB26WwJIle9j34MICd3KtB6Sqw+0V8aLKl45y9vEKf713Qukb+tyf5G1K4yv0fhejwHdKIB/p+g/d9KovHg=="],
 
     "@wdio/types": ["@wdio/types@10.2.0", "", { "dependencies": { "@types/node": "^22.20.4" } }, "sha512-a9qwqHzf0t2ctrXs+qUEhobH/VK0PmeoErCBWdN6DRxhTP8YiXQco4wjTj1z7H4k5xwZYxMT0KC0QzN/e4B73Q=="],
 
