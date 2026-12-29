@@ -16,6 +16,12 @@ use crate::{Error, Result, VideoFormat};
 /// Maximum `moov` box size read into memory (64 MiB).
 pub(crate) const MAX_VIDEO_MOOV_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Maximum top-level boxes inspected in an ISOBMFF file.
+const MAX_TOP_BOXES: usize = 65_536;
+
+/// Maximum samples allowed in a single track during lossless editing.
+pub(crate) const MAX_SAMPLES_PER_TRACK: usize = 10_000_000;
+
 /// Maximum EBML `Info` / `Tracks` element size read into memory (4 MiB).
 const MAX_WEBM_HEADER_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -71,6 +77,12 @@ pub(crate) fn read_top_boxes(file: &mut File, file_size: u64) -> io::Result<Vec<
     let mut out = Vec::new();
     let mut pos = 0u64;
     while pos + 8 <= file_size {
+        if out.len() >= MAX_TOP_BOXES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "too many top-level boxes",
+            ));
+        }
         file.seek(SeekFrom::Start(pos))?;
         let mut hdr = [0u8; 8];
         file.read_exact(&mut hdr)?;
@@ -114,6 +126,9 @@ pub(crate) fn read_box_bytes(file: &mut File, top: TopBox, limit: u64) -> Result
     buf.try_reserve_exact(len)
         .map_err(|_| Error::InvalidEdit("video header box is too large"))?;
     file.take(top.size).read_to_end(&mut buf)?;
+    if buf.len() != len {
+        return Err(Error::InvalidEdit("truncated video header box"));
+    }
     Ok(buf)
 }
 
@@ -129,6 +144,7 @@ pub fn probe_video(path: &Path, format: VideoFormat) -> Result<VideoProbe> {
 
 fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
     let top_boxes = read_top_boxes(file, file_size)?;
+    let has_ftyp = top_boxes.iter().any(|b| &b.kind == b"ftyp");
     let moov_box = top_boxes
         .into_iter()
         .find(|b| &b.kind == b"moov")
@@ -143,6 +159,9 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
     moov.try_reserve_exact(body_len)
         .map_err(|_| Error::InvalidEdit("moov box exceeds size limit"))?;
     file.take(moov_box.body_len()).read_to_end(&mut moov)?;
+    if moov.len() != body_len {
+        return Err(Error::InvalidEdit("truncated moov box"));
+    }
 
     let (movie_timescale, movie_duration) =
         find(&moov, b"mvhd").and_then(parse_mvhd).unwrap_or((0, 0));
@@ -162,7 +181,10 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
     let mut audio_codec: Option<String> = None;
     let mut has_audio = false;
     let mut has_video_track = false;
+    let mut has_tkhd = false;
+    let mut video_media_ts = 0u32;
     let mut has_valid_stbl = false;
+    let mut audio_editable = true;
     let mut keyframes = Vec::new();
 
     for item in boxes(&moov) {
@@ -182,6 +204,7 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
                 if let Some(tkhd) = find(item.body, b"tkhd")
                     && let Some(parsed) = parse_tkhd_info(tkhd)
                 {
+                    has_tkhd = true;
                     width = parsed.width;
                     height = parsed.height;
                     orientation = tkhd_matrix_to_exif_orientation(parsed.matrix);
@@ -199,6 +222,7 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
                 let (media_ts, media_dur) = find(mdia, b"mdhd")
                     .and_then(parse_mdhd)
                     .unwrap_or((movie_timescale, 0));
+                video_media_ts = media_ts;
                 if duration_secs <= 0.0 && media_ts > 0 && media_dur > 0 {
                     duration_secs = media_dur as f64 / media_ts as f64;
                 }
@@ -209,11 +233,12 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
                 let stts_entries = find(stbl, b"stts")
                     .map(parse_stts_entries)
                     .unwrap_or_default();
-                let stts_count: u64 = stts_entries.iter().map(|&(c, _)| u64::from(c)).sum();
-                let total_delta: u64 = stts_entries
+                let stts_count: u64 = stts_entries
                     .iter()
-                    .map(|&(c, d)| u64::from(c).saturating_mul(u64::from(d)))
-                    .sum();
+                    .fold(0u64, |acc, &(c, _)| acc.saturating_add(u64::from(c)));
+                let total_delta: u64 = stts_entries.iter().fold(0u64, |acc, &(c, d)| {
+                    acc.saturating_add(u64::from(c).saturating_mul(u64::from(d)))
+                });
                 frame_count = stsz_count.max(stts_count).min(u64::from(u32::MAX)) as u32;
                 if media_ts > 0 && total_delta > 0 && stts_count > 0 {
                     fps = (stts_count as f64 * media_ts as f64) / total_delta as f64;
@@ -224,14 +249,23 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
                     fps = frame_count as f64 / duration_secs;
                 }
 
-                let elst_offset = find(item.body, b"edts")
+                let elst_info = find(item.body, b"edts")
                     .and_then(|edts| find(edts, b"elst"))
-                    .and_then(parse_elst_media_time)
-                    .unwrap_or(0);
+                    .and_then(parse_elst_info)
+                    .unwrap_or_default();
+                let ctts_runs = find(stbl, b"ctts")
+                    .and_then(parse_ctts_runs)
+                    .unwrap_or_default();
                 if media_ts > 0 && !stts_entries.is_empty() {
                     let stss = find(stbl, b"stss").map(parse_stss_indices);
-                    keyframes =
-                        build_keyframe_times(&stts_entries, stss.as_deref(), media_ts, elst_offset);
+                    keyframes = build_keyframe_times(
+                        &stts_entries,
+                        stss.as_deref(),
+                        &ctts_runs,
+                        media_ts,
+                        movie_timescale,
+                        elst_info,
+                    );
                 }
 
                 let has_required = find(stbl, b"stsd").is_some()
@@ -239,16 +273,26 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
                     && find(stbl, b"stsc").is_some()
                     && (find(stbl, b"stsz").is_some() || find(stbl, b"stz2").is_some())
                     && (find(stbl, b"stco").is_some() || find(stbl, b"co64").is_some());
-                has_valid_stbl = has_required && frame_count > 0;
+                has_valid_stbl =
+                    has_required && frame_count > 0 && stsz_count <= MAX_SAMPLES_PER_TRACK as u64;
             }
             Some(b"soun") => {
                 has_audio = true;
-                if audio_codec.is_none()
-                    && let Some(stsd) = find(stbl, b"stsd")
-                {
-                    let (fourcc, _, _) = parse_stsd_entry(stsd, false);
-                    if let Some(code) = fourcc {
-                        audio_codec = Some(codec_name(code));
+                if let Some(stsd) = find(stbl, b"stsd") {
+                    if audio_codec.is_none() {
+                        let (fourcc, _, _) = parse_stsd_entry(stsd, false);
+                        if let Some(code) = fourcc {
+                            audio_codec = Some(codec_name(code));
+                        }
+                    }
+                    if let Some(stsz) = find(stbl, b"stsz") {
+                        let constant = be_u32(stsz, 4).unwrap_or(0);
+                        let count = parse_stsz_count(stsz).unwrap_or(0);
+                        if count > MAX_SAMPLES_PER_TRACK as u64
+                            || audio_sample_byte_size(stsd, constant).is_err()
+                        {
+                            audio_editable = false;
+                        }
                     }
                 }
             }
@@ -261,7 +305,15 @@ fn probe_isobmff(file: &mut File, file_size: u64) -> Result<VideoProbe> {
     } else {
         (width, height)
     };
-    let editable = !fragmented && has_video_track && frame_count > 0 && has_valid_stbl;
+    let editable = !fragmented
+        && has_ftyp
+        && movie_timescale > 0
+        && has_video_track
+        && has_tkhd
+        && video_media_ts > 0
+        && frame_count > 0
+        && has_valid_stbl
+        && audio_editable;
 
     Ok(VideoProbe {
         width: disp_w,
@@ -303,28 +355,45 @@ pub(crate) fn parse_hdlr_type(hdlr: &[u8]) -> Option<[u8; 4]> {
     hdlr.get(8..12)?.try_into().ok()
 }
 
-/// Returns the first media_time (>= 0) from an `elst` box body, ignoring empty edits.
-pub(crate) fn parse_elst_media_time(elst: &[u8]) -> Option<i64> {
+/// Summary of the first active edit in an `elst` box, including any leading
+/// empty edits (`media_time == -1`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ElstInfo {
+    /// Start media time (in media timescale) of the first non-empty edit.
+    pub media_time: i64,
+    /// Total duration (in movie timescale) of leading empty edits.
+    pub empty_delay_movie: u64,
+}
+
+/// Parses leading empty edits and the first active edit from an `elst` box body.
+pub(crate) fn parse_elst_info(elst: &[u8]) -> Option<ElstInfo> {
     let version = *elst.first()?;
     let count = be_u32(elst, 4)? as usize;
     let mut pos = 8usize;
+    let mut empty_delay_movie = 0u64;
     for _ in 0..count.min(64) {
-        let media_time = match version {
+        let (seg_duration, media_time) = match version {
             0 => {
+                let sd = u64::from(be_u32(elst, pos)?);
                 let mt = be_u32(elst, pos + 4)? as i32;
                 pos += 12;
-                i64::from(mt)
+                (sd, i64::from(mt))
             }
             1 => {
+                let sd = u64::from_be_bytes(elst.get(pos..pos + 8)?.try_into().ok()?);
                 let mt = i64::from_be_bytes(elst.get(pos + 8..pos + 16)?.try_into().ok()?);
                 pos += 20;
-                mt
+                (sd, mt)
             }
             _ => return None,
         };
         if media_time >= 0 {
-            return Some(media_time);
+            return Some(ElstInfo {
+                media_time,
+                empty_delay_movie,
+            });
         }
+        empty_delay_movie = empty_delay_movie.saturating_add(seg_duration);
     }
     None
 }
@@ -404,7 +473,7 @@ pub(crate) fn tkhd_matrix_to_exif_orientation(matrix: [i32; 9]) -> u8 {
     }
 }
 
-fn parse_stsd_entry(stsd: &[u8], is_video: bool) -> (Option<[u8; 4]>, u32, u32) {
+pub(crate) fn parse_stsd_entry(stsd: &[u8], is_video: bool) -> (Option<[u8; 4]>, u32, u32) {
     // FullBox (4) + entry_count (4) + sample entry header (size + fourcc).
     let entry_count = be_u32(stsd, 4).unwrap_or(0);
     if entry_count == 0 || stsd.len() < 16 {
@@ -420,6 +489,76 @@ fn parse_stsd_entry(stsd: &[u8], is_video: bool) -> (Option<[u8; 4]>, u32, u32) 
         (0, 0)
     };
     (fourcc, w, h)
+}
+
+/// Resolves the actual byte size per sample for an audio track whose `stsz`
+/// reports a constant sample size. In QuickTime uncompressed PCM (`sowt`,
+/// `twos`, `raw `, `in24`, `in32`, `fl32`, `fl64`, `lpcm`), `stsz.sample_size = 1`
+/// means one PCM frame, whose byte width is stored in the `stsd` sample entry.
+pub(crate) fn audio_sample_byte_size(stsd: &[u8], stsz_constant: u32) -> Result<u32> {
+    if stsz_constant != 1 {
+        return Ok(stsz_constant);
+    }
+    let (Some(fourcc), _, _) = parse_stsd_entry(stsd, false) else {
+        return Ok(stsz_constant);
+    };
+    if !matches!(
+        &fourcc,
+        b"sowt" | b"twos" | b"raw " | b"in24" | b"in32" | b"fl32" | b"fl64" | b"lpcm"
+    ) {
+        return Ok(stsz_constant);
+    }
+    // Audio sample entry starts at offset 8 of `stsd` full-box body.
+    let entry = stsd.get(8..).ok_or(Error::InvalidEdit(
+        "unsupported uncompressed PCM audio layout",
+    ))?;
+    let version = be_u16(entry, 16).ok_or(Error::InvalidEdit(
+        "unsupported uncompressed PCM audio layout",
+    ))?;
+    let bytes_per_frame: u32 = match version {
+        0 => pcm_v0_bytes_per_frame(fourcc, entry),
+        1 => {
+            // SoundDescriptionV1: bytesPerFrame at entry offset 44.
+            let bpf = be_u32(entry, 44).unwrap_or(0);
+            if bpf > 0 {
+                bpf
+            } else {
+                pcm_v0_bytes_per_frame(fourcc, entry)
+            }
+        }
+        2 => {
+            // SoundDescriptionV2 (QuickTime `lpcm`): formatSpecificFlags + bytesPerAudioPacket at offset 48.
+            let bits = be_u32(entry, 44).unwrap_or(0);
+            let channels = be_u32(entry, 40).unwrap_or(0);
+            let bytes_per_packet = be_u32(entry, 48).unwrap_or(0);
+            if bytes_per_packet > 0 {
+                bytes_per_packet
+            } else if bits > 0 && bits.is_multiple_of(8) && channels > 0 {
+                channels.saturating_mul(bits / 8)
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    };
+    if bytes_per_frame == 0 {
+        return Err(Error::InvalidEdit(
+            "unsupported uncompressed PCM audio layout",
+        ));
+    }
+    Ok(bytes_per_frame)
+}
+
+fn pcm_v0_bytes_per_frame(fourcc: [u8; 4], entry: &[u8]) -> u32 {
+    let channels = u32::from(be_u16(entry, 24).unwrap_or(0));
+    let bits = u32::from(be_u16(entry, 26).unwrap_or(0));
+    match &fourcc {
+        b"in24" => channels.saturating_mul(3),
+        b"in32" | b"fl32" => channels.saturating_mul(4),
+        b"fl64" => channels.saturating_mul(8),
+        _ if bits > 0 && bits.is_multiple_of(8) => channels.saturating_mul(bits / 8),
+        _ => 0,
+    }
 }
 
 fn codec_name(fourcc: [u8; 4]) -> String {
@@ -483,22 +622,75 @@ pub(crate) fn parse_stss_indices(stss: &[u8]) -> Vec<u32> {
     out
 }
 
+fn parse_ctts_runs(ctts: &[u8]) -> Option<Vec<(u32, i32)>> {
+    let version = *ctts.first()?;
+    if version > 1 {
+        return None;
+    }
+    let count = be_u32(ctts, 4)? as usize;
+    let max_entries = ctts.len().saturating_sub(8) / 8;
+    let count = count.min(max_entries);
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = 8 + i * 8;
+        let cnt = be_u32(ctts, base)?;
+        let raw = be_u32(ctts, base + 4)?;
+        let off = if version == 1 {
+            raw as i32
+        } else {
+            raw.min(i32::MAX as u32) as i32
+        };
+        out.push((cnt, off));
+    }
+    Some(out)
+}
+
+fn ctts_offset_at(runs: &[(u32, i32)], target_idx: u64, cursor: &mut (usize, u64)) -> i32 {
+    if runs.is_empty() {
+        return 0;
+    }
+    let (run_idx, run_start) = cursor;
+    while *run_idx < runs.len() {
+        let (cnt, off) = runs[*run_idx];
+        let run_end = run_start.saturating_add(u64::from(cnt));
+        if target_idx < run_end {
+            return off;
+        }
+        *run_start = run_end;
+        *run_idx += 1;
+    }
+    0
+}
+
 fn build_keyframe_times(
     stts: &[(u32, u32)],
     stss: Option<&[u32]>,
-    timescale: u32,
-    elst_offset: i64,
+    ctts_runs: &[(u32, i32)],
+    media_timescale: u32,
+    movie_timescale: u32,
+    elst: ElstInfo,
 ) -> Vec<f64> {
-    let total_samples: u64 = stts.iter().map(|&(c, _)| u64::from(c)).sum();
-    if total_samples == 0 || timescale == 0 {
+    let total_samples: u64 = stts
+        .iter()
+        .fold(0u64, |acc, &(c, _)| acc.saturating_add(u64::from(c)));
+    if total_samples == 0 || media_timescale == 0 {
         return Vec::new();
     }
-    let ts = timescale as f64;
-    let time_at = |sample_dts: u64| -> f64 {
-        let adjusted = (sample_dts as i64).saturating_sub(elst_offset).max(0);
-        adjusted as f64 / ts
+    let ts = media_timescale as f64;
+    let empty_delay_secs = if movie_timescale > 0 {
+        elst.empty_delay_movie as f64 / movie_timescale as f64
+    } else {
+        0.0
+    };
+    let time_at = |sample_dts: u64, ctts_off: i32| -> f64 {
+        let pts = i128::from(sample_dts)
+            .saturating_add(i128::from(ctts_off))
+            .saturating_sub(i128::from(elst.media_time))
+            .max(0);
+        pts as f64 / ts + empty_delay_secs
     };
 
+    let mut ctts_cursor = (0usize, 0u64);
     if let Some(sync_samples) = stss {
         let mut out = Vec::with_capacity(sync_samples.len().min(MAX_UI_KEYFRAMES));
         let mut run_idx = 0usize;
@@ -511,13 +703,18 @@ fn build_keyframe_times(
             }
             while run_idx < stts.len() {
                 let (cnt, delta) = stts[run_idx];
-                let run_end = cur_sample + u64::from(cnt);
+                let run_end = cur_sample.saturating_add(u64::from(cnt));
                 if target < run_end {
-                    let dts = cur_dts + (target - cur_sample) * u64::from(delta);
-                    out.push(time_at(dts));
+                    let dts = cur_dts.saturating_add(
+                        target
+                            .saturating_sub(cur_sample)
+                            .saturating_mul(u64::from(delta)),
+                    );
+                    let ctts_off = ctts_offset_at(ctts_runs, target - 1, &mut ctts_cursor);
+                    out.push(time_at(dts, ctts_off));
                     break;
                 }
-                cur_dts += u64::from(cnt) * u64::from(delta);
+                cur_dts = cur_dts.saturating_add(u64::from(cnt).saturating_mul(u64::from(delta)));
                 cur_sample = run_end;
                 run_idx += 1;
             }
@@ -525,19 +722,26 @@ fn build_keyframe_times(
         return cap_keyframes(out);
     }
 
-    // All-intra video: every sample is a keyframe; sample evenly if very long.
-    let stride = (total_samples as usize).div_ceil(MAX_UI_KEYFRAMES).max(1);
-    let mut out = Vec::with_capacity((total_samples as usize).min(MAX_UI_KEYFRAMES));
+    // All-intra video: every sample is a keyframe; step across runs in O(1) per emitted tick.
+    let stride = total_samples.div_ceil(MAX_UI_KEYFRAMES as u64).max(1);
+    let mut out = Vec::with_capacity(total_samples.min(MAX_UI_KEYFRAMES as u64) as usize);
     let mut sample_idx = 0u64;
     let mut cur_dts = 0u64;
     for &(cnt, delta) in stts {
-        for _ in 0..cnt {
-            if sample_idx.is_multiple_of(stride as u64) {
-                out.push(time_at(cur_dts));
-            }
-            cur_dts += u64::from(delta);
-            sample_idx += 1;
+        if out.len() >= MAX_UI_KEYFRAMES {
+            break;
         }
+        let rem = sample_idx % stride;
+        let mut k = if rem == 0 { 0 } else { stride - rem };
+        while k < u64::from(cnt) && out.len() < MAX_UI_KEYFRAMES {
+            let dts = cur_dts.saturating_add(k.saturating_mul(u64::from(delta)));
+            let ctts_off =
+                ctts_offset_at(ctts_runs, sample_idx.saturating_add(k), &mut ctts_cursor);
+            out.push(time_at(dts, ctts_off));
+            k = k.saturating_add(stride);
+        }
+        cur_dts = cur_dts.saturating_add(u64::from(cnt).saturating_mul(u64::from(delta)));
+        sample_idx = sample_idx.saturating_add(u64::from(cnt));
     }
     cap_keyframes(out)
 }
@@ -688,7 +892,7 @@ fn read_ebml_header(file: &mut File, limit: u64) -> Result<(u32, u64, Option<u64
     if size_len > 8 {
         return Err(Error::UnsupportedFormat);
     }
-    let mask = 0xFFu8 >> size_len;
+    let mask = if size_len == 8 { 0 } else { 0xFFu8 >> size_len };
     let mut raw_val = u64::from(first[0] & mask);
     let mut all_ones = (first[0] & mask) == mask;
     if size_len > 1 {
@@ -724,7 +928,7 @@ fn iter_ebml_elements(data: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
         if size_len > 8 || pos + size_len > data.len() {
             return None;
         }
-        let mask = 0xFFu8 >> size_len;
+        let mask = if size_len == 8 { 0 } else { 0xFFu8 >> size_len };
         let mut size = u64::from(data[pos] & mask);
         for &b in &data[pos + 1..pos + size_len] {
             size = (size << 8) | u64::from(b);
@@ -763,7 +967,14 @@ fn parse_webm_info(data: &[u8]) -> (Option<u64>, Option<f64>) {
     for (id, body) in iter_ebml_elements(data) {
         match id {
             0x2AD7B1 => scale = Some(ebml_uint(body)),
-            0x4489 => duration = ebml_float(body),
+            0x4489 => {
+                if let Some(d) = ebml_float(body)
+                    && d.is_finite()
+                    && d >= 0.0
+                {
+                    duration = Some(d);
+                }
+            }
             _ => {}
         }
     }

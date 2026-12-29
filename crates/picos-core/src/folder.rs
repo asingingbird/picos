@@ -13,6 +13,16 @@ use crate::{ImageFormat, Result, VideoFormat, motion};
 /// listed twice. Files are matched by extension here; their contents are
 /// checked when they are opened.
 pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
+    list_images_with_filter(dir, |_| true)
+}
+
+/// Like [`list_images`], consulting `allow_sidecar` before probing any
+/// companion `.mov` file so callers can enforce access boundaries (e.g.
+/// `PathGrants`). Unallowed `.mov` files are neither read nor hidden.
+pub fn list_images_with_filter(
+    dir: &Path,
+    allow_sidecar: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>> {
     let candidates: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
@@ -24,16 +34,20 @@ pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
         .filter(|path| is_listed(path))
         .collect();
 
-    // Map lowercase stems to JPEG/HEIF stills for Live Photo `.mov` suppression.
-    let mut stills: HashMap<String, (PathBuf, ImageFormat)> = HashMap::new();
+    // Map lowercase stems to all matching JPEG/HEIF stills for deterministic Live Photo suppression.
+    let mut stills: HashMap<String, Vec<(PathBuf, ImageFormat)>> = HashMap::new();
     for path in &candidates {
         if let Some(fmt @ (ImageFormat::Jpeg | ImageFormat::Heif)) = ImageFormat::from_path(path)
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
             stills
                 .entry(stem.to_ascii_lowercase())
-                .or_insert_with(|| (path.clone(), fmt));
+                .or_default()
+                .push((path.clone(), fmt));
         }
+    }
+    for group in stills.values_mut() {
+        group.sort_by(|a, b| compare_names(&a.0, &b.0));
     }
 
     let mut images: Vec<PathBuf> = candidates
@@ -41,8 +55,11 @@ pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
         .filter(|path| {
             if ImageFormat::from_path(path) == Some(ImageFormat::Video(VideoFormat::Mov))
                 && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                && let Some((still_path, still_fmt)) = stills.get(&stem.to_ascii_lowercase())
-                && motion::is_paired_sidecar(path, still_path, *still_fmt)
+                && let Some(group) = stills.get(&stem.to_ascii_lowercase())
+                && allow_sidecar(path)
+                && group.iter().any(|(still_path, still_fmt)| {
+                    motion::is_paired_sidecar(path, still_path, *still_fmt)
+                })
             {
                 return false;
             }
@@ -56,11 +73,19 @@ pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
 /// The images in the folder containing `file`, and the position of `file`
 /// among them (`None` when `file` itself is not a listed image).
 pub fn siblings(file: &Path) -> Result<(Vec<PathBuf>, Option<usize>)> {
+    siblings_with_filter(file, |_| true)
+}
+
+/// Like [`siblings`], consulting `allow_sidecar` before probing companion `.mov` files.
+pub fn siblings_with_filter(
+    file: &Path,
+    allow_sidecar: impl Fn(&Path) -> bool,
+) -> Result<(Vec<PathBuf>, Option<usize>)> {
     let dir = match file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let images = list_images(dir)?;
+    let images = list_images_with_filter(dir, allow_sidecar)?;
     let index = images.iter().position(|path| {
         path == file || (file.file_name().is_some() && path.file_name() == file.file_name())
     });
@@ -197,6 +222,24 @@ mod tests {
             [
                 "clip.mp4",
                 "IMG_1001.jpg",
+                "IMG_2002.jpg",
+                "IMG_2002.MOV",
+                "movie.mov",
+                "web.webm"
+            ]
+        );
+
+        // Sidecar filter prevents hiding (and probing) disallowed `.MOV` files.
+        let filtered = list_images_with_filter(dir.path(), |p| {
+            p.file_name().and_then(|n| n.to_str()) != Some("IMG_1001.MOV")
+        })
+        .unwrap();
+        assert_eq!(
+            names(&filtered),
+            [
+                "clip.mp4",
+                "IMG_1001.jpg",
+                "IMG_1001.MOV",
                 "IMG_2002.jpg",
                 "IMG_2002.MOV",
                 "movie.mov",

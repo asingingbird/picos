@@ -113,6 +113,12 @@ impl MotionSource {
         buf.try_reserve_exact(capacity)
             .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "range too large"))?;
         file.take(len).read_to_end(&mut buf)?;
+        if buf.len() as u64 != len {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "motion video truncated while reading",
+            ));
+        }
         Ok(buf)
     }
 
@@ -139,13 +145,23 @@ impl MotionSource {
 /// Detects whether `path` (already probed as `format`) is an Android Motion
 /// Photo or an Apple Live Photo with a companion `.mov`.
 pub fn detect(path: &Path, format: ImageFormat) -> Option<MotionSource> {
+    detect_with_allow(path, format, |_| true)
+}
+
+/// Like [`detect`], consulting `allow_sidecar` before opening or probing any
+/// companion `.mov` file so callers can enforce access boundaries (e.g. `PathGrants`).
+pub fn detect_with_allow(
+    path: &Path,
+    format: ImageFormat,
+    allow_sidecar: impl Fn(&Path) -> bool,
+) -> Option<MotionSource> {
     if !matches!(format, ImageFormat::Jpeg | ImageFormat::Heif) {
         return None;
     }
     if let Some(embedded) = detect_embedded(path, format) {
         return Some(embedded);
     }
-    detect_sidecar(path, format)
+    detect_sidecar(path, format, allow_sidecar)
 }
 
 fn detect_embedded(path: &Path, format: ImageFormat) -> Option<MotionSource> {
@@ -164,7 +180,7 @@ fn detect_embedded(path: &Path, format: ImageFormat) -> Option<MotionSource> {
     if let Some(xmp) = xmp
         && let Some(parsed) = parse_motion_xmp(&xmp)
     {
-        for offset in candidate_offsets(file_size, parsed.length, parsed.padding) {
+        for offset in candidate_offsets(file_size, parsed.length, parsed.padding, parsed.trailing) {
             let length = parsed.length;
             if length > 8
                 && length <= MAX_MOTION_BYTES
@@ -198,16 +214,38 @@ fn detect_embedded(path: &Path, format: ImageFormat) -> Option<MotionSource> {
     None
 }
 
-fn candidate_offsets(file_size: u64, length: u64, padding: u64) -> impl Iterator<Item = u64> {
-    let primary = file_size.checked_sub(length);
-    let with_padding = (padding > 0)
+fn candidate_offsets(
+    file_size: u64,
+    length: u64,
+    padding: u64,
+    trailing: u64,
+) -> impl Iterator<Item = u64> {
+    let with_trailing = length
+        .checked_add(trailing)
+        .and_then(|total| file_size.checked_sub(total));
+    let with_padding_and_trailing = (padding > 0)
+        .then(|| {
+            length
+                .checked_add(padding)
+                .and_then(|t| t.checked_add(trailing))
+                .and_then(|total| file_size.checked_sub(total))
+        })
+        .flatten();
+    let legacy = (trailing > 0)
+        .then(|| file_size.checked_sub(length))
+        .flatten();
+    let legacy_pad = (trailing > 0 && padding > 0)
         .then(|| {
             length
                 .checked_add(padding)
                 .and_then(|total| file_size.checked_sub(total))
         })
         .flatten();
-    primary.into_iter().chain(with_padding)
+    with_trailing
+        .into_iter()
+        .chain(with_padding_and_trailing)
+        .chain(legacy)
+        .chain(legacy_pad)
 }
 
 fn has_ftyp_at(file: &mut File, offset: u64) -> bool {
@@ -347,6 +385,9 @@ fn find_heif_item_extent(meta_body: &[u8], target_id: u32) -> Option<(u64, u64)>
         (be_u32(iloc, 6)?, 10)
     };
     for _ in 0..item_count {
+        if pos >= iloc.len() {
+            return None;
+        }
         let item_id = if version < 2 {
             let id = u32::from(be_u16(iloc, pos)?);
             pos += 2;
@@ -368,6 +409,9 @@ fn find_heif_item_extent(meta_body: &[u8], target_id: u32) -> Option<(u64, u64)>
         let base_offset = read_be_sized(iloc, &mut pos, base_offset_size)?;
         let extent_count = be_u16(iloc, pos)?;
         pos += 2;
+        if offset_size == 0 && length_size == 0 && index_size == 0 && extent_count > 1 {
+            return None;
+        }
         for extent_idx in 0..extent_count {
             let _index = read_be_sized(iloc, &mut pos, index_size)?;
             let extent_offset = read_be_sized(iloc, &mut pos, offset_size)?;
@@ -401,6 +445,7 @@ fn read_be_sized(bytes: &[u8], pos: &mut usize, size: usize) -> Option<u64> {
 struct ParsedMotionXmp {
     length: u64,
     padding: u64,
+    trailing: u64,
     mime_type: &'static str,
 }
 
@@ -419,6 +464,7 @@ fn parse_motion_xmp(xmp: &str) -> Option<ParsedMotionXmp> {
         return Some(ParsedMotionXmp {
             length,
             padding: 0,
+            trailing: 0,
             mime_type: "video/mp4",
         });
     }
@@ -428,41 +474,74 @@ fn parse_motion_xmp(xmp: &str) -> Option<ParsedMotionXmp> {
 
 fn parse_container_video_item(xmp: &str) -> Option<ParsedMotionXmp> {
     // Motion Photo 1.0 lists items inside `<rdf:li ...>...</rdf:li>` or self-closing
-    // `<Container:Item .../>` blocks. Inspect each `<rdf:li` / `:Item` slice.
+    // `<rdf:li .../>` / `<Container:Item .../>` blocks. Collect every item so we
+    // also account for trailing items (e.g. Android 14+ Ultra HDR `GainMap`).
+    struct DirItem {
+        mime: String,
+        length: u64,
+        padding: u64,
+    }
+    let mut items: Vec<DirItem> = Vec::new();
     let mut rest = xmp;
     while let Some(idx) = find_next_item_start(rest) {
         let after = &rest[idx..];
-        let end = after
-            .find("</rdf:li>")
-            .map(|i| i + "</rdf:li>".len())
-            .or_else(|| after.find("/>").map(|i| i + 2))
-            .unwrap_or(after.len());
+        let end = if let Some(gt) = after.find('>') {
+            let is_self_closing = gt > 0 && after.as_bytes()[gt - 1] == b'/';
+            if is_self_closing {
+                gt + 1
+            } else {
+                after
+                    .find("</rdf:li>")
+                    .map(|i| i + "</rdf:li>".len())
+                    .or_else(|| {
+                        after
+                            .find("</Container:Item>")
+                            .map(|i| i + "</Container:Item>".len())
+                    })
+                    .or_else(|| after.find("/>").map(|i| i + 2))
+                    .unwrap_or(gt + 1)
+            }
+        } else {
+            after.len()
+        };
         let block = &after[..end];
         if let Some(mime) = xmp_field(block, "Mime") {
-            let mime_type = if mime.eq_ignore_ascii_case("video/mp4") {
-                Some("video/mp4")
-            } else if mime.eq_ignore_ascii_case("video/quicktime") {
-                Some("video/quicktime")
-            } else {
-                None
-            };
-            if let Some(mime_type) = mime_type
-                && let Some(length) = xmp_field(block, "Length").and_then(|v| v.parse::<u64>().ok())
-            {
-                let padding = xmp_field(block, "Padding")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(0);
-                return Some(ParsedMotionXmp {
-                    length,
-                    padding,
-                    mime_type,
-                });
-            }
+            let length = xmp_field(block, "Length")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            let padding = xmp_field(block, "Padding")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            items.push(DirItem {
+                mime: mime.to_owned(),
+                length,
+                padding,
+            });
         }
         let advance = end.max(1);
         rest = &after[advance..];
     }
-    None
+
+    let video_idx = items.iter().position(|item| {
+        item.length > 0
+            && (item.mime.eq_ignore_ascii_case("video/mp4")
+                || item.mime.eq_ignore_ascii_case("video/quicktime"))
+    })?;
+    let video = &items[video_idx];
+    let trailing = items[video_idx + 1..].iter().fold(0u64, |acc, item| {
+        acc.saturating_add(item.length).saturating_add(item.padding)
+    });
+    let mime_type = if video.mime.eq_ignore_ascii_case("video/quicktime") {
+        "video/quicktime"
+    } else {
+        "video/mp4"
+    };
+    Some(ParsedMotionXmp {
+        length: video.length,
+        padding: video.padding,
+        trailing,
+        mime_type,
+    })
 }
 
 fn find_next_item_start(text: &str) -> Option<usize> {
@@ -593,8 +672,15 @@ pub(crate) fn is_paired_sidecar(
 }
 
 /// Looks for a companion Apple Live Photo `.MOV` / `.mov` next to `still_path`.
-fn detect_sidecar(still_path: &Path, format: ImageFormat) -> Option<MotionSource> {
+fn detect_sidecar(
+    still_path: &Path,
+    format: ImageFormat,
+    allow_sidecar: impl Fn(&Path) -> bool,
+) -> Option<MotionSource> {
     let candidate = find_sidecar_mov(still_path)?;
+    if !allow_sidecar(&candidate) {
+        return None;
+    }
     check_sidecar_pair(&candidate, still_path, format)
 }
 
@@ -648,14 +734,40 @@ fn check_sidecar_pair(
 }
 
 fn find_sidecar_mov(still_path: &Path) -> Option<PathBuf> {
-    still_path.file_stem()?;
-    for ext in ["MOV", "mov"] {
-        let candidate = still_path.with_extension(ext);
-        if candidate != still_path && fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
-            return Some(candidate);
+    let stem = still_path.file_stem()?.to_str()?;
+    let stem_lower = stem.to_ascii_lowercase();
+    let dir = match still_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut exact_match: Option<PathBuf> = None;
+    let mut folded_match: Option<PathBuf> = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path == still_path {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("mov") {
+            continue;
+        }
+        let Some(cand_stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        if cand_stem == stem {
+            exact_match = Some(path);
+            break;
+        }
+        if folded_match.is_none() && cand_stem.to_ascii_lowercase() == stem_lower {
+            folded_match = Some(path);
         }
     }
-    None
+    exact_match.or(folded_match)
 }
 
 fn is_quicktime_or_mp4(file: &mut File) -> bool {
@@ -825,11 +937,8 @@ fn read_apple_content_id(path: &Path, format: ImageFormat) -> Option<String> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let exif = match format {
-        ImageFormat::Jpeg => exif::Reader::new().read_from_container(&mut reader).ok()?,
-        ImageFormat::Heif => {
-            let head = crate::heif::read_head(&mut reader).ok()?;
-            let mut cursor = io::Cursor::new(head);
-            exif::Reader::new().read_from_container(&mut cursor).ok()?
+        ImageFormat::Jpeg | ImageFormat::Heif => {
+            exif::Reader::new().read_from_container(&mut reader).ok()?
         }
         _ => return None,
     };
@@ -1143,5 +1252,53 @@ mod tests {
                 mime_type: "video/mp4",
             }
         );
+    }
+
+    #[test]
+    fn parses_self_closing_rdf_li_and_trailing_gainmap_in_motion_xmp() {
+        let xmp = r#"
+          <x:xmpmeta>
+            <rdf:RDF>
+              <rdf:Description GCamera:MotionPhoto="1">
+                <Container:Directory>
+                  <rdf:Seq>
+                    <rdf:li Item:Mime="image/jpeg" Item:Semantic="Primary"/>
+                    <rdf:li Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="5000" Item:Padding="16"/>
+                    <rdf:li Item:Mime="image/jpeg" Item:Semantic="GainMap" Item:Length="1200"/>
+                  </rdf:Seq>
+                </Container:Directory>
+                <dc:subject><rdf:Bag><rdf:li>tag</rdf:li></rdf:Bag></dc:subject>
+              </rdf:Description>
+            </rdf:RDF>
+          </x:xmpmeta>
+        "#;
+        assert_eq!(
+            parse_motion_xmp(xmp),
+            Some(ParsedMotionXmp {
+                length: 5000,
+                padding: 16,
+                trailing: 1200,
+                mime_type: "video/mp4",
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_zero_width_iloc_extent_bomb() {
+        // iloc v2, offset_size=0, length_size=0, base_offset_size=0, index_size=0,
+        // item_count=1, item_id=1, construction_method=0, data_ref_index=0, extent_count=65535
+        let mut iloc = vec![2, 0, 0, 0, 0, 0];
+        iloc.extend_from_slice(&1u32.to_be_bytes());
+        iloc.extend_from_slice(&1u32.to_be_bytes());
+        iloc.extend_from_slice(&0u16.to_be_bytes());
+        iloc.extend_from_slice(&0u16.to_be_bytes());
+        iloc.extend_from_slice(&u16::MAX.to_be_bytes());
+
+        let mut meta = Vec::new();
+        meta.extend_from_slice(&((8 + iloc.len()) as u32).to_be_bytes());
+        meta.extend_from_slice(b"iloc");
+        meta.extend_from_slice(&iloc);
+
+        assert_eq!(find_heif_item_extent(&meta, 1), None);
     }
 }

@@ -67,6 +67,15 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
 /// Photo video source so the caller can stream or extract it without probing
 /// the file again.
 pub fn probe_file_with_motion(path: &Path) -> Result<(ImageInfo, Option<MotionSource>)> {
+    probe_file_with_motion_filter(path, |_| true)
+}
+
+/// Like [`probe_file_with_motion`], consulting `allow_sidecar` before opening
+/// or probing any companion `.mov` file.
+pub fn probe_file_with_motion_filter(
+    path: &Path,
+    allow_sidecar: impl Fn(&Path) -> bool,
+) -> Result<(ImageInfo, Option<MotionSource>)> {
     let file = File::open(path)?;
     let file_size = file.metadata()?.len();
     let mut reader = BufReader::new(file);
@@ -133,7 +142,7 @@ pub fn probe_file_with_motion(path: &Path) -> Result<(ImageInfo, Option<MotionSo
     } else {
         (stored_width, stored_height)
     };
-    let motion_source = motion::detect(path, format);
+    let motion_source = motion::detect_with_allow(path, format, allow_sidecar);
 
     Ok((
         ImageInfo {

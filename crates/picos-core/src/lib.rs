@@ -38,6 +38,6 @@ pub use format::{ImageFormat, RawFormat, VideoFormat};
 pub use motion::{MotionKind, MotionSource};
 /// What the user can install to open HEIC files (DESIGN.md §6.1).
 pub use picos_oscodec::Hint as CodecHint;
-pub use probe::{ImageInfo, probe_file, probe_file_with_motion};
+pub use probe::{ImageInfo, probe_file, probe_file_with_motion, probe_file_with_motion_filter};
 pub use video::{VideoInfo, VideoProbe, probe_video};
 pub use video_edit::{VideoEditPlan, VideoEditResult, apply_video_edit};

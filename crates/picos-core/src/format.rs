@@ -414,24 +414,66 @@ fn is_webm(header: &[u8]) -> bool {
     if !header.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return false;
     }
-    let limit = header.len().min(64);
-    let slice = &header[4..limit];
-    for idx in 0..slice.len().saturating_sub(2) {
-        if slice[idx] == 0x42 && slice[idx + 1] == 0x82 {
-            let size_byte = slice[idx + 2];
-            // Single-byte EBML VINT: high bit set, length in low 7 bits.
-            if size_byte & 0x80 != 0 {
-                let len = (size_byte & 0x7F) as usize;
-                let start = idx + 3;
-                if start + len <= slice.len() {
-                    let doc_type = &slice[start..start + len];
-                    return doc_type == b"webm";
-                }
-            }
+    let Some((ebml_size, after_size)) = read_ebml_vint_size(header, 4) else {
+        return false;
+    };
+    let end = ebml_size
+        .and_then(|s| after_size.checked_add(usize::try_from(s).ok()?))
+        .map_or(header.len(), |e| e.min(header.len()));
+    let mut pos = after_size;
+    while pos < end {
+        let Some((id, after_id)) = read_ebml_id(header, pos) else {
+            return false;
+        };
+        let Some((elem_size, body_start)) = read_ebml_vint_size(header, after_id) else {
+            return false;
+        };
+        let Some(size) = elem_size.and_then(|s| usize::try_from(s).ok()) else {
+            return false;
+        };
+        let Some(body_end) = body_start.checked_add(size) else {
+            return false;
+        };
+        if body_end > end {
             return false;
         }
+        if id == 0x4282 {
+            return &header[body_start..body_end] == b"webm";
+        }
+        pos = body_end;
     }
     false
+}
+
+fn read_ebml_id(data: &[u8], pos: usize) -> Option<(u32, usize)> {
+    let first = *data.get(pos)?;
+    let id_len = first.leading_zeros() as usize + 1;
+    if id_len > 4 || pos.checked_add(id_len)? > data.len() {
+        return None;
+    }
+    let mut id = 0u32;
+    for &b in &data[pos..pos + id_len] {
+        id = (id << 8) | u32::from(b);
+    }
+    Some((id, pos + id_len))
+}
+
+fn read_ebml_vint_size(data: &[u8], pos: usize) -> Option<(Option<u64>, usize)> {
+    let first = *data.get(pos)?;
+    let size_len = first.leading_zeros() as usize + 1;
+    if size_len > 8 || pos.checked_add(size_len)? > data.len() {
+        return None;
+    }
+    let mask = if size_len == 8 { 0 } else { 0xFFu8 >> size_len };
+    let mut raw = u64::from(first & mask);
+    let mut all_ones = (first & mask) == mask;
+    for &b in &data[pos + 1..pos + size_len] {
+        raw = (raw << 8) | u64::from(b);
+        if b != 0xFF {
+            all_ones = false;
+        }
+    }
+    Some((if all_ones { None } else { Some(raw) }, pos + size_len))
 }
 
 /// Every file extension picos can open, lowercase.
@@ -663,6 +705,19 @@ mod tests {
             b't', b'r', b'o', b's', b'k', b'a',
         ];
         assert_eq!(ImageFormat::detect(&mkv), None);
+
+        // WebM with Void padding before DocType and multi-byte VINT size.
+        let webm_padded = [
+            0x1A, 0x45, 0xDF, 0xA3, 0x40, 0x11, // EBML header size 17 (2-byte VINT)
+            0xEC, 0x83, 0x00, 0x00, 0x00, // Void element (5 bytes)
+            0x42, 0x86, 0x81, 0x01, // EBMLVersion (4 bytes)
+            0x42, 0x82, 0x40, 0x04, b'w', b'e', b'b',
+            b'm', // DocType (8 bytes, 2-byte VINT size)
+        ];
+        assert_eq!(
+            ImageFormat::detect(&webm_padded),
+            Some(ImageFormat::Video(VideoFormat::Webm))
+        );
     }
 
     #[test]
