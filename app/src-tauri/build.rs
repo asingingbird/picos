@@ -32,6 +32,7 @@ const COMMANDS: &[&str] = &[
     "dialog_open_files",
     "dialog_open_folder",
     "dialog_save_file",
+    "dialog_open_photos",
     "bench_config",
     "bench_report",
     "start_capture",

@@ -25,10 +25,11 @@ pub fn platform_script() -> String {
     #[cfg(not(target_os = "macos"))]
     let reduce_motion = "";
     format!(
-        "window.__PICOS__ = {{ platform: {:?}, ai: {}, upscale: {}{reduce_motion} }};",
+        "window.__PICOS__ = {{ platform: {:?}, ai: {}, upscale: {}, photosPicker: {}{reduce_motion} }};",
         std::env::consts::OS,
         crate::ai::offered(),
-        crate::upscale::offered()
+        crate::upscale::offered(),
+        crate::photos::offered()
     )
 }
 

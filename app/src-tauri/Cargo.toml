@@ -59,6 +59,7 @@ muda.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+picos-oscodec.workspace = true
 tao.workspace = true
 tray-icon.workspace = true
 

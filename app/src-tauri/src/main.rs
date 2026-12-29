@@ -20,6 +20,7 @@ mod menu;
 mod motion;
 mod open;
 mod pdf;
+mod photos;
 mod pin;
 mod profile;
 mod protocol;
@@ -133,6 +134,7 @@ fn main() {
             grants::dialog_open_files,
             grants::dialog_open_folder,
             grants::dialog_save_file,
+            photos::dialog_open_photos,
             bench::bench_config,
             bench::bench_report,
             capture::start_capture,
@@ -201,6 +203,12 @@ fn main() {
             app.manage(thumbnails::Thumbnails::new(
                 profile.cache.join("thumbnails"),
             ));
+            let photos_staging = photos::PhotosStaging::new(profile.cache.join("photos-import"));
+            let cleanup_root = photos_staging.root().to_owned();
+            app.manage(photos_staging);
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = std::fs::remove_dir_all(cleanup_root);
+            });
             app.manage(capture::Captures::new(&profile));
             app.manage(pin::Pins::new(&profile));
             #[cfg(target_os = "macos")]

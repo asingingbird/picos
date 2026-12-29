@@ -299,7 +299,7 @@ pub struct DialogFilter {
     pub extensions: Vec<String>,
 }
 
-fn require_main<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), CommandError> {
+pub(crate) fn require_main<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), CommandError> {
     if window.label() == MAIN {
         Ok(())
     } else {
