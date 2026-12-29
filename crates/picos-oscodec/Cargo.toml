@@ -28,7 +28,7 @@ objc2-image-io.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading.workspace = true
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
+[build-dependencies]
 cc.workspace = true
 
 # Not the workspace's lints, which forbid `unsafe`: this crate exists to
