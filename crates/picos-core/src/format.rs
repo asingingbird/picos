@@ -25,6 +25,49 @@ pub enum ImageFormat {
     /// Serializes as the RAW format alone, e.g. `"cr3"`.
     #[serde(untagged)]
     Raw(RawFormat),
+    /// A video container played natively by the webview.
+    /// Serializes as the video format alone, e.g. `"mp4"`.
+    #[serde(untagged)]
+    Video(VideoFormat),
+}
+
+/// Video container formats picos can open and play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoFormat {
+    Mp4,
+    Mov,
+    Webm,
+}
+
+impl VideoFormat {
+    pub const ALL: [Self; 3] = [Self::Mp4, Self::Mov, Self::Webm];
+
+    /// The primary lowercase file extension of this format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Mov => "mov",
+            Self::Webm => "webm",
+        }
+    }
+
+    /// Lowercase file extensions for this format.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Mp4 => &["mp4", "m4v"],
+            Self::Mov => &["mov"],
+            Self::Webm => &["webm"],
+        }
+    }
+
+    pub fn mime_type(self) -> &'static str {
+        match self {
+            Self::Mp4 => "video/mp4",
+            Self::Mov => "video/quicktime",
+            Self::Webm => "video/webm",
+        }
+    }
 }
 
 /// Camera RAW formats, which picos shows through their embedded preview.
@@ -112,7 +155,7 @@ impl RawFormat {
 }
 
 impl ImageFormat {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Jpeg,
         Self::Png,
         Self::Gif,
@@ -133,7 +176,15 @@ impl ImageFormat {
         Self::Raw(RawFormat::Pef),
         Self::Raw(RawFormat::Srw),
         Self::Raw(RawFormat::Raf),
+        Self::Video(VideoFormat::Mp4),
+        Self::Video(VideoFormat::Mov),
+        Self::Video(VideoFormat::Webm),
     ];
+
+    /// Whether this format is a video container rather than a still image.
+    pub fn is_video(self) -> bool {
+        matches!(self, Self::Video(_))
+    }
 
     /// Lowercase file extensions for this format.
     pub fn extensions(self) -> &'static [&'static str] {
@@ -158,6 +209,7 @@ impl ImageFormat {
             Self::Raw(RawFormat::Pef) => &["pef"],
             Self::Raw(RawFormat::Srw) => &["srw"],
             Self::Raw(RawFormat::Raf) => &["raf"],
+            Self::Video(video) => video.extensions(),
         }
     }
 
@@ -216,12 +268,13 @@ impl ImageFormat {
             Self::Jxl => "image/jxl",
             Self::Heif => "image/heif",
             Self::Raw(raw) => raw.mime_type(),
+            Self::Video(video) => video.mime_type(),
         }
     }
 
     /// Whether every desktop webview picos runs in (WebView2, WKWebView,
     /// WebKitGTK) decodes this format in an `<img>` element. Other formats
-    /// are decoded in Rust before display.
+    /// are decoded in Rust before display (or played in `<video>` for video).
     pub fn webview_native(self) -> bool {
         matches!(
             self,
@@ -230,7 +283,7 @@ impl ImageFormat {
     }
 
     /// The `image` crate's name for this format; `None` for the formats
-    /// it does not decode (JPEG XL, HEIF, and RAW).
+    /// it does not decode (JPEG XL, HEIF, RAW, and video).
     pub(crate) fn to_image_format(self) -> Option<image::ImageFormat> {
         match self {
             Self::Jpeg => Some(image::ImageFormat::Jpeg),
@@ -241,7 +294,7 @@ impl ImageFormat {
             Self::Ico => Some(image::ImageFormat::Ico),
             Self::Tiff => Some(image::ImageFormat::Tiff),
             Self::Avif => Some(image::ImageFormat::Avif),
-            Self::Jxl | Self::Heif | Self::Raw(_) => None,
+            Self::Jxl | Self::Heif | Self::Raw(_) | Self::Video(_) => None,
         }
     }
 
@@ -274,6 +327,9 @@ fn detect_own(header: &[u8]) -> Option<ImageFormat> {
     }
     if is_heif(header) {
         return Some(ImageFormat::Heif);
+    }
+    if let Some(video) = detect_video(header) {
+        return Some(ImageFormat::Video(video));
     }
     if header.starts_with(b"FUJIFILMCCD-RAW ") {
         return Some(ImageFormat::Raw(RawFormat::Raf));
@@ -328,6 +384,54 @@ fn is_heif(header: &[u8]) -> bool {
         .0
         .iter()
         .any(|brand| HEVC_BRANDS.contains(&brand) || brand == b"avif")
+}
+
+/// MP4 container major brands (excluding AVIF, HEIF, and CR3 which are checked first).
+const MP4_BRANDS: [&[u8; 4]; 20] = [
+    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
+    b"M4VH", b"M4VP", b"mp71", b"dash", b"msdh", b"msix", b"3gp4", b"3gp5", b"3gp6", b"3g2a",
+];
+
+fn detect_video(header: &[u8]) -> Option<VideoFormat> {
+    if header.get(4..8) == Some(b"ftyp".as_slice())
+        && let Some(major) = header.get(8..12)
+    {
+        if major == b"qt  " {
+            return Some(VideoFormat::Mov);
+        }
+        if MP4_BRANDS.iter().any(|brand| brand.as_slice() == major) {
+            return Some(VideoFormat::Mp4);
+        }
+    }
+    if is_webm(header) {
+        return Some(VideoFormat::Webm);
+    }
+    None
+}
+
+/// Whether `header` is an EBML header whose DocType element (`0x4282`) is `"webm"`.
+fn is_webm(header: &[u8]) -> bool {
+    if !header.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return false;
+    }
+    let limit = header.len().min(64);
+    let slice = &header[4..limit];
+    for idx in 0..slice.len().saturating_sub(2) {
+        if slice[idx] == 0x42 && slice[idx + 1] == 0x82 {
+            let size_byte = slice[idx + 2];
+            // Single-byte EBML VINT: high bit set, length in low 7 bits.
+            if size_byte & 0x80 != 0 {
+                let len = (size_byte & 0x7F) as usize;
+                let start = idx + 3;
+                if start + len <= slice.len() {
+                    let doc_type = &slice[start..start + len];
+                    return doc_type == b"webm";
+                }
+            }
+            return false;
+        }
+    }
+    false
 }
 
 /// Every file extension picos can open, lowercase.
@@ -397,8 +501,11 @@ mod tests {
             detect(b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a\0\0\0\x14ftypjxl "),
             Some(ImageFormat::Jxl)
         );
-        // ISO base media that picos does not open: a QuickTime movie.
-        assert_eq!(detect(b"\0\0\0\x14ftypqt  \0\0\0\0qt  "), None);
+        // QuickTime movies and MP4 containers are detected as video.
+        assert_eq!(
+            detect(b"\0\0\0\x14ftypqt  \0\0\0\0qt  "),
+            Some(ImageFormat::Video(VideoFormat::Mov))
+        );
         assert_eq!(
             detect(b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom"),
             Some(ImageFormat::Raw(RawFormat::Cr3))
@@ -446,7 +553,10 @@ mod tests {
         // MP4 video, and a truncated box.
         assert_eq!(detect(b"\0\0\0\x18ftypmif1\0\0\0\0mif1miaf"), None);
         assert_eq!(detect(b"\0\0\0\x14ftypmif1\0\0\0\0mif1heic"), None);
-        assert_eq!(detect(b"\0\0\0\x18ftypisom\0\0\0\0isomheic"), None);
+        assert_eq!(
+            detect(b"\0\0\0\x18ftypisom\0\0\0\0isomheic"),
+            Some(ImageFormat::Video(VideoFormat::Mp4))
+        );
         assert_eq!(detect(b"\0\0\0\x18ftypmif1"), None);
         assert_eq!(ImageFormat::from_extension("HEIC"), heif);
         assert_eq!(ImageFormat::from_extension("heif"), heif);
@@ -484,11 +594,75 @@ mod tests {
             ImageFormat::Jxl,
             ImageFormat::Heif,
             ImageFormat::Raw(RawFormat::Cr3),
+            ImageFormat::Video(VideoFormat::Mp4),
+            ImageFormat::Video(VideoFormat::Mov),
+            ImageFormat::Video(VideoFormat::Webm),
         ]
         .iter()
         .map(|format| serde_json::to_string(format).unwrap())
         .collect();
-        assert_eq!(names, [r#""jxl""#, r#""heif""#, r#""cr3""#]);
+        assert_eq!(
+            names,
+            [
+                r#""jxl""#,
+                r#""heif""#,
+                r#""cr3""#,
+                r#""mp4""#,
+                r#""mov""#,
+                r#""webm""#
+            ]
+        );
+    }
+
+    #[test]
+    fn video_formats_are_detected_by_extension_and_magic() {
+        assert_eq!(
+            ImageFormat::from_extension("MP4"),
+            Some(ImageFormat::Video(VideoFormat::Mp4))
+        );
+        assert_eq!(
+            ImageFormat::from_extension("m4v"),
+            Some(ImageFormat::Video(VideoFormat::Mp4))
+        );
+        assert_eq!(
+            ImageFormat::from_extension("MOV"),
+            Some(ImageFormat::Video(VideoFormat::Mov))
+        );
+        assert_eq!(
+            ImageFormat::from_extension("webm"),
+            Some(ImageFormat::Video(VideoFormat::Webm))
+        );
+        assert!(ImageFormat::Video(VideoFormat::Mp4).is_video());
+        assert!(!ImageFormat::Video(VideoFormat::Mp4).webview_native());
+        assert!(!ImageFormat::Jpeg.is_video());
+
+        assert_eq!(
+            ImageFormat::detect(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"),
+            Some(ImageFormat::Video(VideoFormat::Mp4))
+        );
+        assert_eq!(
+            ImageFormat::detect(b"\0\0\0\x18ftypqt  \0\0\0\0qt  "),
+            Some(ImageFormat::Video(VideoFormat::Mov))
+        );
+        // AVIF must not be classified as MP4.
+        assert_eq!(
+            ImageFormat::detect(b"\0\0\0\x1cftypavif\0\0\0\0mif1avifmiaf"),
+            Some(ImageFormat::Avif)
+        );
+        // EBML WebM vs Matroska.
+        let webm = [
+            0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, b'w', b'e',
+            b'b', b'm',
+        ];
+        assert_eq!(
+            ImageFormat::detect(&webm),
+            Some(ImageFormat::Video(VideoFormat::Webm))
+        );
+        let mkv = [
+            0x1A, 0x45, 0xDF, 0xA3, 0xA3, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x88, b'm', b'a',
+            b't', b'r', b'o', b's', b'k', b'a',
+        ];
+        assert_eq!(ImageFormat::detect(&mkv), None);
     }
 
     #[test]

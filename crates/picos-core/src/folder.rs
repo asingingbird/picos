@@ -1,16 +1,19 @@
 //! Listing the images in a folder in the order a person expects.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::{ImageFormat, Result};
+use crate::{ImageFormat, Result, VideoFormat, motion};
 
-/// The image files directly inside `dir`, in natural order ("2.jpg" before
-/// "10.jpg"), ignoring case. Hidden files (names starting with `.`) and
-/// directories are skipped. Files are matched by extension here; their
-/// contents are checked when they are opened.
+/// The image and video files directly inside `dir`, in natural order
+/// ("2.jpg" before "10.jpg"), ignoring case. Hidden files (names starting
+/// with `.`) and directories are skipped. Live Photo companion `.mov` files
+/// paired with a same-stem JPEG/HEIF sibling are excluded so they are not
+/// listed twice. Files are matched by extension here; their contents are
+/// checked when they are opened.
 pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut images: Vec<PathBuf> = std::fs::read_dir(dir)?
+    let candidates: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             entry
@@ -19,6 +22,32 @@ pub fn list_images(dir: &Path) -> Result<Vec<PathBuf>> {
         })
         .map(|entry| entry.path())
         .filter(|path| is_listed(path))
+        .collect();
+
+    // Map lowercase stems to JPEG/HEIF stills for Live Photo `.mov` suppression.
+    let mut stills: HashMap<String, (PathBuf, ImageFormat)> = HashMap::new();
+    for path in &candidates {
+        if let Some(fmt @ (ImageFormat::Jpeg | ImageFormat::Heif)) = ImageFormat::from_path(path)
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            stills
+                .entry(stem.to_ascii_lowercase())
+                .or_insert_with(|| (path.clone(), fmt));
+        }
+    }
+
+    let mut images: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|path| {
+            if ImageFormat::from_path(path) == Some(ImageFormat::Video(VideoFormat::Mov))
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                && let Some((still_path, still_fmt)) = stills.get(&stem.to_ascii_lowercase())
+                && motion::is_paired_sidecar(path, still_path, *still_fmt)
+            {
+                return false;
+            }
+            true
+        })
         .collect();
     images.sort_by(|a, b| compare_names(a, b));
     Ok(images)
@@ -130,5 +159,49 @@ mod tests {
 
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(open_target(empty.path()).unwrap(), None);
+    }
+
+    #[test]
+    fn lists_standalone_videos_and_hides_live_photo_sidecars() {
+        fn make_mov(duration_secs: u32) -> Vec<u8> {
+            fn box_bytes(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+                let mut out = Vec::with_capacity(8 + body.len());
+                out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+                out.extend_from_slice(kind);
+                out.extend_from_slice(body);
+                out
+            }
+            let ftyp = box_bytes(b"ftyp", b"qt  \0\0\0\0qt  ");
+            let mut mvhd = vec![0u8; 96];
+            mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            mvhd[16..20].copy_from_slice(&(duration_secs * 1000).to_be_bytes());
+            let moov = box_bytes(b"moov", &box_bytes(b"mvhd", &mvhd));
+            [ftyp, moov].concat()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        // Standalone videos must be listed.
+        std::fs::write(dir.path().join("clip.mp4"), b"").unwrap();
+        std::fs::write(dir.path().join("movie.mov"), make_mov(3)).unwrap();
+        std::fs::write(dir.path().join("web.webm"), b"").unwrap();
+        // Live Photo pair: short .MOV should be hidden.
+        std::fs::write(dir.path().join("IMG_1001.jpg"), b"").unwrap();
+        std::fs::write(dir.path().join("IMG_1001.MOV"), make_mov(2)).unwrap();
+        // Unrelated long .MOV with same stem must stay listed.
+        std::fs::write(dir.path().join("IMG_2002.jpg"), b"").unwrap();
+        std::fs::write(dir.path().join("IMG_2002.MOV"), make_mov(60)).unwrap();
+
+        let listed = list_images(dir.path()).unwrap();
+        assert_eq!(
+            names(&listed),
+            [
+                "clip.mp4",
+                "IMG_1001.jpg",
+                "IMG_2002.jpg",
+                "IMG_2002.MOV",
+                "movie.mov",
+                "web.webm"
+            ]
+        );
     }
 }

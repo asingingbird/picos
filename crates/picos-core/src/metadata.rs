@@ -109,6 +109,17 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let mut reader = BufReader::new(file);
     let format =
         ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
+    if let ImageFormat::Video(video_fmt) = format {
+        let probed = crate::video::probe_video(path, video_fmt)?;
+        return Ok(Metadata {
+            modified_ms,
+            color_type: ColorType::Rgb,
+            bit_depth: 8,
+            color_profile: None,
+            frames: probed.info.frame_count.max(1),
+            exif: None,
+        });
+    }
 
     let frames = match format {
         ImageFormat::Gif => animation::gif_frame_count(&mut reader, u32::MAX)?.max(1),

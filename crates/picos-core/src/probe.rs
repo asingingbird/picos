@@ -6,10 +6,13 @@ use image::ImageDecoder;
 use image::metadata::Orientation;
 use serde::Serialize;
 
-use crate::{Error, ImageFormat, Result, animation, avif, heif, icc, jxl, raw};
+use crate::{
+    Error, ImageFormat, MotionKind, MotionSource, Result, VideoInfo, animation, avif, heif, icc,
+    jxl, motion, raw, video,
+};
 
-/// What picos knows about an image before decoding its pixels.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What picos knows about an image or video before decoding its pixels.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInfo {
     pub format: ImageFormat,
@@ -27,6 +30,12 @@ pub struct ImageInfo {
     /// The file embeds an ICC profile for its RGB pixels, which picos keeps
     /// in every copy it encodes (`render::Decoded::icc_profile`).
     pub icc_profile: bool,
+    /// Apple Live Photo (companion `.mov`) or Android Motion Photo (embedded MP4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionKind>,
+    /// Container metadata when `format` is a standalone video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoInfo>,
 }
 
 impl ImageInfo {
@@ -51,11 +60,35 @@ impl ImageInfo {
 /// file without decoding its pixels. A RAW file is described by the JPEG
 /// preview picos shows for it (`raw::find_preview`).
 pub fn probe_file(path: &Path) -> Result<ImageInfo> {
+    Ok(probe_file_with_motion(path)?.0)
+}
+
+/// Like [`probe_file`], and also returns the detected Live Photo or Motion
+/// Photo video source so the caller can stream or extract it without probing
+/// the file again.
+pub fn probe_file_with_motion(path: &Path) -> Result<(ImageInfo, Option<MotionSource>)> {
     let file = File::open(path)?;
     let file_size = file.metadata()?.len();
     let mut reader = BufReader::new(file);
     let format =
         ImageFormat::detect_named(reader.fill_buf()?, path).ok_or(Error::UnsupportedFormat)?;
+    if let ImageFormat::Video(video_fmt) = format {
+        let probed = video::probe_video(path, video_fmt)?;
+        return Ok((
+            ImageInfo {
+                format,
+                width: probed.width,
+                height: probed.height,
+                orientation: probed.orientation,
+                file_size,
+                animated: false,
+                icc_profile: false,
+                motion: None,
+                video: Some(probed.info),
+            },
+            None,
+        ));
+    }
     let animated = is_animated(format, &mut reader)?;
 
     let (orientation, (stored_width, stored_height), icc_profile) = match format {
@@ -100,16 +133,22 @@ pub fn probe_file(path: &Path) -> Result<ImageInfo> {
     } else {
         (stored_width, stored_height)
     };
+    let motion_source = motion::detect(path, format);
 
-    Ok(ImageInfo {
-        format,
-        width,
-        height,
-        orientation: orientation.to_exif(),
-        file_size,
-        animated,
-        icc_profile,
-    })
+    Ok((
+        ImageInfo {
+            format,
+            width,
+            height,
+            orientation: orientation.to_exif(),
+            file_size,
+            animated,
+            icc_profile,
+            motion: motion_source.as_ref().map(MotionSource::kind),
+            video: None,
+        },
+        motion_source,
+    ))
 }
 
 /// Whether the file `reader` starts with is animated. Leaves `reader` at
@@ -368,6 +407,8 @@ pub(crate) mod tests {
             file_size: 100,
             animated,
             icc_profile,
+            motion: None,
+            video: None,
         };
         let tagged_webp = info(ImageFormat::Webp, false, true);
         assert!(tagged_webp.webview_native_on(false));

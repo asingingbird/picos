@@ -87,6 +87,7 @@ pub fn decode_file(path: &Path) -> Result<Decoded> {
             return Ok(Decoded { image, icc_profile });
         }
         ImageFormat::Raw(raw) => return decode_preview(&mut reader, raw),
+        ImageFormat::Video(_) => return Err(Error::UnsupportedFormat),
         _ => {}
     }
     let (mut decoder, icc_profile) = open_decoder(reader, format)?;

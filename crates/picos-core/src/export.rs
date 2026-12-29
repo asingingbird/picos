@@ -63,7 +63,8 @@ impl ExportFormat {
             | ImageFormat::Avif
             | ImageFormat::Jxl
             | ImageFormat::Heif
-            | ImageFormat::Raw(_) => None,
+            | ImageFormat::Raw(_)
+            | ImageFormat::Video(_) => None,
         }
     }
 
@@ -124,6 +125,7 @@ pub fn read_embedded(path: &Path) -> Result<Embedded> {
             let exif = raw::exif(&mut reader, raw)?;
             return Ok(Embedded { exif, xmp: None });
         }
+        ImageFormat::Video(_) => return Err(Error::UnsupportedFormat),
         _ => {}
     }
     let image_format = format.to_image_format().ok_or(Error::UnsupportedFormat)?;
