@@ -20,6 +20,8 @@ use std::path::Path;
 mod imageio;
 #[cfg(target_os = "linux")]
 mod libheif;
+#[cfg(target_os = "macos")]
+pub mod photos_picker;
 #[cfg(windows)]
 mod wic;
 

@@ -4524,6 +4524,7 @@ dependencies = [
 name = "picos-oscodec"
 version = "1.0.0"
 dependencies = [
+ "cc",
  "libloading 0.9.1",
  "objc2-core-foundation",
  "objc2-core-graphics",

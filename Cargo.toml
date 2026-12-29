@@ -197,6 +197,9 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
   "objc2-core-graphics",
 ] }
 libloading = "0.9.1"
+# Compiles the macOS Photos picker Objective-C bridge in picos-oscodec
+# without hard-linking PhotosUI.framework (preserves macOS 11+ launch).
+cc = "1.13"
 # ONNX Runtime for OCR and AI upscale (DESIGN.md §6.8, §6.9). `load-dynamic`:
 # the library is downloaded with the first model and loaded from its path,
 # never linked into picos. Pinned exactly: `ort` is a release candidate.
