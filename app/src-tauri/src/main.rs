@@ -207,7 +207,7 @@ fn main() {
             let cleanup_root = photos_staging.root().to_owned();
             app.manage(photos_staging);
             tauri::async_runtime::spawn_blocking(move || {
-                let _ = std::fs::remove_dir_all(cleanup_root);
+                photos::cleanup_stale_root(&cleanup_root);
             });
             app.manage(capture::Captures::new(&profile));
             app.manage(pin::Pins::new(&profile));

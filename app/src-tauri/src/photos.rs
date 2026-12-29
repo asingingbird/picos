@@ -5,10 +5,14 @@
 //! file-based viewer, Live Photo pairing, video player, Compare, and Export
 //! flows work without requiring Photos Library TCC permissions.
 
+#[cfg(any(target_os = "macos", test))]
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
 use std::sync::Arc;
+#[cfg(any(target_os = "macos", test))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(any(target_os = "macos", test))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{Runtime, State, WebviewWindow};
@@ -33,7 +37,9 @@ pub fn offered() -> bool {
 /// Manages temporary staging directories for items imported from Photos.
 pub struct PhotosStaging {
     root: PathBuf,
+    #[cfg(any(target_os = "macos", test))]
     picking: Arc<AtomicBool>,
+    #[cfg(any(target_os = "macos", test))]
     seq: AtomicU64,
 }
 
@@ -41,7 +47,9 @@ impl PhotosStaging {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            #[cfg(any(target_os = "macos", test))]
             picking: Arc::new(AtomicBool::new(false)),
+            #[cfg(any(target_os = "macos", test))]
             seq: AtomicU64::new(0),
         }
     }
@@ -51,23 +59,28 @@ impl PhotosStaging {
     }
 
     /// Removes leftover staged imports from previous sessions.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn cleanup_stale(&self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        cleanup_stale_root(&self.root);
     }
 
-    /// Creates a unique session directory for one Photos picker invocation.
+    /// Creates a unique session directory for one Photos picker invocation,
+    /// prefixed with the current PID so startup cleanup never deletes an
+    /// active import.
+    #[cfg(any(target_os = "macos", test))]
     pub fn new_session_dir(&self) -> io::Result<PathBuf> {
+        let pid = std::process::id();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let dir = self.root.join(format!("{now_ms}-{seq}"));
+        let dir = self.root.join(format!("{pid}-{now_ms}-{seq}"));
         std::fs::create_dir_all(&dir)?;
         Ok(dir)
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn try_begin(&self) -> Option<PickGuard> {
         self.picking
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -76,8 +89,34 @@ impl PhotosStaging {
     }
 }
 
+/// Removes leftover staged imports under `root` from previous processes,
+/// leaving any directories belonging to the current process intact.
+pub fn cleanup_stale_root(root: &Path) {
+    cleanup_stale_in(root, &format!("{}-", std::process::id()));
+}
+
+fn cleanup_stale_in(root: &Path, keep_prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(keep_prefix) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
 struct PickGuard(Arc<AtomicBool>);
 
+#[cfg(any(target_os = "macos", test))]
 impl Drop for PickGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -155,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn session_dirs_are_unique_and_cleaned_up() {
+    fn session_dirs_are_unique_and_stale_cleanup_preserves_current_pid() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("photos-import");
         let staging = PhotosStaging::new(root.clone());
@@ -167,9 +206,26 @@ mod tests {
         assert!(second.is_dir());
         assert!(first.starts_with(&root));
         assert!(second.starts_with(&root));
+        let pid_prefix = format!("{}-", std::process::id());
+        assert!(
+            first
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&pid_prefix)
+        );
+
+        let stale_dir = root.join("99999999-12345-0");
+        let stale_file = root.join("leftover.tmp");
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        std::fs::write(&stale_file, b"old").unwrap();
 
         staging.cleanup_stale();
-        assert!(!root.exists());
+        assert!(!stale_dir.exists());
+        assert!(!stale_file.exists());
+        assert!(root.is_dir());
+        assert!(first.is_dir());
+        assert!(second.is_dir());
     }
 
     #[test]
