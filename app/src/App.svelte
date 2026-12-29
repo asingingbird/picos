@@ -158,6 +158,8 @@
   /** The AI upscale sheet (DESIGN.md §6.8). */
   let upscaling = $state(false);
   let confirmingSave = $state(false);
+  let confirmingDiscardVideo = $state(false);
+  let savingVideo = $state(false);
   /** Save asks before replacing the file until the user says not to, for this run of picos. */
   let askBeforeSave = true;
   let dontAskAgain = $state(false);
@@ -207,14 +209,28 @@
 
   const slideshow = new Slideshow({
     seconds: () => settings.value.slideshowSeconds,
-    advance: () => (viewer.hasNext ? viewer.go(1) : viewer.goTo(0)),
+    advance: async () => {
+      const entries = viewer.entries;
+      if (entries.length === 0) return;
+      const start = viewer.index < 0 ? 0 : viewer.index;
+      for (let step = 1; step <= entries.length; step++) {
+        const nextIdx = (start + step) % entries.length;
+        if (!entries[nextIdx]?.video) {
+          await viewer.goTo(nextIdx);
+          return;
+        }
+      }
+      await stopSlideshow();
+    },
   });
 
   const overrides = $derived(settings.value.shortcuts);
 
   /** The tray icon (DESIGN.md §5.3) while the Settings switch is on, its menu in the language picos shows. */
   const tray = $derived(
-    settings.loaded && settings.value.trayIcon ? trayLabels(viewer.current !== null && !viewer.error) : null,
+    settings.loaded && settings.value.trayIcon
+      ? trayLabels(viewer.current !== null && !viewer.error && !viewer.current.info.video)
+      : null,
   );
   $effect(() => setTray(tray));
 
@@ -316,7 +332,7 @@
       case 'last':
         return edit === null && videoEdit === null && viewer.entries.length > 1;
       case 'slideshow':
-        return edit === null && videoEdit === null && !isVideo && viewer.entries.length > 1;
+        return slideshow.playing || (edit === null && videoEdit === null && !isVideo && stillEntries.length > 1);
       case 'removeMetadata':
         return edit === null && !isVideo && image !== null;
       case 'trash':
@@ -414,16 +430,16 @@
       case 'actualSize':
         return (comparing ? compareView : viewerView)?.actualSize();
       case 'rotateRight':
-        if (videoEdit) return videoEdit.turn(1);
+        if (videoEdit) return videoEdit.editable ? videoEdit.turn(1) : undefined;
         return viewerView?.turn(1);
       case 'rotateLeft':
-        if (videoEdit) return videoEdit.turn(-1);
+        if (videoEdit) return videoEdit.editable ? videoEdit.turn(-1) : undefined;
         return viewerView?.turn(-1);
       case 'flipHorizontal':
-        if (videoEdit) return videoEdit.flip('horizontal');
+        if (videoEdit) return videoEdit.editable ? videoEdit.flip('horizontal') : undefined;
         return viewerView?.flip('horizontal');
       case 'flipVertical':
-        if (videoEdit) return videoEdit.flip('vertical');
+        if (videoEdit) return videoEdit.editable ? videoEdit.flip('vertical') : undefined;
         return viewerView?.flip('vertical');
       case 'fullscreen':
         return void setFullscreen(!fullscreen);
@@ -457,7 +473,7 @@
       case 'checkUpdates':
         return void checkNow();
       case 'edit':
-        if (isVideo) return void (videoEdit ? finishVideoEditing() : startVideoEditing());
+        if (isVideo) return void (videoEdit ? requestFinishVideoEditing() : startVideoEditing());
         return void (edit ? finishEditing() : startEditing());
       case 'undo':
         if (videoEdit) return videoEdit.undo();
@@ -481,6 +497,7 @@
         return;
       case 'exportVideoFrame':
         if (isVideo) {
+          viewerView?.pauseVideo();
           videoExportMode = 'frame';
           videoExporting = true;
         }
@@ -559,6 +576,14 @@
       hasAudio: current.info.video.hasAudio,
       editable: current.info.video.editable,
     });
+  }
+
+  function requestFinishVideoEditing(): void {
+    if (videoEdit?.changed) {
+      confirmingDiscardVideo = true;
+      return;
+    }
+    finishVideoEditing();
   }
 
   function finishVideoEditing(): void {
@@ -817,7 +842,7 @@
   const actionItems = $derived<PaletteItem[]>(
     ACTIONS.map((action) => ({
       id: action.id,
-      label: t(action.label),
+      label: action.id === 'playLivePhoto' && isVideo ? t('video.playPause') : t(action.label),
       group: t(`action.group.${action.group}`),
       shortcut: shortcutLabel(action.id, overrides),
       disabled: !available(action.id),
@@ -977,6 +1002,7 @@
 
   /** Reads the codes in the image as it shows, edits included. */
   async function scanImage(): Promise<void> {
+    if (isVideo) return;
     const shown = edit?.image ?? image;
     if (!shown) return;
     try {
@@ -1163,7 +1189,7 @@
     const sep = target.path.includes('\\') && !target.path.includes('/') ? '\\' : '/';
     const baseDir = folder ? folder.replace(/[\\/]+$/, '') + sep : '';
     const path = await api.dialogSaveFile({
-      defaultPath: `${baseDir}${stem}.${ext}`,
+      defaultPath: `${baseDir}${stem}-live.${ext}`,
       filters: [{ name: t('dialog.videoFiles'), extensions: [ext] }],
     });
     if (!path) return;
@@ -1171,6 +1197,7 @@
     try {
       await api.exportMotionVideo(target.id, path);
       showToast(t('toast.exported', { name: fileName(path) }));
+      void viewer.refreshFolder();
     } catch (error) {
       showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'));
     }
@@ -1196,9 +1223,12 @@
 
   /** Writes lossless container edits over the original video file and reloads it. */
   async function saveVideoEdits(): Promise<void> {
+    if (savingVideo) return;
     const doc = videoEdit;
     const file = viewer.current;
     if (!doc || !file) return;
+    savingVideo = true;
+    viewerView?.pauseVideo();
     try {
       await api.saveVideo(file.id, doc.toPlan());
     } catch (error) {
@@ -1211,10 +1241,16 @@
             : 'video.saveFailed';
       showToast(t(message));
       return;
+    } finally {
+      savingVideo = false;
     }
-    finishVideoEditing();
-    showToast(t('video.saved', { name: file.name }));
-    await viewer.openFile(file.path);
+    if (viewer.current?.id === file.id) {
+      finishVideoEditing();
+      showToast(t('video.saved', { name: file.name }));
+      await viewer.openFile(file.path);
+    } else {
+      showToast(t('video.saved', { name: file.name }));
+    }
   }
 
   /** Writes the edits into the file, then shows the file as it now is. */
@@ -1288,7 +1324,8 @@
       downloadingOcr ||
       showingAbout ||
       showingUpdate ||
-      confirmingSave,
+      confirmingSave ||
+      confirmingDiscardVideo,
   );
 
   function onkeydown(event: KeyboardEvent): void {
@@ -1367,7 +1404,7 @@
     }
     if (event.key === 'Escape' && videoEdit) {
       event.preventDefault();
-      finishVideoEditing();
+      requestFinishVideoEditing();
       return;
     }
     if (isVideo && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1396,6 +1433,15 @@
     const chord = chordFromEvent(event);
     const id = chord ? actionFor(chord, overrides) : null;
     if (!id || !available(id)) return;
+    // Let focused buttons, switches, and checkboxes handle Space natively.
+    if (
+      id === 'playLivePhoto' &&
+      event.key === ' ' &&
+      event.target instanceof Element &&
+      event.target.closest('button, [role="switch"], [role="checkbox"], [role="menuitem"], a[href]')
+    ) {
+      return;
+    }
     // Selected text (the info panel's values) copies as text.
     if (id === 'copyImage' && !(window.getSelection()?.isCollapsed ?? true)) return;
     event.preventDefault();
@@ -1626,7 +1672,7 @@
                 : null) ??
               edit?.image ??
               null}
-            onturn={edit ? () => run('rotateRight') : videoEdit ? () => videoEdit?.turn(1) : undefined}
+            onturn={edit ? () => run('rotateRight') : videoEdit?.editable ? () => videoEdit?.turn(1) : undefined}
             turnable={!tool}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
@@ -1637,7 +1683,9 @@
             watermark={tool?.kind === 'watermark' ? tool.watermark : null}
             onmotionerror={() => showToast(t('motion.playbackFailed'))}
             {videoEdit}
+            paused={comparing !== null}
             oncaptureframe={() => {
+              viewerView?.pauseVideo();
               videoExportMode = 'frame';
               videoExporting = true;
             }}
@@ -1663,7 +1711,7 @@
               bind:this={compareView}
               base={comparing.base}
               other={comparing.other}
-              entries={viewer.entries}
+              entries={stillEntries}
               onpairchange={([base, other]) => (comparing = { base, other })}
               ondone={() => (comparing = null)}
             />
@@ -1692,7 +1740,7 @@
               videoExporting = true;
             }}
             onsave={askToSave}
-            ondone={finishVideoEditing}
+            ondone={requestFinishVideoEditing}
           />
         {:else if showInspector}
           <Inspector {image} />
@@ -1740,7 +1788,7 @@
   {/if}
   <QrScanChooser
     bind:open={showingScanChooser}
-    hasImage={(edit?.image ?? image) !== null}
+    hasImage={!isVideo && (edit?.image ?? image) !== null}
     onimage={() => void scanImage()}
     onscreen={() => void startCapture('scanQr')}
     onclipboard={() => void scanClipboard()}
@@ -1862,7 +1910,7 @@
   {#if creatingQr}
     <QrCreateSheet
       bind:open={creatingQr}
-      imageId={(edit?.image ?? image)?.id ?? null}
+      imageId={isVideo ? null : ((edit?.image ?? image)?.id ?? null)}
       onexported={() => void viewer.refreshFolder()}
     />
   {/if}
@@ -1901,9 +1949,18 @@
     <UpdateSheet
       bind:open={showingUpdate}
       update={installingUpdate}
-      unsaved={edit !== null && edit.ops.length > 0}
+      unsaved={(edit !== null && edit.ops.length > 0) || Boolean(videoEdit?.changed)}
     />
   {/if}
+  <ConfirmDialog
+    bind:open={confirmingDiscardVideo}
+    title={t('video.discardTitle')}
+    description={t('video.discardBody')}
+    confirmLabel={t('video.discardConfirm')}
+    cancelLabel={t('trash.cancel')}
+    destructive
+    onconfirm={finishVideoEditing}
+  />
   {#if viewer.current}
     <ConfirmDialog
       bind:open={confirmingSave}

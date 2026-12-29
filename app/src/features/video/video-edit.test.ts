@@ -119,4 +119,47 @@ describe('VideoEditDocument', () => {
     expect(doc.muteAudio).toBe(false);
     expect(doc.changed).toBe(false);
   });
+
+  it('coalesces trim handle drags into a single undo step', () => {
+    const doc = new VideoEditDocument({
+      duration: 10,
+      keyframes: [0, 4, 8],
+      hasAudio: true,
+      editable: true,
+    });
+    doc.beginTrimDrag();
+    doc.previewIn(1);
+    doc.previewIn(2);
+    doc.previewIn(3.5);
+    doc.commitTrimDrag();
+    expect(doc.trimStart).toBeCloseTo(3.5);
+    expect(doc.canUndo).toBe(true);
+    doc.undo();
+    expect(doc.trimStart).toBe(0);
+    expect(doc.canUndo).toBe(false);
+  });
+
+  it('ignores all edit mutations when editable is false', () => {
+    const doc = new VideoEditDocument({
+      duration: 10,
+      keyframes: [],
+      hasAudio: true,
+      editable: false,
+    });
+    doc.setIn(2);
+    doc.setOut(6);
+    doc.setTrim(1, 5);
+    doc.turn(1);
+    doc.flip('horizontal');
+    doc.setMuteAudio(true);
+    doc.beginTrimDrag();
+    doc.previewIn(3);
+    doc.commitTrimDrag();
+    expect(doc.changed).toBe(false);
+    expect(doc.canUndo).toBe(false);
+    expect(doc.trimStart).toBe(0);
+    expect(doc.trimEnd).toBe(10);
+    expect(doc.orientation).toEqual({ turns: 0, mirrored: false });
+    expect(doc.muteAudio).toBe(false);
+  });
 });

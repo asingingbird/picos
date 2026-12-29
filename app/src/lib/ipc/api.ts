@@ -450,9 +450,8 @@ export const api = {
   clearRecent: () => invoke<void>('clear_recent'),
   /** Puts the decoded image on the clipboard; Rust reads the file itself. */
   copyImage: (id: number) => invoke<void>('copy_image', { id }),
-  /** Puts a captured PNG video frame on the clipboard. */
-  copyVideoFrame: (bytes: Uint8Array) =>
-    invoke<void>('copy_video_frame', { bytes: Array.from(bytes) }),
+  /** Puts a captured PNG video frame on the clipboard via raw binary IPC. */
+  copyVideoFrame: (bytes: Uint8Array) => invoke<void>('copy_video_frame', bytes),
   copyPath: (id: number) => invoke<void>('copy_path', { id }),
   revealInFolder: (id: number) => invoke<void>('reveal_in_folder', { id }),
   /** Moves the file to the OS trash (Recycle Bin on Windows). */
@@ -537,9 +536,11 @@ export const api = {
   /** Applies lossless container edits to video `id` and replaces the original file. */
   saveVideo: (id: number, plan: VideoEditPlan) =>
     invoke<VideoEditResult>('save_video', { id, plan }),
-  /** Writes a captured PNG or JPEG video frame to `path`. */
+  /** Writes a captured PNG or JPEG video frame to `path` via raw binary IPC. */
   saveVideoFrame: (path: string, bytes: Uint8Array) =>
-    invoke<void>('save_video_frame', { path, bytes: Array.from(bytes) }),
+    invoke<void>('save_video_frame', bytes, {
+      headers: { 'x-picos-path': encodeURIComponent(path) },
+    }),
   /**
    * Captures every monitor, picos included, and covers each with an overlay window (DESIGN.md §6.5), to save a
    * screenshot, scan for codes, or pick a color.

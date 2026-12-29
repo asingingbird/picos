@@ -108,6 +108,8 @@
     oncaptureframe?: () => void;
     /** Called when a standalone video fails to load or play. */
     onvideoerror?: () => void;
+    /** Suspends Live Photo / video playback while overlays like Compare are open. */
+    paused?: boolean;
   }
 
   let {
@@ -131,6 +133,7 @@
     videoEdit = null,
     oncaptureframe,
     onvideoerror,
+    paused = false,
   }: Props = $props();
 
   /** The image to show. */
@@ -201,13 +204,14 @@
   let videoMuted = $state(false);
   let videoVolume = $state(1);
   let videoDims = $state<Size | null>(null);
+  let videoScrubbing = $state(false);
   let videoRaf = 0;
 
   const isVideo = $derived(Boolean(shown?.image.info.video));
   const videoInfo = $derived(shown?.image.info.video ?? null);
 
   const motionKind = $derived(
-    shown && !isVideo && edited === null && !picking && !watermark && !text
+    shown && !isVideo && !paused && edited === null && !picking && !watermark && !text
       ? (shown.image.info.motion ?? null)
       : null,
   );
@@ -320,10 +324,11 @@
     releaseTiles();
   });
 
-  // Keep standalone video orientation synced with the active lossless edit session.
+  // Keep standalone video orientation synced with the active lossless edit session,
+  // resetting back to UPRIGHT when exiting edit mode or switching to a non-editable video.
   $effect(() => {
-    if (!isVideo || !videoEdit) return;
-    const next = videoEdit.orientation;
+    if (!isVideo) return;
+    const next = videoEdit?.editable ? videoEdit.orientation : UPRIGHT;
     untrack(() => {
       if (next.turns !== orientation.turns || next.mirrored !== orientation.mirrored) {
         reorient({ turns: next.turns, mirrored: next.mirrored });
@@ -334,7 +339,7 @@
   // Reflect audio stripping immediately during edit preview.
   $effect(() => {
     if (!standaloneVideoEl || !isVideo) return;
-    standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+    standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.editable && videoEdit.muteAudio);
   });
 
   // Smooth playhead updates and edit-trim loop clamping while playing.
@@ -348,7 +353,7 @@
       const el = standaloneVideoEl;
       if (!el || !videoPlaying) return;
       videoTime = el.currentTime;
-      if (videoEdit && el.currentTime >= videoEdit.trimEnd - 0.005) {
+      if (videoEdit?.editable && !el.seeking && !videoScrubbing && el.currentTime >= videoEdit.trimEnd - 0.005) {
         if (videoLoop) {
           el.currentTime = videoEdit.trimStart;
           videoTime = videoEdit.trimStart;
@@ -450,6 +455,7 @@
       return;
     }
 
+    standaloneVideoEl?.pause();
     videoDims = null;
     videoPlaying = false;
     const url = displayUrl(image.id, viewport.width * dpr, viewport.height * dpr);
@@ -532,8 +538,10 @@
   // Stop Live/Motion Photo playback when switching images or entering tools/overlays.
   $effect(() => {
     const active = motionKind !== null;
-    const _id = shown?.image.id;
-    void _id;
+    const _targetId = target?.id;
+    const _paused = paused;
+    void _targetId;
+    void _paused;
     if (!active) untrack(stopMotion);
     else untrack(stopMotion);
   });
@@ -919,27 +927,33 @@
   }
 
   export function toggleVideoMute(): void {
+    if (videoEdit?.editable && videoEdit.muteAudio) return;
     videoMuted = !videoMuted;
     if (standaloneVideoEl) {
-      standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+      standaloneVideoEl.muted = videoMuted;
     }
     revealHud();
   }
 
   export function setVideoVolume(vol: number): void {
+    if (videoEdit?.editable && videoEdit.muteAudio) return;
     const clamped = Math.max(0, Math.min(1, vol));
     videoVolume = clamped;
     if (clamped > 0 && videoMuted) videoMuted = false;
     if (standaloneVideoEl) {
       standaloneVideoEl.volume = clamped;
-      standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+      standaloneVideoEl.muted = videoMuted;
     }
     revealHud();
   }
 
+  export function pauseVideo(): void {
+    standaloneVideoEl?.pause();
+  }
+
   export function toggleVideoLoop(): void {
     videoLoop = !videoLoop;
-    if (standaloneVideoEl) standaloneVideoEl.loop = videoLoop && !videoEdit;
+    if (standaloneVideoEl) standaloneVideoEl.loop = videoLoop && !videoEdit?.editable;
     revealHud();
   }
 
@@ -952,7 +966,15 @@
     quality = 92,
   ): Promise<Uint8Array | null> {
     const el = standaloneVideoEl;
-    if (!el || !isVideo || el.videoWidth === 0 || el.videoHeight === 0) return null;
+    if (
+      !el ||
+      !isVideo ||
+      el.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      el.videoWidth === 0 ||
+      el.videoHeight === 0
+    ) {
+      return null;
+    }
     const w = el.videoWidth;
     const h = el.videoHeight;
     const outSize = orientedSize({ width: w, height: h }, orientation);
@@ -1007,8 +1029,8 @@
             crossorigin="anonymous"
             playsinline
             preload="auto"
-            loop={videoLoop && !videoEdit}
-            muted={videoMuted || Boolean(videoEdit?.muteAudio)}
+            loop={videoLoop && !videoEdit?.editable}
+            muted={videoMuted || Boolean(videoEdit?.editable && videoEdit.muteAudio)}
             style:width="{imageSize.width}px"
             style:height="{imageSize.height}px"
             style:transform={transform}
@@ -1017,6 +1039,14 @@
             onplay={() => (videoPlaying = true)}
             onpause={() => (videoPlaying = false)}
             onended={() => {
+              if (videoEdit?.editable && videoLoop && standaloneVideoEl) {
+                standaloneVideoEl.currentTime = videoEdit.trimStart;
+                videoTime = videoEdit.trimStart;
+                standaloneVideoEl.play().catch(() => {
+                  videoPlaying = false;
+                });
+                return;
+              }
               videoPlaying = false;
               videoTime = standaloneVideoEl?.currentTime ?? videoDuration;
             }}
@@ -1037,29 +1067,6 @@
           style:height="{shown.image.info.height}px"
           style:transform={transform}
         />
-      {/if}
-      {#if motionKind}
-        {#key shown.image.id}
-          <video
-            bind:this={videoEl}
-            class="motion-video"
-            class:playing={motionPlaying}
-            src={motionUrl(shown.image.id)}
-            playsinline
-            preload="metadata"
-            muted={motionMuted}
-            style:width="{shown.image.info.width}px"
-            style:height="{shown.image.info.height}px"
-            style:transform={transform}
-            onended={stopMotion}
-            onerror={() => {
-              if (motionPlaying) {
-                stopMotion();
-                onmotionerror?.();
-              }
-            }}
-          ></video>
-        {/key}
       {/if}
       {#if tiles.length > 0}
         <div
@@ -1083,6 +1090,29 @@
             />
           {/each}
         </div>
+      {/if}
+      {#if motionKind}
+        {#key shown.image.id}
+          <video
+            bind:this={videoEl}
+            class="motion-video"
+            class:playing={motionPlaying}
+            src={motionUrl(shown.image.id)}
+            playsinline
+            preload="metadata"
+            muted={motionMuted}
+            style:width="{shown.image.info.width}px"
+            style:height="{shown.image.info.height}px"
+            style:transform={transform}
+            onended={stopMotion}
+            onerror={() => {
+              if (motionPlaying) {
+                stopMotion();
+                onmotionerror?.();
+              }
+            }}
+          ></video>
+        {/key}
       {/if}
       {#if matrix && text && text.width === shown.image.info.width && text.height === shown.image.info.height}
         <TextLayer result={text} {transform} {matrix} {view} oncopy={oncopytext} />
@@ -1178,9 +1208,10 @@
         bufferedEnd={videoBuffered}
         playbackRate={videoRate}
         loop={videoLoop}
-        muted={videoMuted || Boolean(videoEdit?.muteAudio)}
+        muted={videoMuted || Boolean(videoEdit?.editable && videoEdit.muteAudio)}
         volume={videoVolume}
         hasAudio={videoInfo.hasAudio}
+        audioStripped={Boolean(videoEdit?.editable && videoEdit.muteAudio)}
         keyframes={videoInfo.keyframes}
         trim={videoEdit}
         zoomPercent={zoomPercent(view.scale, dpr)}
@@ -1202,6 +1233,7 @@
         ontogglezoom={toggleZoom}
         onturn={onturn ?? (() => turn(1))}
         onhoverchange={(hovering) => (hudHovered = hovering)}
+        onscrubchange={(scrubbing) => (videoScrubbing = scrubbing)}
       />
     {:else}
       <Hud
@@ -1267,6 +1299,7 @@
   }
 
   .motion-video {
+    z-index: 2;
     object-fit: contain;
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);

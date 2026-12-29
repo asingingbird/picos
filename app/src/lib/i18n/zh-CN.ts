@@ -921,4 +921,8 @@ export const zhCN: Messages = {
   'video.saveUnsupported': '此视频格式不支持无损编辑。',
   'video.saveFailed': '无法保存视频更改。',
   'video.saved': '已保存 {name}',
+  'video.playPause': '播放 / 暂停视频',
+  'video.discardTitle': '放弃未保存的视频编辑？',
+  'video.discardBody': '你的裁剪、方向和音频更改尚未保存。',
+  'video.discardConfirm': '放弃',
 };

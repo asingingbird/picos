@@ -924,6 +924,10 @@ export const en = {
   'video.saveUnsupported': 'This video container can’t be edited losslessly.',
   'video.saveFailed': 'Couldn’t save video changes.',
   'video.saved': 'Saved {name}',
+  'video.playPause': 'Play / Pause Video',
+  'video.discardTitle': 'Discard unsaved video edits?',
+  'video.discardBody': 'Your trim, orientation, and audio changes have not been saved yet.',
+  'video.discardConfirm': 'Discard',
 } as const;
 
 export type MessageKey = keyof typeof en;

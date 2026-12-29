@@ -127,6 +127,7 @@ export class VideoEditDocument {
 
   #history = $state<Snapshot[]>([]);
   #future = $state<Snapshot[]>([]);
+  #dragOrigin: Snapshot | null = null;
 
   constructor(options: {
     duration: number;
@@ -183,6 +184,16 @@ export class VideoEditDocument {
     this.muteAudio = snap.muteAudio;
   }
 
+  #isSame(a: Snapshot, b: Snapshot): boolean {
+    return (
+      Math.abs(a.trimStart - b.trimStart) < 0.0005 &&
+      Math.abs(a.trimEnd - b.trimEnd) < 0.0005 &&
+      a.orientation.turns === b.orientation.turns &&
+      a.orientation.mirrored === b.orientation.mirrored &&
+      a.muteAudio === b.muteAudio
+    );
+  }
+
   #commit(next: Partial<Snapshot>): void {
     const prev = this.#snapshot();
     const candidate: Snapshot = {
@@ -191,13 +202,7 @@ export class VideoEditDocument {
       orientation: next.orientation ?? prev.orientation,
       muteAudio: next.muteAudio ?? prev.muteAudio,
     };
-    const same =
-      Math.abs(candidate.trimStart - prev.trimStart) < 0.0005 &&
-      Math.abs(candidate.trimEnd - prev.trimEnd) < 0.0005 &&
-      candidate.orientation.turns === prev.orientation.turns &&
-      candidate.orientation.mirrored === prev.orientation.mirrored &&
-      candidate.muteAudio === prev.muteAudio;
-    if (same) return;
+    if (this.#isSame(candidate, prev)) return;
     this.#history = [...this.#history, prev];
     this.#future = [];
     this.#restore(candidate);
@@ -211,42 +216,82 @@ export class VideoEditDocument {
     return { trimStart: s, trimEnd: e };
   }
 
+  /** Begins a trim-handle drag so all intermediate moves coalesce into one undo step. */
+  beginTrimDrag(): void {
+    if (!this.editable) return;
+    this.#dragOrigin = this.#snapshot();
+  }
+
+  previewIn(time: number): void {
+    if (!this.editable) return;
+    const minSpan = Math.min(MIN_TRIM_SPAN_SECS, this.duration);
+    const s = Math.max(0, Math.min(this.trimEnd - minSpan, time));
+    const clamped = this.#clampTrim(s, this.trimEnd);
+    this.trimStart = clamped.trimStart;
+    this.trimEnd = clamped.trimEnd;
+  }
+
+  previewOut(time: number): void {
+    if (!this.editable) return;
+    const minSpan = Math.min(MIN_TRIM_SPAN_SECS, this.duration);
+    const e = Math.min(this.duration, Math.max(this.trimStart + minSpan, time));
+    const clamped = this.#clampTrim(this.trimStart, e);
+    this.trimStart = clamped.trimStart;
+    this.trimEnd = clamped.trimEnd;
+  }
+
+  commitTrimDrag(): void {
+    const origin = this.#dragOrigin;
+    this.#dragOrigin = null;
+    if (!this.editable || !origin) return;
+    if (this.#isSame(origin, this.#snapshot())) return;
+    this.#history = [...this.#history, origin];
+    this.#future = [];
+  }
+
   setTrim(start: number, end: number): void {
+    if (!this.editable) return;
     this.#commit(this.#clampTrim(start, end));
   }
 
   setIn(time: number): void {
+    if (!this.editable) return;
     const minSpan = Math.min(MIN_TRIM_SPAN_SECS, this.duration);
     const s = Math.max(0, Math.min(this.trimEnd - minSpan, time));
     this.#commit(this.#clampTrim(s, this.trimEnd));
   }
 
   setOut(time: number): void {
+    if (!this.editable) return;
     const minSpan = Math.min(MIN_TRIM_SPAN_SECS, this.duration);
     const e = Math.min(this.duration, Math.max(this.trimStart + minSpan, time));
     this.#commit(this.#clampTrim(this.trimStart, e));
   }
 
   clearTrim(): void {
+    if (!this.editable) return;
     this.#commit({ trimStart: 0, trimEnd: this.duration });
   }
 
   turn(direction: 1 | -1): void {
+    if (!this.editable) return;
     this.#commit({ orientation: rotate(this.orientation, direction) });
   }
 
   flip(axis: 'horizontal' | 'vertical'): void {
+    if (!this.editable) return;
     this.#commit({
       orientation: axis === 'horizontal' ? flipHorizontal(this.orientation) : flipVertical(this.orientation),
     });
   }
 
   setMuteAudio(muted: boolean): void {
-    if (!this.hasAudio) return;
+    if (!this.editable || !this.hasAudio) return;
     this.#commit({ muteAudio: muted });
   }
 
   undo(): void {
+    if (!this.editable) return;
     const prev = this.#history[this.#history.length - 1];
     if (!prev) return;
     this.#future = [...this.#future, this.#snapshot()];
@@ -255,6 +300,7 @@ export class VideoEditDocument {
   }
 
   redo(): void {
+    if (!this.editable) return;
     const next = this.#future[this.#future.length - 1];
     if (!next) return;
     this.#history = [...this.#history, this.#snapshot()];
@@ -263,6 +309,7 @@ export class VideoEditDocument {
   }
 
   reset(): void {
+    if (!this.editable) return;
     this.#commit({
       trimStart: 0,
       trimEnd: this.duration,

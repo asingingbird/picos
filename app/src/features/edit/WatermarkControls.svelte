@@ -83,9 +83,11 @@
     onapply();
   }
 
+  const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'mov', 'webm']);
+
   /** Picks the image of an image mark through the open dialog; Rust reads it once and keeps it. */
   async function chooseImage(): Promise<void> {
-    const extensions = await api.supportedExtensions();
+    const extensions = (await api.supportedExtensions()).filter((ext) => !VIDEO_EXTENSIONS.has(ext));
     const [path] = await api.dialogOpenFiles({
       multiple: false,
       defaultPath: defaultOpenDir(),

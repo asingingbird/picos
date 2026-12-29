@@ -33,6 +33,7 @@
     muted: boolean;
     volume: number;
     hasAudio: boolean;
+    audioStripped?: boolean;
     keyframes: readonly number[];
     trim?: VideoEditDocument | null;
     zoomPercent: number;
@@ -54,6 +55,7 @@
     ontogglezoom: () => void;
     onturn: () => void;
     onhoverchange: (hovering: boolean) => void;
+    onscrubchange?: (scrubbing: boolean) => void;
   }
 
   let {
@@ -67,6 +69,7 @@
     muted,
     volume,
     hasAudio,
+    audioStripped = false,
     keyframes,
     trim = null,
     zoomPercent,
@@ -88,6 +91,7 @@
     ontogglezoom,
     onturn,
     onhoverchange,
+    onscrubchange,
   }: Props = $props();
 
   const icon = { size: 15, strokeWidth: 1.6 };
@@ -99,13 +103,14 @@
   let speedMenuOpen = $state(false);
 
   const safeDur = $derived(Number.isFinite(duration) && duration > 0 ? duration : 0);
+  const editableTrim = $derived(trim?.editable ? trim : null);
   const progressPct = $derived(safeDur > 0 ? Math.max(0, Math.min(100, (currentTime / safeDur) * 100)) : 0);
   const bufferedPct = $derived(safeDur > 0 ? Math.max(0, Math.min(100, (bufferedEnd / safeDur) * 100)) : 0);
   const trimStartPct = $derived(
-    trim && safeDur > 0 ? Math.max(0, Math.min(100, (trim.trimStart / safeDur) * 100)) : 0,
+    editableTrim && safeDur > 0 ? Math.max(0, Math.min(100, (editableTrim.trimStart / safeDur) * 100)) : 0,
   );
   const trimEndPct = $derived(
-    trim && safeDur > 0 ? Math.max(0, Math.min(100, (trim.trimEnd / safeDur) * 100)) : 100,
+    editableTrim && safeDur > 0 ? Math.max(0, Math.min(100, (editableTrim.trimEnd / safeDur) * 100)) : 100,
   );
 
   function fracAt(event: PointerEvent): number {
@@ -120,7 +125,11 @@
     event.stopPropagation();
     event.preventDefault();
     dragKind = kind;
+    onscrubchange?.(true);
     trackEl.setPointerCapture(event.pointerId);
+    if (kind === 'start' || kind === 'end') {
+      editableTrim?.beginTrimDrag();
+    }
     const time = fracAt(event) * safeDur;
     applyDrag(kind, time);
   }
@@ -134,19 +143,46 @@
 
   function endTrackDrag(event: PointerEvent): void {
     if (!dragKind) return;
+    const kind = dragKind;
     if (trackEl?.hasPointerCapture(event.pointerId)) trackEl.releasePointerCapture(event.pointerId);
     dragKind = null;
+    if (kind === 'start' || kind === 'end') {
+      editableTrim?.commitTrimDrag();
+    }
+    onscrubchange?.(false);
   }
 
   function applyDrag(kind: 'seek' | 'start' | 'end', time: number): void {
     if (kind === 'seek') {
       onseek(time);
-    } else if (kind === 'start' && trim) {
-      trim.setIn(time);
-      onseek(trim.trimStart);
-    } else if (kind === 'end' && trim) {
-      trim.setOut(time);
-      onseek(trim.trimEnd);
+    } else if (kind === 'start' && editableTrim) {
+      editableTrim.previewIn(time);
+      onseek(editableTrim.trimStart);
+    } else if (kind === 'end' && editableTrim) {
+      editableTrim.previewOut(time);
+      onseek(editableTrim.trimEnd);
+    }
+  }
+
+  function onScrubberKeydown(event: KeyboardEvent): void {
+    if (safeDur <= 0) return;
+    const step = event.shiftKey ? 1 : 5;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      event.stopPropagation();
+      onseek(Math.max(0, currentTime - step));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      event.stopPropagation();
+      onseek(Math.min(safeDur, currentTime + step));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      event.stopPropagation();
+      onseek(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      event.stopPropagation();
+      onseek(safeDur);
     }
   }
 </script>
@@ -178,12 +214,13 @@
     onpointerup={endTrackDrag}
     onpointercancel={endTrackDrag}
     onpointerleave={() => (hoverFrac = null)}
+    onkeydown={onScrubberKeydown}
   >
     <div class="rail">
       <div class="buffered" style:width="{bufferedPct}%"></div>
       <div class="played" style:width="{progressPct}%"></div>
 
-      {#if trim && safeDur > 0}
+      {#if editableTrim && safeDur > 0}
         <div class="excluded left" style:width="{trimStartPct}%"></div>
         <div class="excluded right" style:left="{trimEndPct}%" style:width="{100 - trimEndPct}%"></div>
         {#each keyframes as kf, i (i)}
@@ -194,7 +231,7 @@
 
     <div class="playhead" style:left="{progressPct}%"></div>
 
-    {#if trim && safeDur > 0}
+    {#if editableTrim && safeDur > 0}
       <button
         type="button"
         class="trim-handle start"
@@ -295,7 +332,7 @@
             {#each SPEED_STEPS as rate (rate)}
               <DropdownMenu.Item
                 class="menu-item"
-                onclick={() => onratechange(rate)}
+                onSelect={() => onratechange(rate)}
               >
                 <span class="tabular" class:active-rate={rate === playbackRate}>{rate}×</span>
               </DropdownMenu.Item>
@@ -318,6 +355,7 @@
           label={t(muted ? 'video.unmute' : 'video.mute')}
           shortcut={key('videoMute')}
           pressed={muted}
+          disabled={audioStripped}
           onclick={ontogglemute}
         >
           {#if muted || volume === 0}
@@ -332,9 +370,16 @@
           min="0"
           max="1"
           step="0.05"
+          disabled={audioStripped}
+          data-passes-shortcuts
           aria-label={t('video.volume')}
           value={muted ? 0 : volume}
           oninput={(e) => onvolumechange(Number((e.currentTarget as HTMLInputElement).value))}
+          onkeydown={(e) => {
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+              e.stopPropagation();
+            }
+          }}
         />
       {/if}
 
