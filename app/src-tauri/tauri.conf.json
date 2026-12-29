@@ -15,6 +15,7 @@
       "csp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
+        "media-src": "'self' picos: http://picos.localhost blob:",
         "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
@@ -22,6 +23,7 @@
       "devCsp": {
         "default-src": "'self'",
         "img-src": "'self' picos: http://picos.localhost blob: data:",
+        "media-src": "'self' picos: http://picos.localhost blob:",
         "connect-src": "ipc: http://ipc.localhost picos: http://picos.localhost ws://localhost:1420 http://localhost:1420",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
@@ -208,6 +210,30 @@
         "name": "picos.raf",
         "description": "Fujifilm raw image",
         "mimeType": "image/x-fuji-raf",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mp4", "m4v"],
+        "name": "picos.mp4",
+        "description": "MP4 video",
+        "mimeType": "video/mp4",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mov"],
+        "name": "picos.mov",
+        "description": "QuickTime video",
+        "mimeType": "video/quicktime",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["webm"],
+        "name": "picos.webm",
+        "description": "WebM video",
+        "mimeType": "video/webm",
         "role": "Viewer",
         "rank": "Alternate"
       }

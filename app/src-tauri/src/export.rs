@@ -9,7 +9,11 @@ use std::path::Path;
 
 use picos_core::ImageFormat;
 use picos_core::export::{self, DEFAULT_JPEG_QUALITY, Embedded, ExportFormat, ExportOptions};
+use picos_core::video_edit::{self, VideoEditPlan, VideoEditResult};
 use tauri::{AppHandle, Manager, Runtime, State};
+
+/// Maximum captured video frame payload accepted from the webview (64 MiB).
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 use crate::commands::CommandError;
 use crate::edits::Edits;
@@ -72,6 +76,119 @@ pub async fn save_image<R: Runtime>(
     })
     .await??;
     registry.invalidate(&saved_path);
+    Ok(())
+}
+
+/// Streams a Live Photo or Motion Photo's video clip to `path`.
+#[tauri::command]
+pub async fn export_motion_video(
+    id: u64,
+    path: String,
+    registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
+) -> Result<(), CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    let motion = entry
+        .motion
+        .ok_or(CommandError::NotWritable(entry.info.format))?;
+    grants.take_write(Path::new(&path))?;
+    let still_path = entry.path;
+    tauri::async_runtime::spawn_blocking(move || {
+        write_image_file_with(Path::new(&path), |file| motion.write_to(&still_path, file))
+    })
+    .await??;
+    Ok(())
+}
+
+/// Applies lossless container edits (`plan`) to video `id` and writes the
+/// result atomically to `path`.
+#[tauri::command]
+pub async fn export_video(
+    id: u64,
+    path: String,
+    plan: VideoEditPlan,
+    registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
+) -> Result<VideoEditResult, CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    if !entry.info.format.is_video() {
+        return Err(CommandError::NotWritable(entry.info.format));
+    }
+    grants.take_write(Path::new(&path))?;
+    let src_path = entry.path;
+    let written = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut outcome = None;
+        write_image_file_with(Path::new(&path), |file| {
+            let res = video_edit::apply_video_edit(&src_path, &plan, file)?;
+            outcome = Some(res);
+            Ok::<(), CommandError>(())
+        })?;
+        Ok::<VideoEditResult, CommandError>(
+            outcome.ok_or(picos_core::Error::InvalidEdit("missing video edit result"))?,
+        )
+    })
+    .await??;
+    registry.invalidate(Path::new(&written));
+    grants.grant_read_file(Path::new(&written));
+    Ok(result)
+}
+
+/// Applies lossless container edits (`plan`) to video `id` and atomically
+/// replaces the original file.
+#[tauri::command]
+pub async fn save_video(
+    id: u64,
+    plan: VideoEditPlan,
+    registry: State<'_, Registry>,
+) -> Result<VideoEditResult, CommandError> {
+    let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
+    let editable =
+        entry.info.format.is_video() && entry.info.video.as_ref().is_some_and(|v| v.editable);
+    if !editable {
+        return Err(CommandError::NotWritable(entry.info.format));
+    }
+    let saved_path = entry.path.clone();
+    let invalidate_path = saved_path.clone();
+    let src_path = entry.path;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut outcome = None;
+        write_image_file_with(&saved_path, |file| {
+            let res = video_edit::apply_video_edit(&src_path, &plan, file)?;
+            outcome = Some(res);
+            Ok::<(), CommandError>(())
+        })?;
+        Ok::<VideoEditResult, CommandError>(
+            outcome.ok_or(picos_core::Error::InvalidEdit("missing video edit result"))?,
+        )
+    })
+    .await??;
+    registry.invalidate(&invalidate_path);
+    Ok(result)
+}
+
+/// Writes an encoded video frame (PNG or JPEG) captured by the webview to `path`.
+#[tauri::command]
+pub async fn save_video_frame(
+    path: String,
+    bytes: Vec<u8>,
+    registry: State<'_, Registry>,
+    grants: State<'_, PathGrants>,
+) -> Result<(), CommandError> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(picos_core::Error::InvalidEdit("frame exceeds size limit").into());
+    }
+    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    if !is_png && !is_jpeg {
+        return Err(picos_core::Error::UnsupportedFormat.into());
+    }
+    grants.take_write(Path::new(&path))?;
+    let written = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_image_file(Path::new(&path), &bytes))
+        .await??;
+    registry.invalidate(Path::new(&written));
+    grants.grant_read_file(Path::new(&written));
     Ok(())
 }
 
@@ -200,7 +317,7 @@ mod tests {
             .save(&path)
             .unwrap();
         let registry = Registry::default();
-        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None);
+        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None, None);
         (registry, id)
     }
 
@@ -264,7 +381,7 @@ mod tests {
         let path = dir.path().join("sideways.jpg");
         sideways_jpeg(&path);
         let registry = Registry::default();
-        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None);
+        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None, None);
         let source = registry.get(id).unwrap();
         assert_eq!((source.info.width, source.info.height), (64, 48));
         let ops = [

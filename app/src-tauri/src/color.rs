@@ -215,7 +215,7 @@ mod tests {
             .save(&path)
             .unwrap();
         let registry = Registry::default();
-        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None);
+        let id = registry.register(&path, picos_core::probe_file(&path).unwrap(), None, None);
         (registry, id)
     }
 

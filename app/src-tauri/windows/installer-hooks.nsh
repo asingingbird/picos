@@ -39,6 +39,10 @@
   !insertmacro ${MACRO} "pef" "picos.pef"
   !insertmacro ${MACRO} "srw" "picos.srw"
   !insertmacro ${MACRO} "raf" "picos.raf"
+  !insertmacro ${MACRO} "mp4" "picos.mp4"
+  !insertmacro ${MACRO} "m4v" "picos.mp4"
+  !insertmacro ${MACRO} "mov" "picos.mov"
+  !insertmacro ${MACRO} "webm" "picos.webm"
 !macroend
 
 ; After installing: give the extension back the class it had (none, when

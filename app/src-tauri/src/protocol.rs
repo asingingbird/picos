@@ -19,6 +19,9 @@
 //!   format, which the viewer swaps in when zoomed past the display
 //!   rendition; otherwise a full-resolution rendition decoded in Rust, used
 //!   by the measurement mode.
+//! - `/img/{id}/motion` — the paired Apple Live Photo `.mov` or embedded
+//!   Android Motion Photo MP4 clip, supporting HTTP `Range` requests (`206
+//!   Partial Content` / `416 Range Not Satisfiable`) for `<video>` playback.
 //! - `/thumb/{id}` — the thumbnail of a folder entry (`FolderEntry.thumb`),
 //!   at most 256 px on its longer side, JPEG or PNG, from the disk cache
 //!   ([`Thumbnails`]).
@@ -28,16 +31,17 @@
 //! `X-Picos-Width` and `X-Picos-Height`.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lru::LruCache;
+use picos_core::motion::MAX_MOTION_BYTES;
 use picos_core::render::{self, Encoded, Encoding};
 use picos_core::tiles::MAX_LEVEL;
 use picos_core::tiles::Pyramid;
 use tauri::http::header::{self, HeaderName, HeaderValue};
-use tauri::http::{Request, Response, StatusCode, Uri};
+use tauri::http::{Method, Request, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::edits::Edits;
@@ -58,6 +62,12 @@ const MAX_ORIGINAL_BYTES: u64 = 512 * 1024 * 1024;
 /// Largest display rendition side accepted, in device pixels.
 const MAX_DISPLAY_SIDE: u32 = 16_384;
 
+/// Maximum bytes returned for an open-ended `Range: bytes=start-` request.
+const MAX_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
+
+/// Maximum video size returned whole without a `Range` header (16 MiB).
+const MAX_WHOLE_VIDEO_BYTES: u64 = 16 * 1024 * 1024;
+
 const WIDTH_HEADER: HeaderName = HeaderName::from_static("x-picos-width");
 const HEIGHT_HEADER: HeaderName = HeaderName::from_static("x-picos-height");
 
@@ -71,9 +81,21 @@ pub fn handle<R: Runtime>(
 ) {
     let app = context.app_handle().clone();
     let webview_label = context.webview_label().to_owned();
+    if request.method() == Method::OPTIONS {
+        responder.respond(options_response());
+        return;
+    }
+    let head_only = request.method() == Method::HEAD;
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let uri = request.uri().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let response = catch_unwind(AssertUnwindSafe(|| {
-            serve(&app, &webview_label, request.uri()).unwrap_or_else(ProtocolError::into_response)
+            serve(&app, &webview_label, &uri, head_only, range.as_deref())
+                .unwrap_or_else(ProtocolError::into_response)
         }))
         .unwrap_or_else(|_| ProtocolError::Internal.into_response());
         responder.respond(response);
@@ -84,6 +106,8 @@ fn serve<R: Runtime>(
     app: &AppHandle<R>,
     webview_label: &str,
     uri: &Uri,
+    head_only: bool,
+    range_header: Option<&str>,
 ) -> Result<Response<Vec<u8>>, ProtocolError> {
     if let Some(id) = thumb_id(uri) {
         authorize_thumb(webview_label)?;
@@ -149,6 +173,209 @@ fn serve<R: Runtime>(
                 .ok_or(ProtocolError::NotFound)?;
             Ok(rendition(tile))
         }
+        Variant::Motion => serve_motion(&entry, head_only, range_header),
+        Variant::Video => serve_video(&entry, head_only, range_header),
+    }
+}
+
+fn options_response() -> Response<Vec<u8>> {
+    let mut resp = Response::new(Vec::new());
+    *resp.status_mut() = StatusCode::NO_CONTENT;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Range"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(
+            "Content-Range, Content-Length, Accept-Ranges, x-picos-width, x-picos-height",
+        ),
+    );
+    resp
+}
+
+fn serve_video(
+    entry: &Entry,
+    head_only: bool,
+    range_header: Option<&str>,
+) -> Result<Response<Vec<u8>>, ProtocolError> {
+    if !entry.info.format.is_video() {
+        return Err(ProtocolError::NotFound);
+    }
+    let mut file = File::open(&entry.path).map_err(picos_core::Error::from)?;
+    let meta = file.metadata().map_err(picos_core::Error::from)?;
+    if !meta.is_file() {
+        return Err(ProtocolError::BadRequest("not a regular file"));
+    }
+    let total = meta.len();
+    let mime = entry.info.format.mime_type();
+
+    if let Some(raw_range) = range_header {
+        let (start, end) = parse_byte_range(raw_range, total, MAX_RANGE_CHUNK)
+            .ok_or(ProtocolError::RangeNotSatisfiable(total))?;
+        return video_range_response(&mut file, total, mime, start, end, head_only);
+    }
+
+    if head_only {
+        let mut resp = response(StatusCode::OK, mime, Vec::new());
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(total));
+        return Ok(resp);
+    }
+
+    if total <= MAX_WHOLE_VIDEO_BYTES {
+        let mut body = Vec::new();
+        let cap = usize::try_from(total).unwrap_or(0);
+        body.try_reserve_exact(cap)
+            .map_err(|_| ProtocolError::PayloadTooLarge)?;
+        file.take(total)
+            .read_to_end(&mut body)
+            .map_err(picos_core::Error::from)?;
+        let mut resp = response(StatusCode::OK, mime, body);
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(total));
+        return Ok(resp);
+    }
+
+    let end = MAX_RANGE_CHUNK.saturating_sub(1).min(total - 1);
+    video_range_response(&mut file, total, mime, 0, end, false)
+}
+
+fn video_range_response(
+    file: &mut File,
+    total: u64,
+    mime: &'static str,
+    start: u64,
+    end: u64,
+    head_only: bool,
+) -> Result<Response<Vec<u8>>, ProtocolError> {
+    let len = end - start + 1;
+    let body = if head_only {
+        Vec::new()
+    } else {
+        file.seek(SeekFrom::Start(start))
+            .map_err(picos_core::Error::from)?;
+        let mut buf = Vec::new();
+        let cap = usize::try_from(len).unwrap_or(0);
+        buf.try_reserve_exact(cap)
+            .map_err(|_| ProtocolError::PayloadTooLarge)?;
+        file.take(len)
+            .read_to_end(&mut buf)
+            .map_err(picos_core::Error::from)?;
+        buf
+    };
+    let mut resp = response(StatusCode::PARTIAL_CONTENT, mime, body);
+    let headers = resp.headers_mut();
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+        headers.insert(header::CONTENT_RANGE, value);
+    }
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    Ok(resp)
+}
+
+/// Parses an HTTP `Range: bytes=...` header against a file of `total` bytes,
+/// returning `(start, inclusive_end)`. Open-ended ranges are capped to
+/// `max_chunk` bytes so `<video>` streaming never loads a whole clip at once.
+fn parse_byte_range(header: &str, total: u64, max_chunk: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?.trim();
+    // Only single byte ranges are served.
+    if spec.contains(',') {
+        return None;
+    }
+    let (raw_start, raw_end) = spec.split_once('-')?;
+    let (raw_start, raw_end) = (raw_start.trim(), raw_end.trim());
+
+    match (raw_start.is_empty(), raw_end.is_empty()) {
+        // `bytes=start-end`
+        (false, false) => {
+            let start = raw_start.parse::<u64>().ok()?;
+            let end = raw_end.parse::<u64>().ok()?;
+            if start >= total || start > end {
+                return None;
+            }
+            Some((start, end.min(total - 1)))
+        }
+        // `bytes=start-`
+        (false, true) => {
+            let start = raw_start.parse::<u64>().ok()?;
+            if start >= total {
+                return None;
+            }
+            let capped_end = start.saturating_add(max_chunk.saturating_sub(1));
+            Some((start, capped_end.min(total - 1)))
+        }
+        // `bytes=-suffix`
+        (true, false) => {
+            let suffix = raw_end.parse::<u64>().ok()?;
+            if suffix == 0 {
+                return None;
+            }
+            let len = suffix.min(total).min(max_chunk);
+            Some((total - len, total - 1))
+        }
+        (true, true) => None,
+    }
+}
+
+fn serve_motion(
+    entry: &Entry,
+    head_only: bool,
+    range_header: Option<&str>,
+) -> Result<Response<Vec<u8>>, ProtocolError> {
+    let motion = entry.motion.as_ref().ok_or(ProtocolError::NotFound)?;
+    let total = motion.size();
+    if total > MAX_MOTION_BYTES {
+        return Err(ProtocolError::PayloadTooLarge);
+    }
+    let mime = motion.mime_type();
+
+    if let Some(raw_range) = range_header {
+        let (start, end) = parse_byte_range(raw_range, total, MAX_RANGE_CHUNK)
+            .ok_or(ProtocolError::RangeNotSatisfiable(total))?;
+        let len = end - start + 1;
+        let body = if head_only {
+            Vec::new()
+        } else {
+            motion
+                .read_range(&entry.path, start, len)
+                .map_err(picos_core::Error::from)?
+        };
+        let mut resp = response(StatusCode::PARTIAL_CONTENT, mime, body);
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+            headers.insert(header::CONTENT_RANGE, value);
+        }
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+        Ok(resp)
+    } else {
+        let body = if head_only {
+            Vec::new()
+        } else {
+            motion
+                .read_range(&entry.path, 0, total)
+                .map_err(picos_core::Error::from)?
+        };
+        let mut resp = response(StatusCode::OK, mime, body);
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(total));
+        Ok(resp)
     }
 }
 
@@ -280,7 +507,9 @@ fn response(status: StatusCode, mime_type: &'static str, body: Vec<u8>) -> Respo
     );
     headers.insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        HeaderValue::from_static("x-picos-width, x-picos-height"),
+        HeaderValue::from_static(
+            "content-range, content-length, accept-ranges, x-picos-width, x-picos-height",
+        ),
     );
     response
 }
@@ -297,6 +526,8 @@ enum Variant {
     Display { max_width: u32, max_height: u32 },
     Tile { level: u32, x: u32, y: u32 },
     Full,
+    Motion,
+    Video,
 }
 
 impl Route {
@@ -330,6 +561,8 @@ impl Route {
                 max_height: side(query_value(query, "h"))?,
             },
             "full" => Variant::Full,
+            "motion" => Variant::Motion,
+            "video" => Variant::Video,
             "tile" => {
                 let level = tile_number(query_value(query, "l"))?;
                 if level > MAX_LEVEL {
@@ -386,6 +619,8 @@ enum ProtocolError {
     BadRequest(&'static str),
     #[error("file too large")]
     PayloadTooLarge,
+    #[error("range not satisfiable")]
+    RangeNotSatisfiable(u64),
     #[error("internal protocol error")]
     Internal,
     #[error(transparent)]
@@ -399,6 +634,7 @@ impl ProtocolError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::RangeNotSatisfiable(_) => StatusCode::RANGE_NOT_SATISFIABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Failed(picos_core::Error::UnsupportedFormat) => {
                 StatusCode::UNSUPPORTED_MEDIA_TYPE
@@ -410,6 +646,11 @@ impl ProtocolError {
             "text/plain; charset=utf-8",
             self.to_string().into_bytes(),
         );
+        if let Self::RangeNotSatisfiable(total) = self
+            && let Ok(value) = HeaderValue::from_str(&format!("bytes */{total}"))
+        {
+            response.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
         // Unlike a thumbnail or rendition, a failure can pass while its URL
         // stays the same: a file that was locked, a codec installed later.
         response
@@ -588,10 +829,13 @@ mod tests {
                 file_size: 1,
                 animated,
                 icc_profile: false,
+                motion: None,
+                video: None,
             },
             source: 1,
             ops: Arc::new([]),
             is_preview: false,
+            motion: None,
         }
     }
 
@@ -728,6 +972,87 @@ mod tests {
                 Err(ProtocolError::Forbidden)
             ));
         }
+    }
+
+    #[test]
+    fn parses_motion_route_and_byte_ranges() {
+        let motion = parse("picos://localhost/img/9/motion").unwrap();
+        assert_eq!(motion.id, 9);
+        assert_eq!(motion.variant, Variant::Motion);
+        assert_eq!(motion.encoding, None);
+
+        // Typical WKWebView 2-byte probe.
+        assert_eq!(parse_byte_range("bytes=0-1", 100, 32), Some((0, 1)));
+        // Open-ended range capped to max_chunk.
+        assert_eq!(parse_byte_range("bytes=0-", 100, 32), Some((0, 31)));
+        assert_eq!(parse_byte_range("bytes=90-", 100, 32), Some((90, 99)));
+        // Suffix range.
+        assert_eq!(parse_byte_range("bytes=-16", 100, 32), Some((84, 99)));
+        assert_eq!(parse_byte_range("bytes=-500", 100, 32), Some((68, 99)));
+        // Explicit end clamped to EOF.
+        assert_eq!(parse_byte_range("bytes=50-500", 100, 32), Some((50, 99)));
+        // Invalid or out-of-bounds ranges.
+        assert_eq!(parse_byte_range("bytes=100-110", 100, 32), None);
+        assert_eq!(parse_byte_range("bytes=10-5", 100, 32), None);
+        assert_eq!(parse_byte_range("bytes=-0", 100, 32), None);
+        assert_eq!(parse_byte_range("bytes=0-1, 4-5", 100, 32), None);
+        assert_eq!(parse_byte_range("items=0-1", 100, 32), None);
+        assert_eq!(parse_byte_range("bytes=0-1", 0, 32), None);
+
+        let error = ProtocolError::RangeNotSatisfiable(100).into_response();
+        assert_eq!(error.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(error.headers()[header::CONTENT_RANGE], "bytes */100");
+        assert_eq!(error.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[test]
+    fn parses_video_route_and_serves_ranges_and_options() {
+        let video = parse("picos://localhost/img/42/video").unwrap();
+        assert_eq!(video.id, 42);
+        assert_eq!(video.variant, Variant::Video);
+        assert_eq!(video.encoding, None);
+
+        let opt = options_response();
+        assert_eq!(opt.status(), StatusCode::NO_CONTENT);
+        assert_eq!(opt.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert!(
+            opt.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
+                .to_str()
+                .unwrap()
+                .contains("Range")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.mp4");
+        let payload: Vec<u8> = (0..128u8).collect();
+        std::fs::write(&path, &payload).unwrap();
+        let mut video_entry = entry(
+            picos_core::ImageFormat::Video(picos_core::VideoFormat::Mp4),
+            false,
+        );
+        video_entry.path = path;
+
+        let full = serve_video(&video_entry, false, None).unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.headers()[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(full.headers()[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(full.body(), &payload);
+
+        let partial = serve_video(&video_entry, false, Some("bytes=10-19")).unwrap();
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 10-19/128");
+        assert_eq!(partial.body(), &payload[10..20]);
+
+        let head = serve_video(&video_entry, true, Some("bytes=10-19")).unwrap();
+        assert_eq!(head.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(head.headers()[header::CONTENT_LENGTH], "10");
+        assert!(head.body().is_empty());
+
+        let non_video = entry(picos_core::ImageFormat::Jpeg, false);
+        assert!(matches!(
+            serve_video(&non_video, false, None),
+            Err(ProtocolError::NotFound)
+        ));
     }
 
     #[test]

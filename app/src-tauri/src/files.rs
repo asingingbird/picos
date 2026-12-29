@@ -20,6 +20,9 @@ fn registered_path(registry: &Registry, id: u64) -> Result<PathBuf, CommandError
         .ok_or(CommandError::UnknownImage(id))
 }
 
+/// Maximum PNG frame payload accepted from the webview for clipboard copy (64 MiB).
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
 /// Decodes the image, with its edits when it is an edited version, and puts
 /// its pixels on the clipboard as RGBA, upright as shown, so it pastes into
 /// any app whatever the file's format.
@@ -44,17 +47,46 @@ pub async fn copy_image<R: Runtime>(
         // The clipboard takes bare pixels, so the file's color profile is
         // left behind (DESIGN.md §6.1, item 7).
         let pixels = app.state::<Edits>().decode(&entry)?.image.into_rgba8();
-        #[cfg(target_os = "linux")]
-        let pixels = match copy_png_on_x11(&app, pixels)? {
-            None => return Ok(()),
-            Some(pixels) => pixels,
-        };
-        let (width, height) = pixels.dimensions();
-        let image = tauri::image::Image::new(pixels.as_raw(), width, height);
-        app.clipboard().write_image(&image)?;
-        Ok(())
+        copy_rgba_to_clipboard(&app, pixels)
     })
     .await?
+}
+
+/// Decodes a PNG frame captured from `<video>` and copies its RGBA pixels to
+/// the clipboard.
+#[tauri::command]
+pub async fn copy_video_frame<R: Runtime>(
+    bytes: Vec<u8>,
+    app: AppHandle<R>,
+) -> Result<(), CommandError> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(picos_core::Error::InvalidEdit("frame exceeds size limit").into());
+    }
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(picos_core::Error::UnsupportedFormat.into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let pixels = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .map_err(picos_core::Error::from)?
+            .into_rgba8();
+        copy_rgba_to_clipboard(&app, pixels)
+    })
+    .await?
+}
+
+fn copy_rgba_to_clipboard<R: Runtime>(
+    app: &AppHandle<R>,
+    pixels: image::RgbaImage,
+) -> Result<(), CommandError> {
+    #[cfg(target_os = "linux")]
+    let pixels = match copy_png_on_x11(app, pixels)? {
+        None => return Ok(()),
+        Some(pixels) => pixels,
+    };
+    let (width, height) = pixels.dimensions();
+    let image = tauri::image::Image::new(pixels.as_raw(), width, height);
+    app.clipboard().write_image(&image)?;
+    Ok(())
 }
 
 /// X11: puts `pixels` on the clipboard as a PNG through GTK, which sends

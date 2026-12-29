@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
-use picos_core::ImageInfo;
 use picos_core::edit::Op;
+use picos_core::{ImageInfo, MotionSource};
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -26,6 +26,8 @@ pub struct Entry {
     /// True for transient `edit_preview` entries (uncached and evicted as newer
     /// preview frames arrive); false for files and committed edit states.
     pub is_preview: bool,
+    /// Paired Live Photo or embedded Motion Photo video clip, if any.
+    pub motion: Option<MotionSource>,
 }
 
 impl Entry {
@@ -36,13 +38,15 @@ impl Entry {
     }
 }
 
-/// One version of one file. A file that changes on disk gets a new ID, so
-/// renditions cached under the old ID can never be served for it.
+/// One version of one file. A file that changes on disk (or whose paired
+/// Live Photo sidecar changes) gets a new ID, so renditions cached under the
+/// old ID can never be served for it.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct FileVersion {
     path: PathBuf,
     modified: Option<SystemTime>,
     size: u64,
+    motion_key: Option<(u64, Option<SystemTime>)>,
 }
 
 #[derive(Debug, Default)]
@@ -59,12 +63,25 @@ struct Inner {
 
 impl Registry {
     /// Returns the ID for this version of `path`, registering it if needed.
-    pub fn register(&self, path: &Path, info: ImageInfo, modified: Option<SystemTime>) -> u64 {
+    pub fn register(
+        &self,
+        path: &Path,
+        info: ImageInfo,
+        modified: Option<SystemTime>,
+        motion: Option<MotionSource>,
+    ) -> u64 {
+        let motion_key = motion.as_ref().map(|source| {
+            let sidecar_modified = source
+                .sidecar_path()
+                .and_then(|sidecar| std::fs::metadata(sidecar).and_then(|m| m.modified()).ok());
+            (source.size(), sidecar_modified)
+        });
         let mut inner = self.lock();
         let version = FileVersion {
             path: path.to_owned(),
             modified,
             size: info.file_size,
+            motion_key,
         };
         if let Some(&id) = inner.ids.get(&version) {
             return id;
@@ -80,6 +97,7 @@ impl Registry {
                 source: id,
                 ops: Arc::new([]),
                 is_preview: false,
+                motion,
             },
         );
         id
@@ -111,9 +129,11 @@ impl Registry {
         let info = ImageInfo {
             width,
             height,
-            // The edits work on upright pixels, and keep no animation.
+            // The edits work on upright pixels, and keep no animation, motion clip, or video metadata.
             orientation: 1,
             animated: false,
+            motion: None,
+            video: None,
             ..source.info.clone()
         };
         inner.entries.insert(
@@ -124,6 +144,7 @@ impl Registry {
                 source: source.source,
                 ops,
                 is_preview,
+                motion: None,
             },
         );
         id
@@ -168,6 +189,8 @@ mod tests {
             file_size,
             animated: false,
             icc_profile: false,
+            motion: None,
+            video: None,
         }
     }
 
@@ -175,8 +198,11 @@ mod tests {
     fn same_file_version_keeps_its_id() {
         let registry = Registry::default();
         let when = Some(SystemTime::UNIX_EPOCH);
-        let a = registry.register(Path::new("a.png"), info(10), when);
-        assert_eq!(registry.register(Path::new("a.png"), info(10), when), a);
+        let a = registry.register(Path::new("a.png"), info(10), when, None);
+        assert_eq!(
+            registry.register(Path::new("a.png"), info(10), when, None),
+            a
+        );
         assert_eq!(registry.get(a).unwrap().path, Path::new("a.png"));
     }
 
@@ -185,9 +211,15 @@ mod tests {
         let registry = Registry::default();
         let before = Some(SystemTime::UNIX_EPOCH);
         let after = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
-        let a = registry.register(Path::new("a.png"), info(10), before);
-        assert_ne!(registry.register(Path::new("a.png"), info(10), after), a);
-        assert_ne!(registry.register(Path::new("a.png"), info(11), before), a);
+        let a = registry.register(Path::new("a.png"), info(10), before, None);
+        assert_ne!(
+            registry.register(Path::new("a.png"), info(10), after, None),
+            a
+        );
+        assert_ne!(
+            registry.register(Path::new("a.png"), info(11), before, None),
+            a
+        );
     }
 
     #[test]
@@ -199,7 +231,7 @@ mod tests {
     #[test]
     fn edited_versions_get_new_ids_and_never_serve_the_file() {
         let registry = Registry::default();
-        let a = registry.register(Path::new("a.png"), info(10), None);
+        let a = registry.register(Path::new("a.png"), info(10), None, None);
         let source = registry.get(a).unwrap();
         assert!(source.shows_original());
 
@@ -223,9 +255,9 @@ mod tests {
     fn invalidate_mints_new_id_even_with_same_size_and_mtime() {
         let registry = Registry::default();
         let when = Some(SystemTime::UNIX_EPOCH);
-        let first = registry.register(Path::new("a.jpg"), info(42), when);
+        let first = registry.register(Path::new("a.jpg"), info(42), when, None);
         registry.invalidate(Path::new("a.jpg"));
-        let second = registry.register(Path::new("a.jpg"), info(42), when);
+        let second = registry.register(Path::new("a.jpg"), info(42), when, None);
         assert_ne!(first, second);
     }
 }

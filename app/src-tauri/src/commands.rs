@@ -203,16 +203,26 @@ pub async fn open_image(
     let path = PathBuf::from(path);
     grants.require_read(&path)?;
     let probe_path = path.clone();
-    let (info, modified) = tauri::async_runtime::spawn_blocking(move || {
-        let info = picos_core::probe_file(&probe_path)?;
+    let (mut info, modified, mut motion_source) = tauri::async_runtime::spawn_blocking(move || {
+        let (info, motion_source) = picos_core::probe_file_with_motion(&probe_path)?;
         let modified = std::fs::metadata(&probe_path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        Ok::<_, picos_core::Error>((info, modified))
+        Ok::<_, picos_core::Error>((info, modified, motion_source))
     })
     .await??;
 
-    let id = registry.register(&path, info, modified);
+    // A companion `.MOV` symlink must not escape the granted folder.
+    if let Some(sidecar) = motion_source
+        .as_ref()
+        .and_then(picos_core::MotionSource::sidecar_path)
+        && grants.require_read(sidecar).is_err()
+    {
+        motion_source = None;
+        info.motion = None;
+    }
+
+    let id = registry.register(&path, info, modified, motion_source);
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
     Ok(OpenedImage::new(id, &entry))
 }
@@ -239,6 +249,8 @@ pub struct FolderEntry {
     /// Opaque ID of this version of the file's thumbnail, for
     /// `picos://…/thumb/{id}`. A file that changes gets a new one.
     pub thumb: u64,
+    /// Whether this entry is a standalone video file (matched by extension).
+    pub video: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -269,10 +281,15 @@ pub async fn list_folder(
     .await??;
     let entries = sources
         .into_iter()
-        .map(|source| FolderEntry {
-            name: file_name(&source.path),
-            path: source.path.to_string_lossy().into_owned(),
-            thumb: thumbnails.register(source),
+        .map(|source| {
+            let video = picos_core::ImageFormat::from_path(&source.path)
+                .is_some_and(picos_core::ImageFormat::is_video);
+            FolderEntry {
+                name: file_name(&source.path),
+                path: source.path.to_string_lossy().into_owned(),
+                thumb: thumbnails.register(source),
+                video,
+            }
         })
         .collect();
     Ok(FolderListing { entries, index })
