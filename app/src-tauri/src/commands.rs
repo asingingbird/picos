@@ -203,24 +203,18 @@ pub async fn open_image(
     let path = PathBuf::from(path);
     grants.require_read(&path)?;
     let probe_path = path.clone();
-    let (mut info, modified, mut motion_source) = tauri::async_runtime::spawn_blocking(move || {
-        let (info, motion_source) = picos_core::probe_file_with_motion(&probe_path)?;
+    let grants_bg = grants.inner().clone();
+    let (info, modified, motion_source) = tauri::async_runtime::spawn_blocking(move || {
+        let (info, motion_source) =
+            picos_core::probe_file_with_motion_filter(&probe_path, |sidecar| {
+                grants_bg.require_read(sidecar).is_ok()
+            })?;
         let modified = std::fs::metadata(&probe_path)
             .and_then(|metadata| metadata.modified())
             .ok();
         Ok::<_, picos_core::Error>((info, modified, motion_source))
     })
     .await??;
-
-    // A companion `.MOV` symlink must not escape the granted folder.
-    if let Some(sidecar) = motion_source
-        .as_ref()
-        .and_then(picos_core::MotionSource::sidecar_path)
-        && grants.require_read(sidecar).is_err()
-    {
-        motion_source = None;
-        info.motion = None;
-    }
 
     let id = registry.register(&path, info, modified, motion_source);
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
@@ -269,12 +263,17 @@ pub async fn list_folder(
     grants: State<'_, PathGrants>,
 ) -> Result<FolderListing, CommandError> {
     grants.require_list_folder(Path::new(&path))?;
+    let grants_bg = grants.inner().clone();
     let (sources, index) = tauri::async_runtime::spawn_blocking(move || {
         let path = Path::new(&path);
+        let allow_sidecar = |sidecar: &Path| grants_bg.require_read(sidecar).is_ok();
         let (paths, index) = if path.is_dir() {
-            (picos_core::folder::list_images(path)?, None)
+            (
+                picos_core::folder::list_images_with_filter(path, allow_sidecar)?,
+                None,
+            )
         } else {
-            picos_core::folder::siblings(path)?
+            picos_core::folder::siblings_with_filter(path, allow_sidecar)?
         };
         Ok::<_, picos_core::Error>((Source::stat_all(paths), index))
     })

@@ -65,8 +65,8 @@ const MAX_DISPLAY_SIDE: u32 = 16_384;
 /// Maximum bytes returned for an open-ended `Range: bytes=start-` request.
 const MAX_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
 
-/// Maximum video size returned whole without a `Range` header (16 MiB).
-const MAX_WHOLE_VIDEO_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum video size returned whole without a `Range` header (64 MiB).
+const MAX_WHOLE_VIDEO_BYTES: u64 = 64 * 1024 * 1024;
 
 const WIDTH_HEADER: HeaderName = HeaderName::from_static("x-picos-width");
 const HEIGHT_HEADER: HeaderName = HeaderName::from_static("x-picos-height");
@@ -174,7 +174,11 @@ fn serve<R: Runtime>(
             Ok(rendition(tile))
         }
         Variant::Motion => serve_motion(&entry, head_only, range_header),
-        Variant::Video => serve_video(&entry, head_only, range_header),
+        Variant::Video => {
+            let registry = app.state::<Registry>();
+            let _io = registry.read_video_guard();
+            serve_video(&entry, head_only, range_header)
+        }
     }
 }
 
@@ -220,9 +224,15 @@ fn serve_video(
     let mime = entry.info.format.mime_type();
 
     if let Some(raw_range) = range_header {
-        let (start, end) = parse_byte_range(raw_range, total, MAX_RANGE_CHUNK)
-            .ok_or(ProtocolError::RangeNotSatisfiable(total))?;
-        return video_range_response(&mut file, total, mime, start, end, head_only);
+        match parse_byte_range(raw_range, total, MAX_RANGE_CHUNK) {
+            ParsedRange::Satisfiable(start, end) => {
+                return video_range_response(&mut file, total, mime, start, end, head_only);
+            }
+            ParsedRange::Unsatisfiable => {
+                return Err(ProtocolError::RangeNotSatisfiable(total));
+            }
+            ParsedRange::Ignore => {}
+        }
     }
 
     if head_only {
@@ -241,6 +251,13 @@ fn serve_video(
         file.take(total)
             .read_to_end(&mut body)
             .map_err(picos_core::Error::from)?;
+        if body.len() as u64 != total {
+            return Err(picos_core::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "video truncated while reading",
+            ))
+            .into());
+        }
         let mut resp = response(StatusCode::OK, mime, body);
         let headers = resp.headers_mut();
         headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
@@ -248,8 +265,8 @@ fn serve_video(
         return Ok(resp);
     }
 
-    let end = MAX_RANGE_CHUNK.saturating_sub(1).min(total - 1);
-    video_range_response(&mut file, total, mime, 0, end, false)
+    // Never return an unsolicited 206 Partial Content to an unranged GET (RFC 9110 §15.3.7).
+    Err(ProtocolError::PayloadTooLarge)
 }
 
 fn video_range_response(
@@ -273,6 +290,13 @@ fn video_range_response(
         file.take(len)
             .read_to_end(&mut buf)
             .map_err(picos_core::Error::from)?;
+        if buf.len() as u64 != len {
+            return Err(picos_core::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "video range truncated while reading",
+            ))
+            .into());
+        }
         buf
     };
     let mut resp = response(StatusCode::PARTIAL_CONTENT, mime, body);
@@ -285,50 +309,75 @@ fn video_range_response(
     Ok(resp)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParsedRange {
+    Satisfiable(u64, u64),
+    Unsatisfiable,
+    Ignore,
+}
+
 /// Parses an HTTP `Range: bytes=...` header against a file of `total` bytes,
-/// returning `(start, inclusive_end)`. Open-ended ranges are capped to
-/// `max_chunk` bytes so `<video>` streaming never loads a whole clip at once.
-fn parse_byte_range(header: &str, total: u64, max_chunk: u64) -> Option<(u64, u64)> {
-    if total == 0 {
-        return None;
+/// returning `(start, inclusive_end)`. All ranges (including explicit closed
+/// `bytes=start-end`) are capped to `max_chunk` bytes so `<video>` streaming
+/// never loads a multi-GB clip at once. Multi-range or non-`bytes` units are
+/// ignored per RFC 9110 §14.2.
+fn parse_byte_range(header: &str, total: u64, max_chunk: u64) -> ParsedRange {
+    let trimmed = header.trim();
+    let Some((unit, spec)) = trimmed.split_once('=') else {
+        return ParsedRange::Ignore;
+    };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return ParsedRange::Ignore;
     }
-    let spec = header.trim().strip_prefix("bytes=")?.trim();
-    // Only single byte ranges are served.
+    let spec = spec.trim();
+    // Ignore multi-range requests per RFC 9110 §14.2 (serve full representation).
     if spec.contains(',') {
-        return None;
+        return ParsedRange::Ignore;
     }
-    let (raw_start, raw_end) = spec.split_once('-')?;
+    if total == 0 {
+        return ParsedRange::Unsatisfiable;
+    }
+    let Some((raw_start, raw_end)) = spec.split_once('-') else {
+        return ParsedRange::Unsatisfiable;
+    };
     let (raw_start, raw_end) = (raw_start.trim(), raw_end.trim());
+    let chunk_span = max_chunk.saturating_sub(1);
 
     match (raw_start.is_empty(), raw_end.is_empty()) {
         // `bytes=start-end`
         (false, false) => {
-            let start = raw_start.parse::<u64>().ok()?;
-            let end = raw_end.parse::<u64>().ok()?;
+            let (Ok(start), Ok(end)) = (raw_start.parse::<u64>(), raw_end.parse::<u64>()) else {
+                return ParsedRange::Unsatisfiable;
+            };
             if start >= total || start > end {
-                return None;
+                return ParsedRange::Unsatisfiable;
             }
-            Some((start, end.min(total - 1)))
+            let capped_end = start.saturating_add(chunk_span).min(end).min(total - 1);
+            ParsedRange::Satisfiable(start, capped_end)
         }
         // `bytes=start-`
         (false, true) => {
-            let start = raw_start.parse::<u64>().ok()?;
+            let Ok(start) = raw_start.parse::<u64>() else {
+                return ParsedRange::Unsatisfiable;
+            };
             if start >= total {
-                return None;
+                return ParsedRange::Unsatisfiable;
             }
-            let capped_end = start.saturating_add(max_chunk.saturating_sub(1));
-            Some((start, capped_end.min(total - 1)))
+            let capped_end = start.saturating_add(chunk_span).min(total - 1);
+            ParsedRange::Satisfiable(start, capped_end)
         }
         // `bytes=-suffix`
         (true, false) => {
-            let suffix = raw_end.parse::<u64>().ok()?;
+            let Ok(suffix) = raw_end.parse::<u64>() else {
+                return ParsedRange::Unsatisfiable;
+            };
             if suffix == 0 {
-                return None;
+                return ParsedRange::Unsatisfiable;
             }
             let len = suffix.min(total).min(max_chunk);
-            Some((total - len, total - 1))
+            ParsedRange::Satisfiable(total - len, total - 1)
         }
-        (true, true) => None,
+        (true, true) => ParsedRange::Unsatisfiable,
     }
 }
 
@@ -345,38 +394,44 @@ fn serve_motion(
     let mime = motion.mime_type();
 
     if let Some(raw_range) = range_header {
-        let (start, end) = parse_byte_range(raw_range, total, MAX_RANGE_CHUNK)
-            .ok_or(ProtocolError::RangeNotSatisfiable(total))?;
-        let len = end - start + 1;
-        let body = if head_only {
-            Vec::new()
-        } else {
-            motion
-                .read_range(&entry.path, start, len)
-                .map_err(picos_core::Error::from)?
-        };
-        let mut resp = response(StatusCode::PARTIAL_CONTENT, mime, body);
-        let headers = resp.headers_mut();
-        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-        if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
-            headers.insert(header::CONTENT_RANGE, value);
+        match parse_byte_range(raw_range, total, MAX_RANGE_CHUNK) {
+            ParsedRange::Satisfiable(start, end) => {
+                let len = end - start + 1;
+                let body = if head_only {
+                    Vec::new()
+                } else {
+                    motion
+                        .read_range(&entry.path, start, len)
+                        .map_err(picos_core::Error::from)?
+                };
+                let mut resp = response(StatusCode::PARTIAL_CONTENT, mime, body);
+                let headers = resp.headers_mut();
+                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+                    headers.insert(header::CONTENT_RANGE, value);
+                }
+                headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+                return Ok(resp);
+            }
+            ParsedRange::Unsatisfiable => {
+                return Err(ProtocolError::RangeNotSatisfiable(total));
+            }
+            ParsedRange::Ignore => {}
         }
-        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-        Ok(resp)
-    } else {
-        let body = if head_only {
-            Vec::new()
-        } else {
-            motion
-                .read_range(&entry.path, 0, total)
-                .map_err(picos_core::Error::from)?
-        };
-        let mut resp = response(StatusCode::OK, mime, body);
-        let headers = resp.headers_mut();
-        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(total));
-        Ok(resp)
     }
+
+    let body = if head_only {
+        Vec::new()
+    } else {
+        motion
+            .read_range(&entry.path, 0, total)
+            .map_err(picos_core::Error::from)?
+    };
+    let mut resp = response(StatusCode::OK, mime, body);
+    let headers = resp.headers_mut();
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(total));
+    Ok(resp)
 }
 
 /// The ID in a `/thumb/{id}` URL, or `None` for any other route.
@@ -982,22 +1037,66 @@ mod tests {
         assert_eq!(motion.encoding, None);
 
         // Typical WKWebView 2-byte probe.
-        assert_eq!(parse_byte_range("bytes=0-1", 100, 32), Some((0, 1)));
+        assert_eq!(
+            parse_byte_range("bytes=0-1", 100, 32),
+            ParsedRange::Satisfiable(0, 1)
+        );
+        // Case-insensitive range unit.
+        assert_eq!(
+            parse_byte_range("BYTES=0-5", 100, 32),
+            ParsedRange::Satisfiable(0, 5)
+        );
+        // Closed range capped to max_chunk (protects against WKWebView requesting bytes=0-{total-1}).
+        assert_eq!(
+            parse_byte_range("bytes=0-99", 100, 32),
+            ParsedRange::Satisfiable(0, 31)
+        );
         // Open-ended range capped to max_chunk.
-        assert_eq!(parse_byte_range("bytes=0-", 100, 32), Some((0, 31)));
-        assert_eq!(parse_byte_range("bytes=90-", 100, 32), Some((90, 99)));
+        assert_eq!(
+            parse_byte_range("bytes=0-", 100, 32),
+            ParsedRange::Satisfiable(0, 31)
+        );
+        assert_eq!(
+            parse_byte_range("bytes=90-", 100, 32),
+            ParsedRange::Satisfiable(90, 99)
+        );
         // Suffix range.
-        assert_eq!(parse_byte_range("bytes=-16", 100, 32), Some((84, 99)));
-        assert_eq!(parse_byte_range("bytes=-500", 100, 32), Some((68, 99)));
-        // Explicit end clamped to EOF.
-        assert_eq!(parse_byte_range("bytes=50-500", 100, 32), Some((50, 99)));
-        // Invalid or out-of-bounds ranges.
-        assert_eq!(parse_byte_range("bytes=100-110", 100, 32), None);
-        assert_eq!(parse_byte_range("bytes=10-5", 100, 32), None);
-        assert_eq!(parse_byte_range("bytes=-0", 100, 32), None);
-        assert_eq!(parse_byte_range("bytes=0-1, 4-5", 100, 32), None);
-        assert_eq!(parse_byte_range("items=0-1", 100, 32), None);
-        assert_eq!(parse_byte_range("bytes=0-1", 0, 32), None);
+        assert_eq!(
+            parse_byte_range("bytes=-16", 100, 32),
+            ParsedRange::Satisfiable(84, 99)
+        );
+        assert_eq!(
+            parse_byte_range("bytes=-500", 100, 32),
+            ParsedRange::Satisfiable(68, 99)
+        );
+        // Explicit end clamped to EOF and max_chunk.
+        assert_eq!(
+            parse_byte_range("bytes=50-500", 100, 32),
+            ParsedRange::Satisfiable(50, 81)
+        );
+        // Unsatisfiable ranges.
+        assert_eq!(
+            parse_byte_range("bytes=100-110", 100, 32),
+            ParsedRange::Unsatisfiable
+        );
+        assert_eq!(
+            parse_byte_range("bytes=10-5", 100, 32),
+            ParsedRange::Unsatisfiable
+        );
+        assert_eq!(
+            parse_byte_range("bytes=-0", 100, 32),
+            ParsedRange::Unsatisfiable
+        );
+        assert_eq!(
+            parse_byte_range("bytes=0-1", 0, 32),
+            ParsedRange::Unsatisfiable
+        );
+        // Multi-range and non-bytes units are ignored per RFC 9110 §14.2.
+        assert_eq!(
+            parse_byte_range("bytes=0-1, 4-5", 100, 32),
+            ParsedRange::Ignore
+        );
+        assert_eq!(parse_byte_range("items=0-1", 100, 32), ParsedRange::Ignore);
 
         let error = ProtocolError::RangeNotSatisfiable(100).into_response();
         assert_eq!(error.status(), StatusCode::RANGE_NOT_SATISFIABLE);

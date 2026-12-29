@@ -52,19 +52,27 @@ pub async fn copy_image<R: Runtime>(
     .await?
 }
 
-/// Decodes a PNG frame captured from `<video>` and copies its RGBA pixels to
-/// the clipboard.
+/// Decodes a PNG frame captured from `<video>` (sent as a raw binary IPC body)
+/// and copies its RGBA pixels to the clipboard.
 #[tauri::command]
 pub async fn copy_video_frame<R: Runtime>(
-    bytes: Vec<u8>,
+    request: tauri::ipc::Request<'_>,
+    window: WebviewWindow<R>,
     app: AppHandle<R>,
 ) -> Result<(), CommandError> {
-    if bytes.len() > MAX_FRAME_BYTES {
+    if window.label() != MAIN {
+        return Err(CommandError::UnknownImage(0));
+    }
+    let tauri::ipc::InvokeBody::Raw(raw_bytes) = request.body() else {
+        return Err(picos_core::Error::InvalidEdit("expected binary frame body").into());
+    };
+    if raw_bytes.len() > MAX_FRAME_BYTES {
         return Err(picos_core::Error::InvalidEdit("frame exceeds size limit").into());
     }
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if !raw_bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(picos_core::Error::UnsupportedFormat.into());
     }
+    let bytes = raw_bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let pixels = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
             .map_err(picos_core::Error::from)?

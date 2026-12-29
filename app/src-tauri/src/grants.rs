@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use tauri::{Manager, Runtime, State, WebviewWindow};
@@ -50,9 +50,20 @@ impl PathKey {
     }
 }
 
+/// Compares two paths using the same normalization and OS case-folding rules as
+/// [`PathGrants`].
+pub(crate) fn path_key_eq(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        normalize_path(p)
+            .map(|norm| PathKey::from_normalized(&norm))
+            .unwrap_or_else(|| PathKey::from_normalized(p))
+    };
+    key(a) == key(b)
+}
+
 /// Session-scoped filesystem grants checked by every path-taking command.
-#[derive(Default)]
-pub struct PathGrants(Mutex<Grants>);
+#[derive(Clone, Default)]
+pub struct PathGrants(Arc<Mutex<Grants>>);
 
 #[derive(Default)]
 struct Grants {

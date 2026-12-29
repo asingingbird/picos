@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::SystemTime;
 
 use picos_core::edit::Op;
@@ -52,6 +52,9 @@ struct FileVersion {
 #[derive(Debug, Default)]
 pub struct Registry {
     inner: Mutex<Inner>,
+    /// Coordinates `serve_video` file reads against `save_video` in-place renames
+    /// (prevents Windows `ERROR_ACCESS_DENIED` sharing violations and stale reads).
+    video_io: RwLock<()>,
 }
 
 #[derive(Debug, Default)]
@@ -150,11 +153,38 @@ impl Registry {
         id
     }
 
+    /// Acquires a shared guard held while `serve_video` reads a video file.
+    pub fn read_video_guard(&self) -> RwLockReadGuard<'_, ()> {
+        self.video_io.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Acquires an exclusive guard held while `save_video` invalidates and replaces a video file.
+    pub fn write_video_guard(&self) -> RwLockWriteGuard<'_, ()> {
+        self.video_io
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Drops cached file-version mappings for `path` so a subsequent open
     /// always mints a fresh ID even when an in-place save preserves file size
     /// and coarse mtime (e.g. EXIF re-tag on FAT/exFAT/HFS+).
     pub fn invalidate(&self, path: &Path) {
-        self.lock().ids.retain(|version, _| version.path != path);
+        self.lock()
+            .ids
+            .retain(|version, _| !crate::grants::path_key_eq(&version.path, path));
+    }
+
+    /// Invalidates cached file-version mappings and removes video entries for
+    /// `path` so an old video ID can never serve bytes from a newly overwritten
+    /// file under `immutable` cache headers.
+    pub fn invalidate_video(&self, path: &Path) {
+        let mut inner = self.lock();
+        inner
+            .ids
+            .retain(|version, _| !crate::grants::path_key_eq(&version.path, path));
+        inner.entries.retain(|_, entry| {
+            !(entry.info.format.is_video() && crate::grants::path_key_eq(&entry.path, path))
+        });
     }
 
     /// Removes a transient entry (such as a superseded `edit_preview`).

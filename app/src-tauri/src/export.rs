@@ -93,10 +93,13 @@ pub async fn export_motion_video(
         .ok_or(CommandError::NotWritable(entry.info.format))?;
     grants.take_write(Path::new(&path))?;
     let still_path = entry.path;
+    let written = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         write_image_file_with(Path::new(&path), |file| motion.write_to(&still_path, file))
     })
     .await??;
+    registry.invalidate(Path::new(&written));
+    grants.grant_read_file(Path::new(&written));
     Ok(())
 }
 
@@ -111,7 +114,9 @@ pub async fn export_video(
     grants: State<'_, PathGrants>,
 ) -> Result<VideoEditResult, CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
-    if !entry.info.format.is_video() {
+    let editable =
+        entry.info.format.is_video() && entry.info.video.as_ref().is_some_and(|v| v.editable);
+    if !editable {
         return Err(CommandError::NotWritable(entry.info.format));
     }
     grants.take_write(Path::new(&path))?;
@@ -137,9 +142,10 @@ pub async fn export_video(
 /// Applies lossless container edits (`plan`) to video `id` and atomically
 /// replaces the original file.
 #[tauri::command]
-pub async fn save_video(
+pub async fn save_video<R: Runtime>(
     id: u64,
     plan: VideoEditPlan,
+    app: AppHandle<R>,
     registry: State<'_, Registry>,
 ) -> Result<VideoEditResult, CommandError> {
     let entry = registry.get(id).ok_or(CommandError::UnknownImage(id))?;
@@ -149,47 +155,114 @@ pub async fn save_video(
         return Err(CommandError::NotWritable(entry.info.format));
     }
     let saved_path = entry.path.clone();
-    let invalidate_path = saved_path.clone();
     let src_path = entry.path;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut outcome = None;
-        write_image_file_with(&saved_path, |file| {
-            let res = video_edit::apply_video_edit(&src_path, &plan, file)?;
-            outcome = Some(res);
-            Ok::<(), CommandError>(())
-        })?;
-        Ok::<VideoEditResult, CommandError>(
-            outcome.ok_or(picos_core::Error::InvalidEdit("missing video edit result"))?,
-        )
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = match saved_path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        let replaced = fs::metadata(&saved_path).ok();
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        if replaced.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut temp = builder.tempfile_in(folder)?;
+        let res = video_edit::apply_video_edit(&src_path, &plan, temp.as_file_mut())?;
+        if let Some(ref replaced_meta) = replaced {
+            keep_attributes(replaced_meta, &saved_path, temp.as_file(), temp.path())?;
+        }
+        temp.as_file().sync_all()?;
+
+        // Wait for active `serve_video` reads to finish and drop old video entries
+        // before replacing the file on disk (avoids Windows sharing violations and stale ranges).
+        let reg = app.state::<Registry>();
+        let _io_guard = reg.write_video_guard();
+        reg.invalidate_video(&saved_path);
+        let file = temp.persist(&saved_path).map_err(|error| error.error)?;
+        if let Some(ref replaced_meta) = replaced {
+            keep_creation_date(replaced_meta, &file);
+        }
+        Ok::<VideoEditResult, CommandError>(res)
     })
-    .await??;
-    registry.invalidate(&invalidate_path);
-    Ok(result)
+    .await?
 }
 
-/// Writes an encoded video frame (PNG or JPEG) captured by the webview to `path`.
+/// Writes an encoded video frame (PNG or JPEG) sent as a raw binary IPC body to
+/// the destination path in the percent-encoded `x-picos-path` header.
 #[tauri::command]
 pub async fn save_video_frame(
-    path: String,
-    bytes: Vec<u8>,
+    request: tauri::ipc::Request<'_>,
     registry: State<'_, Registry>,
     grants: State<'_, PathGrants>,
 ) -> Result<(), CommandError> {
-    if bytes.len() > MAX_FRAME_BYTES {
+    let raw_path = request
+        .headers()
+        .get("x-picos-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(picos_core::Error::InvalidEdit(
+            "missing frame destination path",
+        ))?;
+    let path = percent_decode_utf8(raw_path).ok_or(picos_core::Error::InvalidEdit(
+        "invalid frame destination path",
+    ))?;
+    let tauri::ipc::InvokeBody::Raw(raw_bytes) = request.body() else {
+        return Err(picos_core::Error::InvalidEdit("expected binary frame body").into());
+    };
+    if raw_bytes.len() > MAX_FRAME_BYTES {
         return Err(picos_core::Error::InvalidEdit("frame exceeds size limit").into());
     }
-    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
-    let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
-    if !is_png && !is_jpeg {
+    let img_fmt = if raw_bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        image::ImageFormat::Png
+    } else if raw_bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        image::ImageFormat::Jpeg
+    } else {
         return Err(picos_core::Error::UnsupportedFormat.into());
-    }
+    };
+    let bytes = raw_bytes.clone();
     grants.take_write(Path::new(&path))?;
     let written = path.clone();
-    tauri::async_runtime::spawn_blocking(move || write_image_file(Path::new(&path), &bytes))
-        .await??;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate that the frame payload is a readable PNG/JPEG before writing it to disk.
+        image::ImageReader::with_format(io::Cursor::new(&bytes), img_fmt)
+            .into_dimensions()
+            .map_err(|_| picos_core::Error::UnsupportedFormat)?;
+        write_image_file(Path::new(&path), &bytes)?;
+        Ok::<(), CommandError>(())
+    })
+    .await??;
     registry.invalidate(Path::new(&written));
     grants.grant_read_file(Path::new(&written));
     Ok(())
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex_digit(*bytes.get(i + 1)?)?;
+            let lo = hex_digit(*bytes.get(i + 2)?)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// Writes `bytes` to `path` through a temporary file in the same folder
