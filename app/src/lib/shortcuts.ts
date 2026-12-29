@@ -11,10 +11,11 @@
  * `?` needs no `Shift`.
  */
 import type { MessageKey } from './i18n/index.svelte';
-import { isMac, offersOcr, offersUpscale, platform } from './platform';
+import { isMac, offersOcr, offersPhotosPicker, offersUpscale, platform } from './platform';
 
 export type ActionId =
   | 'open'
+  | 'openPhotos'
   | 'previous'
   | 'next'
   | 'first'
@@ -93,6 +94,9 @@ function revealLabel(): MessageKey {
 
 export const ACTIONS: readonly ActionSpec[] = [
   { id: 'open', label: 'action.open', group: 'file', keys: ['Mod+O'] },
+  ...(offersPhotosPicker
+    ? [{ id: 'openPhotos', label: 'action.openPhotos', group: 'file', keys: ['Mod+Shift+O'] } as const]
+    : []),
   { id: 'copyImage', label: 'action.copyImage', group: 'file', keys: ['Mod+C'] },
   { id: 'copyPath', label: 'action.copyPath', group: 'file', keys: ['Mod+Shift+C'] },
   { id: 'reveal', label: revealLabel(), group: 'file', keys: [] },

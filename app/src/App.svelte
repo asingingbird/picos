@@ -90,7 +90,7 @@
     type RecentFile,
   } from './lib/ipc/api';
   import { defaultOpenDir, defaultSaveDir, rememberOpenPath, rememberSavePath } from './lib/last-dirs';
-  import { isMac, platform } from './lib/platform';
+  import { isMac, offersPhotosPicker, platform } from './lib/platform';
   import { settings } from './lib/settings.svelte';
   import {
     ACTIONS,
@@ -263,6 +263,7 @@
   function barEnabled(id: ActionId): boolean {
     switch (id) {
       case 'open':
+      case 'openPhotos':
       case 'screenshot':
       case 'commandPalette':
       case 'info':
@@ -413,6 +414,8 @@
     switch (id) {
       case 'open':
         return void openDialog();
+      case 'openPhotos':
+        return void openPhotosDialog();
       case 'previous':
         return void viewer.go(-1);
       case 'next':
@@ -864,6 +867,7 @@
 
   /** The ⋯ menu: what the HUD does not show, and the title bar tools the user left out of the bar or a narrow window hides. */
   const MENU: readonly ActionId[] = [
+    'openPhotos',
     'rotateLeft',
     'rotateRight',
     'flipHorizontal',
@@ -952,6 +956,22 @@
     if (path) {
       rememberOpenPath(path);
       await openFrom(path, false);
+    }
+  }
+
+  let pickingPhotos = false;
+
+  async function openPhotosDialog(): Promise<void> {
+    if (!offersPhotosPicker || pickingPhotos) return;
+    pickingPhotos = true;
+    try {
+      const paths = await api.dialogOpenPhotos();
+      const [first] = paths;
+      if (first) await viewer.openFile(first);
+    } catch {
+      showToast(t('toast.photosFailed'));
+    } finally {
+      pickingPhotos = false;
     }
   }
 
@@ -1659,6 +1679,7 @@
             bind:this={viewerView}
             {viewer}
             onopen={openDialog}
+            onopenphotos={offersPhotosPicker ? openPhotosDialog : undefined}
             onopenrecent={(path) => void openFrom(path, true)}
             {ondisplay}
             {dropping}

@@ -21,6 +21,7 @@ import {
   FolderSearch,
   GalleryHorizontal,
   Gauge,
+  Images,
   Info,
   Keyboard,
   Layers,
@@ -63,6 +64,7 @@ export type ToolIcon = Component<{ size?: number; strokeWidth?: number }>;
 
 export const TOOL_ICONS: Partial<Record<ActionId, ToolIcon>> = {
   open: FolderOpen,
+  openPhotos: Images,
   copyImage: Copy,
   copyPath: ClipboardCopy,
   reveal: FolderSearch,

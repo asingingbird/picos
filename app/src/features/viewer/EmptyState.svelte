@@ -10,10 +10,11 @@
 
   interface Props {
     onopen: () => void;
+    onopenphotos?: () => void;
     onopenrecent: (path: string) => void;
   }
 
-  let { onopen, onopenrecent }: Props = $props();
+  let { onopen, onopenphotos, onopenrecent }: Props = $props();
 
   /** Recent files shown under the Open button. */
   const SHOWN_RECENT = 5;
@@ -48,7 +49,12 @@
   <p>
     {shortcut ? t('viewer.empty.hint', { shortcut }) : t('viewer.empty.hintNoShortcut')}
   </p>
-  <Button variant="primary" onclick={onopen}>{t('viewer.open')}</Button>
+  <div class="actions">
+    <Button variant="primary" onclick={onopen}>{t('viewer.open')}</Button>
+    {#if onopenphotos}
+      <Button variant="secondary" onclick={onopenphotos}>{t('viewer.openPhotos')}</Button>
+    {/if}
+  </div>
 
   {#if recent.length > 0}
     <section class="recent picos-card" aria-labelledby="recent-heading">
@@ -107,6 +113,13 @@
     margin: 0 0 var(--space-3);
     color: var(--text-secondary);
     font: var(--text-body);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
   }
 
   .recent {

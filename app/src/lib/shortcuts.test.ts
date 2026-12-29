@@ -5,9 +5,12 @@ import type * as ShortcutsModule from './shortcuts';
 type Shortcuts = typeof ShortcutsModule;
 
 /** The module as it behaves on `platform`, which it reads once at load. */
-async function on(platform: 'macos' | 'windows'): Promise<Shortcuts> {
+async function on(
+  platform: 'macos' | 'windows',
+  extra: { photosPicker?: boolean } = {},
+): Promise<Shortcuts> {
   vi.resetModules();
-  vi.stubGlobal('window', { __PICOS__: { platform } });
+  vi.stubGlobal('window', { __PICOS__: { platform, ...extra } });
   vi.stubGlobal('navigator', { languages: ['en-US'] });
   vi.stubGlobal('document', { documentElement: {} });
   return import('./shortcuts');
@@ -109,6 +112,17 @@ describe('bindings', () => {
   it('gives every action a unique default shortcut', async () => {
     const { ACTIONS } = await on('windows');
     const chords = ACTIONS.flatMap((action) => action.keys);
+    expect(new Set(chords).size).toBe(chords.length);
+  });
+
+  it('offers openPhotos with a unique shortcut only when photosPicker is true', async () => {
+    const without = await on('macos');
+    expect(without.ACTIONS.some((action) => action.id === 'openPhotos')).toBe(false);
+
+    const enabled = await on('macos', { photosPicker: true });
+    const openPhotos = enabled.ACTIONS.find((action) => action.id === 'openPhotos');
+    expect(openPhotos?.keys).toEqual(['Mod+Shift+O']);
+    const chords = enabled.ACTIONS.flatMap((action) => action.keys);
     expect(new Set(chords).size).toBe(chords.length);
   });
 });

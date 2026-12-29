@@ -65,6 +65,7 @@
   interface Props {
     viewer: ViewerState;
     onopen: () => void;
+    onopenphotos?: () => void;
     /** Opens a file from the empty state's recent list. */
     onopenrecent: (path: string) => void;
     /** Fires when a rendition reaches the screen (used by the P0 measurements and the slideshow). */
@@ -115,6 +116,7 @@
   let {
     viewer,
     onopen,
+    onopenphotos,
     onopenrecent,
     ondisplay,
     dropping = false,
@@ -1137,7 +1139,7 @@
         <WatermarkLayer tool={watermark} {view} {matrix} size={imageSize} />
       {/if}
     {:else if !viewer.current}
-      <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenrecent} /></div>
+      <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenphotos} {onopenrecent} /></div>
     {/if}
   </div>
 

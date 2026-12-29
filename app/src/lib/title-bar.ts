@@ -15,6 +15,7 @@ export type TitleBarSide = keyof TitleBarLayout;
 /** Every action the title bar can hold, in the order the shelf lists them. */
 export const BAR_TOOLS: readonly ActionId[] = [
   'open',
+  'openPhotos',
   'copyImage',
   'copyPath',
   'reveal',

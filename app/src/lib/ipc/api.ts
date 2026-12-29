@@ -469,6 +469,8 @@ export const api = {
       filters: options.filters ?? [],
       title: options.title ?? null,
     }),
+  /** Native macOS Photos picker sheet; returns staged file paths in selection order. */
+  dialogOpenPhotos: () => invoke<string[]>('dialog_open_photos'),
   /** Native Open Folder dialog; Rust grants read (and optional write) access for the picked folder. */
   dialogOpenFolder: (options: { defaultPath?: string; title?: string; forWrite?: boolean } = {}) =>
     invoke<string | null>('dialog_open_folder', {

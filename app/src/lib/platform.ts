@@ -9,7 +9,13 @@ declare global {
      * (macOS only): the OS's Reduce motion setting when the window opened
      * (`lib/motion.ts`).
      */
-    __PICOS__?: { platform: Platform; ai: boolean; upscale?: boolean; reduceMotion?: boolean };
+    __PICOS__?: {
+      platform: Platform;
+      ai: boolean;
+      upscale?: boolean;
+      photosPicker?: boolean;
+      reduceMotion?: boolean;
+    };
   }
 }
 
@@ -24,3 +30,5 @@ export const drawsCaptionButtons = platform === 'linux';
 export const offersOcr = window.__PICOS__?.ai ?? false;
 /** Whether AI upscale is offered: where OCR is, for the same reason. */
 export const offersUpscale = window.__PICOS__?.upscale ?? false;
+/** Whether the native macOS Photos Library picker (`PHPickerViewController`) is offered (macOS 13+). */
+export const offersPhotosPicker = window.__PICOS__?.photosPicker ?? false;
