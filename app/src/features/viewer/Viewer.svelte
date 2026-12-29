@@ -66,6 +66,7 @@
     viewer: ViewerState;
     onopen: () => void;
     onopenphotos?: () => void;
+    pickingPhotos?: boolean;
     /** Opens a file from the empty state's recent list. */
     onopenrecent: (path: string) => void;
     /** Fires when a rendition reaches the screen (used by the P0 measurements and the slideshow). */
@@ -117,6 +118,7 @@
     viewer,
     onopen,
     onopenphotos,
+    pickingPhotos = false,
     onopenrecent,
     ondisplay,
     dropping = false,
@@ -1139,7 +1141,7 @@
         <WatermarkLayer tool={watermark} {view} {matrix} size={imageSize} />
       {/if}
     {:else if !viewer.current}
-      <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenphotos} {onopenrecent} /></div>
+      <div class="message" class:covered={dropping}><EmptyState {onopen} {onopenphotos} {pickingPhotos} {onopenrecent} /></div>
     {/if}
   </div>
 

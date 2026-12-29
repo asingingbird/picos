@@ -11,10 +11,11 @@
   interface Props {
     onopen: () => void;
     onopenphotos?: () => void;
+    pickingPhotos?: boolean;
     onopenrecent: (path: string) => void;
   }
 
-  let { onopen, onopenphotos, onopenrecent }: Props = $props();
+  let { onopen, onopenphotos, pickingPhotos = false, onopenrecent }: Props = $props();
 
   /** Recent files shown under the Open button. */
   const SHOWN_RECENT = 5;
@@ -52,7 +53,7 @@
   <div class="actions">
     <Button variant="primary" onclick={onopen}>{t('viewer.open')}</Button>
     {#if onopenphotos}
-      <Button variant="secondary" onclick={onopenphotos}>{t('viewer.openPhotos')}</Button>
+      <Button variant="secondary" disabled={pickingPhotos} onclick={onopenphotos}>{t('viewer.openPhotos')}</Button>
     {/if}
   </div>
 

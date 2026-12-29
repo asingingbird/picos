@@ -867,7 +867,6 @@
 
   /** The ⋯ menu: what the HUD does not show, and the title bar tools the user left out of the bar or a narrow window hides. */
   const MENU: readonly ActionId[] = [
-    'openPhotos',
     'rotateLeft',
     'rotateRight',
     'flipHorizontal',
@@ -959,11 +958,12 @@
     }
   }
 
-  let pickingPhotos = false;
+  let pickingPhotos = $state(false);
 
   async function openPhotosDialog(): Promise<void> {
     if (!offersPhotosPicker || pickingPhotos) return;
     pickingPhotos = true;
+    viewerView?.pauseVideo();
     try {
       const paths = await api.dialogOpenPhotos();
       const [first] = paths;
@@ -1680,6 +1680,7 @@
             {viewer}
             onopen={openDialog}
             onopenphotos={offersPhotosPicker ? openPhotosDialog : undefined}
+            {pickingPhotos}
             onopenrecent={(path) => void openFrom(path, true)}
             {ondisplay}
             {dropping}
