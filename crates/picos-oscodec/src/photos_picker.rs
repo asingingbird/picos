@@ -56,7 +56,7 @@ extern "C" fn trampoline(
         }
         Ok(out)
     };
-    done(result);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| done(result)));
 }
 
 /// Whether the system Photos picker is available on this macOS version.

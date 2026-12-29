@@ -123,17 +123,36 @@ static BOOL picos_is_video_ext(NSString *extLower) {
     return [sExts containsObject:extLower];
 }
 
+static NSString *picos_strip_matching_ext(NSString *raw, NSString *ext) {
+    if (raw == nil || ext == nil || ext.length == 0) {
+        return raw;
+    }
+    NSString *suffix = [@"." stringByAppendingString:ext];
+    if (raw.length > suffix.length &&
+        [raw compare:suffix
+             options:(NSCaseInsensitiveSearch | NSAnchoredSearch | NSBackwardsSearch)
+               range:NSMakeRange(raw.length - suffix.length, suffix.length)] == NSOrderedSame) {
+        return [raw substringToIndex:raw.length - suffix.length];
+    }
+    return raw;
+}
+
 static NSString *picos_reserve_stem(
     NSString *destDir,
     NSString *baseStem,
     NSString *primaryExt,
-    NSString * _Nullable pairedExt
+    NSString * _Nullable pairedExt,
+    NSMutableSet<NSString *> *usedStems
 ) {
     NSFileManager *fm = [NSFileManager defaultManager];
     for (NSUInteger suffix = 0; suffix < 100000; suffix++) {
         NSString *stem = (suffix == 0)
             ? baseStem
             : [NSString stringWithFormat:@"%@-%lu", baseStem, (unsigned long)suffix];
+        NSString *key = [stem lowercaseString];
+        if ([usedStems containsObject:key]) {
+            continue;
+        }
         NSString *primaryPath = [destDir stringByAppendingPathComponent:
             [NSString stringWithFormat:@"%@.%@", stem, primaryExt]];
         BOOL exists = [fm fileExistsAtPath:primaryPath];
@@ -143,10 +162,13 @@ static NSString *picos_reserve_stem(
             exists = [fm fileExistsAtPath:pairedPath];
         }
         if (!exists) {
+            [usedStems addObject:key];
             return stem;
         }
     }
-    return [NSString stringWithFormat:@"%@-%@", baseStem, [[NSUUID UUID] UUIDString]];
+    NSString *fallback = [NSString stringWithFormat:@"%@-%@", baseStem, [[NSUUID UUID] UUIDString]];
+    [usedStems addObject:[fallback lowercaseString]];
+    return fallback;
 }
 
 static NSString *picos_copy_temp_url(
@@ -155,6 +177,7 @@ static NSString *picos_copy_temp_url(
     NSString * _Nullable suggestedStem,
     NSString * _Nullable reservedStem,
     NSString *fallbackExt,
+    NSMutableSet<NSString *> *usedStems,
     NSString * _Nullable *outStem,
     NSError **outError
 ) {
@@ -168,10 +191,11 @@ static NSString *picos_copy_temp_url(
     NSString *ext = picos_sanitize_ext(urlExt, fallbackExt);
     NSString *stem = reservedStem;
     if (stem == nil) {
-        NSString *base = picos_sanitize_stem(
-            (suggestedStem != nil && suggestedStem.length > 0) ? suggestedStem : urlStem
-        );
-        stem = picos_reserve_stem(destDir, base, ext, nil);
+        NSString *candidate = (suggestedStem != nil && suggestedStem.length > 0)
+            ? picos_strip_matching_ext(suggestedStem, ext)
+            : urlStem;
+        NSString *base = picos_sanitize_stem(candidate);
+        stem = picos_reserve_stem(destDir, base, ext, nil, usedStems);
     }
     NSString *destPath = [destDir stringByAppendingPathComponent:
         [NSString stringWithFormat:@"%@.%@", stem, ext]];
@@ -193,6 +217,7 @@ static NSString *picos_copy_temp_url(
 @property (nonatomic, strong) NSWindow *parentWindow;
 @property (nonatomic, strong) NSWindow *sheetWindow;
 @property (nonatomic, strong) dispatch_queue_t fileQueue;
+@property (nonatomic, strong) NSMutableSet<NSString *> *usedStems;
 @property (nonatomic, assign) BOOL didPick;
 @property (nonatomic, assign) BOOL finished;
 - (void)sheetDidEnd;
@@ -215,6 +240,7 @@ static PicosPhotosPickerSession *gActiveSession = nil;
         _parentWindow = parentWindow;
         _sheetWindow = sheetWindow;
         _fileQueue = dispatch_queue_create("io.github.asingingbird.picos.photos-copy", DISPATCH_QUEUE_SERIAL);
+        _usedStems = [NSMutableSet set];
         _didPick = NO;
         _finished = NO;
     }
@@ -227,6 +253,8 @@ static PicosPhotosPickerSession *gActiveSession = nil;
             return;
         }
         self.finished = YES;
+        self.sheetWindow = nil;
+        self.parentWindow = nil;
         if (gActiveSession == self) {
             gActiveSession = nil;
         }
@@ -296,7 +324,7 @@ static PicosPhotosPickerSession *gActiveSession = nil;
         }
         dispatch_sync(self.fileQueue, ^{
             NSError *copyErr = nil;
-            NSString *destPath = picos_copy_temp_url(url, destDir, suggested, nil, fallbackExt, nil, &copyErr);
+            NSString *destPath = picos_copy_temp_url(url, destDir, suggested, nil, fallbackExt, self.usedStems, nil, &copyErr);
             if (destPath != nil) {
                 slots[index] = destPath;
             } else if (copyErr != nil && errorBox.count == 0) {
@@ -324,7 +352,7 @@ static PicosPhotosPickerSession *gActiveSession = nil;
         __block NSString *stem = nil;
         dispatch_sync(self.fileQueue, ^{
             NSError *copyErr = nil;
-            NSString *destPath = picos_copy_temp_url(imgURL, destDir, suggested, nil, @"heic", &stem, &copyErr);
+            NSString *destPath = picos_copy_temp_url(imgURL, destDir, suggested, nil, @"heic", self.usedStems, &stem, &copyErr);
             if (destPath != nil) {
                 slots[index] = destPath;
             } else if (copyErr != nil && errorBox.count == 0) {
@@ -393,12 +421,11 @@ static PicosPhotosPickerSession *gActiveSession = nil;
                 dispatch_sync(self.fileQueue, ^{
                     NSString *imgExt = picos_sanitize_ext([imageURL pathExtension], @"heic");
                     NSString *vidExt = videoURL != nil ? picos_sanitize_ext([videoURL pathExtension], @"mov") : nil;
-                    NSString *baseStem = picos_sanitize_stem(
-                        (suggested != nil && suggested.length > 0)
-                            ? suggested
-                            : [[imageURL lastPathComponent] stringByDeletingPathExtension]
-                    );
-                    NSString *stem = picos_reserve_stem(destDir, baseStem, imgExt, vidExt);
+                    NSString *candidate = (suggested != nil && suggested.length > 0)
+                        ? picos_strip_matching_ext(suggested, imgExt)
+                        : [[imageURL lastPathComponent] stringByDeletingPathExtension];
+                    NSString *baseStem = picos_sanitize_stem(candidate);
+                    NSString *stem = picos_reserve_stem(destDir, baseStem, imgExt, vidExt, self.usedStems);
                     NSError *copyErr = nil;
                     NSString *imgDest = [destDir stringByAppendingPathComponent:
                         [NSString stringWithFormat:@"%@.%@", stem, imgExt]];
@@ -443,6 +470,8 @@ static PicosPhotosPickerSession *gActiveSession = nil;
     if (self.parentWindow != nil && self.sheetWindow != nil) {
         [self.parentWindow endSheet:self.sheetWindow];
     }
+    self.sheetWindow = nil;
+    self.parentWindow = nil;
 
     if (results.count == 0) {
         [self finishWithPaths:@[] error:nil];
@@ -484,8 +513,9 @@ static PicosPhotosPickerSession *gActiveSession = nil;
                 [paths addObject:item];
             }
         }
-        if (paths.count == 0 && errorBox.count > 0) {
-            [self finishWithPaths:@[] error:errorBox.firstObject];
+        if (paths.count == 0) {
+            NSString *message = errorBox.firstObject ?: @"failed to load selected items from Photos";
+            [self finishWithPaths:@[] error:message];
         } else {
             [self finishWithPaths:paths error:nil];
         }
