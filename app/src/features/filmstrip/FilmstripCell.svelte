@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { ImageOff } from '@lucide/svelte';
+  import { Film, ImageOff } from '@lucide/svelte';
 
   import type { FolderEntry } from '../../lib/ipc/api';
   import { thumbUrl } from '../../lib/ipc/protocol';
+
+  const extLabel = $derived.by(() => {
+    const dot = entry.name.lastIndexOf('.');
+    return dot > 0 ? entry.name.slice(dot + 1).toUpperCase().slice(0, 4) : 'VID';
+  });
 
   interface Props {
     entry: FolderEntry;
@@ -64,7 +69,12 @@
   style:width="{size}px"
   style:height="{size}px"
 >
-  {#if failed === entry.thumb}
+  {#if entry.video}
+    <div class="video-badge" aria-hidden="true">
+      <Film size={16} strokeWidth={1.5} />
+      <span class="video-ext">{extLabel}</span>
+    </div>
+  {:else if failed === entry.thumb}
     <ImageOff size={16} strokeWidth={1.5} aria-hidden="true" />
   {:else if requested}
     <img
@@ -93,6 +103,23 @@
   .cell :global(svg) {
     width: var(--icon-size);
     height: var(--icon-size);
+  }
+
+  .video-badge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--text-secondary);
+  }
+
+  .video-ext {
+    font: var(--text-caption);
+    font-size: calc(9px * var(--ui-scale));
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1;
   }
 
   img {

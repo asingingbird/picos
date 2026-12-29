@@ -12,13 +12,16 @@ import type {
   ImageMetadata,
   OpenedImage,
   RawFormat,
+  VideoFormat,
 } from '../../lib/ipc/api';
+import { formatTimecode } from '../video/video-edit.svelte';
 
 /** Looks up a message in the current language (`t` from `lib/i18n`). */
 export type Translate = (key: MessageKey, params?: Params) => string;
 
 export type SectionId =
   | 'file'
+  | 'video'
   | 'camera'
   | 'exposure'
   | 'dateTaken'
@@ -61,6 +64,15 @@ const FORMAT_NAMES: Record<ImageFormat, string> = {
   pef: 'Pentax PEF',
   srw: 'Samsung SRW',
   raf: 'Fujifilm RAF',
+  mp4: 'MP4',
+  mov: 'QuickTime',
+  webm: 'WebM',
+};
+
+const VIDEO_FORMATS: Record<VideoFormat, true> = {
+  mp4: true,
+  mov: true,
+  webm: true,
 };
 
 /** RAW formats, which show the preview the camera embeds and say so in their kind. */
@@ -77,9 +89,12 @@ const RAW_FORMATS: Record<RawFormat, true> = {
   raf: true,
 };
 
-/** The info panel's kind of a file: `JPEG image`, `Canon CR3 (preview)`. */
+/** The info panel's kind of a file: `JPEG image`, `Canon CR3 (preview)`, `MP4 video`. */
 export function formatKind(format: ImageFormat, t: Translate): string {
   const name = FORMAT_NAMES[format];
+  if (Object.hasOwn(VIDEO_FORMATS, format)) {
+    return t('inspector.videoKindValue', { format: name });
+  }
   return Object.hasOwn(RAW_FORMATS, format)
     ? t('format.rawPreview', { format: name })
     : t('inspector.kindValue', { format: name });
@@ -376,6 +391,21 @@ export function inspectorSections(
     ['inspector.modified', modified === null ? null : formatDateTime(modified, locale)],
     ['inspector.folder', folderOf(image.path)],
   ]);
+
+  if (info.video) {
+    const v = info.video;
+    add('video', 'inspector.video', [
+      ['inspector.duration', formatTimecode(v.durationSecs)],
+      [
+        'inspector.frameRate',
+        v.fps > 0 ? t('inspector.frameRateValue', { value: formatNumber(locale, v.fps, 2) }) : null,
+      ],
+      ['inspector.frames', v.frameCount > 0 ? formatNumber(locale, v.frameCount) : null],
+      ['inspector.videoCodec', v.videoCodec ?? null],
+      ['inspector.audioCodec', v.hasAudio ? (v.audioCodec ?? null) : t('inspector.noAudio')],
+    ]);
+    return sections;
+  }
 
   add('camera', 'inspector.camera', [
     ['inspector.model', formatCamera(exif.make, exif.model)],

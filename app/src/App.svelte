@@ -50,6 +50,9 @@
   import CustomizeTitleBar from './features/titlebar/CustomizeTitleBar.svelte';
   import { setTray, trayLabels } from './features/tray/tray';
   import UpscaleSheet from './features/upscale/UpscaleSheet.svelte';
+  import { VideoEditDocument } from './features/video/video-edit.svelte';
+  import VideoEditPanel from './features/video/VideoEditPanel.svelte';
+  import VideoExportSheet from './features/video/VideoExportSheet.svelte';
   import { Slideshow } from './features/viewer/slideshow.svelte';
   import type { DisplayEvent } from './features/viewer/types';
   import Viewer from './features/viewer/Viewer.svelte';
@@ -86,7 +89,7 @@
     type QrFound,
     type RecentFile,
   } from './lib/ipc/api';
-  import { defaultOpenDir, rememberOpenPath } from './lib/last-dirs';
+  import { defaultOpenDir, defaultSaveDir, rememberOpenPath, rememberSavePath } from './lib/last-dirs';
   import { isMac, platform } from './lib/platform';
   import { settings } from './lib/settings.svelte';
   import {
@@ -119,6 +122,8 @@
   /** The alert saying that macOS has not given picos the screen (DESIGN.md §6.5). */
   let captureDenied = $state(false);
   let exporting = $state(false);
+  let videoExporting = $state(false);
+  let videoExportMode = $state<'video' | 'frame'>('video');
   let stitching = $state(false);
   /** The Customize Title Bar sheet (DESIGN.md §7.2). */
   let customizing = $state(false);
@@ -165,6 +170,9 @@
   let menuOpen = $state(false);
   /** Edit mode's document while it is on (DESIGN.md §6.2); null in the viewer. */
   let edit = $state<EditState | null>(null);
+  /** Lossless container edit session when editing a video. */
+  let videoEdit = $state<VideoEditDocument | null>(null);
+  let videoEditSource = -1;
   /** The ID of the file being edited, as the viewer opened it. */
   let editSource = -1;
   /** The edit tool while one is open (crop over the viewer, or resize in the panel). */
@@ -217,7 +225,7 @@
   function barPressed(id: ActionId): boolean | undefined {
     switch (id) {
       case 'edit':
-        return edit !== null;
+        return edit !== null || videoEdit !== null;
       case 'info':
         return settings.value.inspector;
       case 'filmstrip':
@@ -251,6 +259,8 @@
   }
 
   const image = $derived(viewer.error ? null : viewer.current);
+  const isVideo = $derived(Boolean(image?.info.video));
+  const stillEntries = $derived(viewer.entries.filter((entry) => !entry.video));
   const title = $derived(viewer.current?.name ?? 'picos');
   const detail = $derived.by(() => {
     const current = viewer.current;
@@ -270,7 +280,7 @@
   // Prompts mounted outside the app (the update question) step aside for
   // the info or edit panel at the right.
   $effect(() => {
-    const panel = !fullscreen && (edit !== null || settings.value.inspector);
+    const panel = !fullscreen && (edit !== null || videoEdit !== null || settings.value.inspector);
     document.documentElement.style.setProperty('--side-panel', panel ? 'var(--inspector-width)' : '0px');
   });
 
@@ -299,22 +309,25 @@
     switch (id) {
       // Edit mode stays on one image until it is done.
       case 'previous':
-        return edit === null && viewer.hasPrevious;
+        return edit === null && videoEdit === null && viewer.hasPrevious;
       case 'next':
-        return edit === null && viewer.hasNext;
+        return edit === null && videoEdit === null && viewer.hasNext;
       case 'first':
       case 'last':
+        return edit === null && videoEdit === null && viewer.entries.length > 1;
       case 'slideshow':
-        return edit === null && viewer.entries.length > 1;
+        return edit === null && videoEdit === null && !isVideo && viewer.entries.length > 1;
       case 'removeMetadata':
+        return edit === null && !isVideo && image !== null;
       case 'trash':
-        return edit === null && image !== null;
+        return edit === null && videoEdit === null && image !== null;
       case 'save':
+        if (videoEdit) return videoEdit.editable && videoEdit.changed;
         return edit !== null && edit.ops.length > 0;
       case 'undo':
-        return edit?.canUndo ?? false;
+        return videoEdit ? videoEdit.canUndo : (edit?.canUndo ?? false);
       case 'redo':
-        return edit?.canRedo ?? false;
+        return videoEdit ? videoEdit.canRedo : (edit?.canRedo ?? false);
       case 'zoomIn':
       case 'zoomOut':
       case 'fit':
@@ -327,26 +340,48 @@
       case 'copyPath':
       case 'reveal':
       case 'edit':
+      case 'export':
+        return image !== null;
       case 'crop':
       case 'annotate':
       case 'resize':
       case 'adjust':
       case 'watermark':
-      case 'export':
       case 'pin':
       case 'recognizeText':
       case 'upscale':
       case 'extractPalette':
-        return image !== null;
+      case 'pickColor':
+        return image !== null && !isVideo;
+      case 'playLivePhoto':
+        if (isVideo) return !comparing && !picking;
+        return edit === null && !comparing && !picking && !slideshow.playing && Boolean(image?.info.motion);
+      case 'exportLiveVideo':
+        return edit === null && !isVideo && Boolean(image?.info.motion);
+      case 'videoPrevFrame':
+      case 'videoNextFrame':
+      case 'videoSlower':
+      case 'videoFaster':
+      case 'videoMute':
+      case 'videoLoop':
+      case 'exportVideoFrame':
+        return isVideo && image !== null;
       case 'compare':
         return (
-          edit === null && image !== null && !slideshow.playing && otherIndex(viewer.index, viewer.entries.length) >= 0
+          edit === null &&
+          !isVideo &&
+          image !== null &&
+          !slideshow.playing &&
+          otherIndex(
+            stillEntries.findIndex((entry) => entry.path === image.path),
+            stillEntries.length,
+          ) >= 0
         );
       case 'stitch':
       case 'makePdf':
-        return edit === null;
+        return edit === null && videoEdit === null;
       case 'batch':
-        return edit === null && viewer.entries.length > 0;
+        return edit === null && videoEdit === null && stillEntries.length > 0;
       case 'releasePins':
         return pins.clickThrough > 0;
       case 'closePins':
@@ -379,12 +414,16 @@
       case 'actualSize':
         return (comparing ? compareView : viewerView)?.actualSize();
       case 'rotateRight':
+        if (videoEdit) return videoEdit.turn(1);
         return viewerView?.turn(1);
       case 'rotateLeft':
+        if (videoEdit) return videoEdit.turn(-1);
         return viewerView?.turn(-1);
       case 'flipHorizontal':
+        if (videoEdit) return videoEdit.flip('horizontal');
         return viewerView?.flip('horizontal');
       case 'flipVertical':
+        if (videoEdit) return videoEdit.flip('vertical');
         return viewerView?.flip('vertical');
       case 'fullscreen':
         return void setFullscreen(!fullscreen);
@@ -418,10 +457,13 @@
       case 'checkUpdates':
         return void checkNow();
       case 'edit':
+        if (isVideo) return void (videoEdit ? finishVideoEditing() : startVideoEditing());
         return void (edit ? finishEditing() : startEditing());
       case 'undo':
+        if (videoEdit) return videoEdit.undo();
         return void changeEdit(api.editUndo);
       case 'redo':
+        if (videoEdit) return videoEdit.redo();
         return void changeEdit(api.editRedo);
       case 'crop':
       case 'annotate':
@@ -430,8 +472,36 @@
       case 'watermark':
         return void openTool(id);
       case 'export':
+        if (isVideo) {
+          videoExportMode = 'video';
+          videoExporting = true;
+          return;
+        }
         exporting = true;
         return;
+      case 'exportVideoFrame':
+        if (isVideo) {
+          videoExportMode = 'frame';
+          videoExporting = true;
+        }
+        return;
+      case 'playLivePhoto':
+        if (isVideo) return viewerView?.toggleVideoPlayback();
+        return viewerView?.toggleMotion();
+      case 'videoPrevFrame':
+        return viewerView?.stepVideoFrame(-1);
+      case 'videoNextFrame':
+        return viewerView?.stepVideoFrame(1);
+      case 'videoSlower':
+        return viewerView?.stepVideoSpeed(-1);
+      case 'videoFaster':
+        return viewerView?.stepVideoSpeed(1);
+      case 'videoMute':
+        return viewerView?.toggleVideoMute();
+      case 'videoLoop':
+        return viewerView?.toggleVideoLoop();
+      case 'exportLiveVideo':
+        return void exportLiveVideo();
       case 'save':
         return askToSave();
       case 'removeMetadata':
@@ -476,6 +546,24 @@
       case 'closePins':
         return void api.closePins();
     }
+  }
+
+  function startVideoEditing(): void {
+    const current = image;
+    if (!current?.info.video) return;
+    edit = null;
+    videoEditSource = current.id;
+    videoEdit = new VideoEditDocument({
+      duration: current.info.video.durationSecs,
+      keyframes: current.info.video.keyframes,
+      hasAudio: current.info.video.hasAudio,
+      editable: current.info.video.editable,
+    });
+  }
+
+  function finishVideoEditing(): void {
+    videoEdit = null;
+    videoEditSource = -1;
   }
 
   async function startEditing(): Promise<void> {
@@ -681,6 +769,7 @@
   // Another file opened from outside (a drop, "Open with") ends edit mode.
   $effect(() => {
     if (edit && viewer.current?.id !== editSource) finishEditing();
+    if (videoEdit && viewer.current?.id !== videoEditSource) finishVideoEditing();
   });
 
   // Another image in the viewer (a drop, "Open with", a screenshot) ends compare mode.
@@ -691,8 +780,10 @@
   /** Compares the image shown with its neighbor: the next one, or the previous one at the end. */
   async function startCompare(): Promise<void> {
     const base = image;
-    const entry = viewer.entries[otherIndex(viewer.index, viewer.entries.length)];
-    if (!base || !entry) return;
+    if (!base || isVideo) return;
+    const baseIdx = stillEntries.findIndex((entry) => entry.path === base.path);
+    const entry = stillEntries[otherIndex(baseIdx, stillEntries.length)];
+    if (!entry) return;
     try {
       const other = await api.openImage(entry.path);
       if (!comparing && viewer.current?.id === base.id && available('compare')) comparing = { base, other };
@@ -753,10 +844,19 @@
     'flipHorizontal',
     'flipVertical',
     'compare',
+    'playLivePhoto',
+    'videoPrevFrame',
+    'videoNextFrame',
+    'videoSlower',
+    'videoFaster',
+    'videoMute',
+    'videoLoop',
     'edit',
     'adjust',
     'watermark',
     'export',
+    'exportVideoFrame',
+    'exportLiveVideo',
     'save',
     'removeMetadata',
     'scanQr',
@@ -786,11 +886,25 @@
   ];
   /** Shown in the ⋯ menu only while there are pins to act on. */
   const WHILE_PINNED: readonly ActionId[] = ['releasePins', 'closePins'];
+  /** Shown in the ⋯ menu only for Live Photo / Motion Photo files. */
+  const WHILE_MOTION: readonly ActionId[] = ['playLivePhoto', 'exportLiveVideo'];
+  /** Shown in the ⋯ menu only when viewing a standalone video. */
+  const WHILE_VIDEO: readonly ActionId[] = [
+    'videoPrevFrame',
+    'videoNextFrame',
+    'videoSlower',
+    'videoFaster',
+    'videoMute',
+    'videoLoop',
+    'exportVideoFrame',
+  ];
   const menuItems = $derived.by(() => {
     const inBar = new Set<string>([...bar.leading, ...bar.trailing].filter((id) => !barHidden.includes(id)));
     return actionItems.filter((item) => {
       const id = item.id as ActionId;
       if (WHILE_PINNED.includes(id) && item.disabled) return false;
+      if (WHILE_MOTION.includes(id) && (isVideo ? id !== 'playLivePhoto' : item.disabled)) return false;
+      if (WHILE_VIDEO.includes(id) && !isVideo) return false;
       return MENU.includes(id) || (BAR_TOOLS.includes(id) && !inBar.has(id));
     });
   });
@@ -1008,6 +1122,18 @@
   async function fileAction(kind: FileAction): Promise<void> {
     const target = edit?.image ?? image;
     if (!target) return;
+    if (kind === 'copyImage' && isVideo) {
+      try {
+        const bytes = await viewerView?.captureVideoFrame('png');
+        if (!bytes) throw new Error('frame capture failed');
+        await api.copyVideoFrame(bytes);
+        showToast(t('video.frameCaptured'));
+        copiedAction.show(kind);
+      } catch {
+        showToast(t('video.frameFailed'));
+      }
+      return;
+    }
     const { call, done, failed } = FILE_ACTIONS[kind];
     try {
       await call(target.id);
@@ -1025,8 +1151,40 @@
     confirmingTrash = true;
   }
 
+  /** Saves the paired Live Photo `.mov` or embedded Motion Photo `.mp4` clip. */
+  async function exportLiveVideo(): Promise<void> {
+    const target = image;
+    if (!target?.info.motion) return;
+    const ext = target.info.motion === 'livePhoto' ? 'mov' : 'mp4';
+    const name = fileName(target.path);
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const folder = defaultSaveDir(target.path.slice(0, Math.max(0, target.path.length - name.length)));
+    const sep = target.path.includes('\\') && !target.path.includes('/') ? '\\' : '/';
+    const baseDir = folder ? folder.replace(/[\\/]+$/, '') + sep : '';
+    const path = await api.dialogSaveFile({
+      defaultPath: `${baseDir}${stem}.${ext}`,
+      filters: [{ name: t('dialog.videoFiles'), extensions: [ext] }],
+    });
+    if (!path) return;
+    rememberSavePath(path);
+    try {
+      await api.exportMotionVideo(target.id, path);
+      showToast(t('toast.exported', { name: fileName(path) }));
+    } catch (error) {
+      showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'));
+    }
+  }
+
   /** Save replaces the file, so it asks first unless the user said not to. */
   function askToSave(): void {
+    if (videoEdit && viewer.current) {
+      if (!videoEdit.editable) return showToast(t('video.saveUnsupported'));
+      if (!askBeforeSave) return void saveVideoEdits();
+      dontAskAgain = false;
+      confirmingSave = true;
+      return;
+    }
     if (!edit || !viewer.current) return;
     if (!savingFormat(viewer.current.info.format) || viewer.current.info.animated) {
       return showToast(t('toast.saveUnsupported'));
@@ -1034,6 +1192,29 @@
     if (!askBeforeSave) return void saveEdits();
     dontAskAgain = false;
     confirmingSave = true;
+  }
+
+  /** Writes lossless container edits over the original video file and reloads it. */
+  async function saveVideoEdits(): Promise<void> {
+    const doc = videoEdit;
+    const file = viewer.current;
+    if (!doc || !file) return;
+    try {
+      await api.saveVideo(file.id, doc.toPlan());
+    } catch (error) {
+      const kind = errorKind(error);
+      const message: MessageKey =
+        kind === 'unsupportedFormat'
+          ? 'video.saveUnsupported'
+          : kind === 'denied'
+            ? 'toast.saveDenied'
+            : 'video.saveFailed';
+      showToast(t(message));
+      return;
+    }
+    finishVideoEditing();
+    showToast(t('video.saved', { name: file.name }));
+    await viewer.openFile(file.path);
   }
 
   /** Writes the edits into the file, then shows the file as it now is. */
@@ -1094,6 +1275,7 @@
       confirmingTrash ||
       captureDenied ||
       exporting ||
+      videoExporting ||
       upscaling ||
       stitching ||
       makingPdf ||
@@ -1182,6 +1364,23 @@
       event.preventDefault();
       finishEditing();
       return;
+    }
+    if (event.key === 'Escape' && videoEdit) {
+      event.preventDefault();
+      finishVideoEditing();
+      return;
+    }
+    if (isVideo && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        viewerView?.seekVideoBy(-5);
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        viewerView?.seekVideoBy(5);
+        return;
+      }
     }
     if (event.key === 'Escape' && fullscreen) {
       event.preventDefault();
@@ -1427,7 +1626,7 @@
                 : null) ??
               edit?.image ??
               null}
-            onturn={edit ? () => run('rotateRight') : undefined}
+            onturn={edit ? () => run('rotateRight') : videoEdit ? () => videoEdit?.turn(1) : undefined}
             turnable={!tool}
             text={tool ? null : (ocr?.result ?? null)}
             reading={!tool && ocr !== null && ocr.result === null}
@@ -1436,6 +1635,13 @@
             onpick={(target, pixel) => void pickAt(target, pixel)}
             keepView={tool?.kind === 'watermark' || tool?.kind === 'adjust'}
             watermark={tool?.kind === 'watermark' ? tool.watermark : null}
+            onmotionerror={() => showToast(t('motion.playbackFailed'))}
+            {videoEdit}
+            oncaptureframe={() => {
+              videoExportMode = 'frame';
+              videoExporting = true;
+            }}
+            onvideoerror={() => showToast(t('video.playbackFailed'))}
           />
           {#if tool?.kind === 'crop'}<CropStage tool={tool.crop} />{/if}
           {#if tool?.kind === 'annotate'}<AnnotateStage tool={tool.annotate} />{/if}
@@ -1476,6 +1682,18 @@
             onapply={() => void applyTool()}
             oncancel={() => void cancelTool()}
           />
+        {:else if videoEdit && !fullscreen}
+          <VideoEditPanel
+            doc={videoEdit}
+            shortcut={(id) => shortcutLabel(id, overrides)}
+            getCurrentTime={() => viewerView?.getVideoCurrentTime() ?? 0}
+            onexport={() => {
+              videoExportMode = 'video';
+              videoExporting = true;
+            }}
+            onsave={askToSave}
+            ondone={finishVideoEditing}
+          />
         {:else if showInspector}
           <Inspector {image} />
         {/if}
@@ -1491,8 +1709,8 @@
             // In compare mode a thumbnail becomes the image compared with.
             const entry = viewer.entries[index];
             if (comparing) {
-              if (entry) void compareView?.choose(entry.path);
-            } else if (!edit) void viewer.goTo(index);
+              if (entry && !entry.video) void compareView?.choose(entry.path);
+            } else if (!edit && !videoEdit) void viewer.goTo(index);
           }}
         />
       {/if}
@@ -1575,11 +1793,27 @@
       onfailed={(error) => showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'upscale.failed'))}
     />
   {/if}
+  {#if videoExporting && image && isVideo}
+    <VideoExportSheet
+      bind:open={videoExporting}
+      {image}
+      initialMode={videoExportMode}
+      editDoc={videoEdit}
+      getCurrentTime={() => viewerView?.getVideoCurrentTime() ?? 0}
+      oncaptureframe={(fmt, qual) => viewerView?.captureVideoFrame(fmt, qual) ?? Promise.resolve(null)}
+      onexported={(path) => {
+        showToast(t('toast.exported', { name: fileName(path) }));
+        void viewer.refreshFolder();
+      }}
+      onfailed={(error) =>
+        showToast(t(errorKind(error) === 'denied' ? 'toast.exportDenied' : 'toast.exportFailed'))}
+    />
+  {/if}
   {#if stitching}
     <StitchSheet
       bind:open={stitching}
-      entries={viewer.entries}
-      current={viewer.entries[viewer.index] ?? null}
+      entries={stillEntries}
+      current={stillEntries.find((entry) => entry.path === viewer.current?.path) ?? null}
       onexported={(path) => {
         showToast(t('toast.exported', { name: fileName(path) }));
         void viewer.refreshFolder();
@@ -1590,8 +1824,8 @@
   {#if makingPdf}
     <PdfSheet
       bind:open={makingPdf}
-      entries={viewer.entries}
-      current={viewer.entries[viewer.index] ?? null}
+      entries={stillEntries}
+      current={stillEntries.find((entry) => entry.path === viewer.current?.path) ?? null}
       onexported={(path) =>
         showToast(t('toast.exported', { name: fileName(path) }), {
           action: {
@@ -1603,7 +1837,7 @@
     />
   {/if}
   {#if batching}
-    <BatchSheet bind:open={batching} entries={viewer.entries} onwritten={() => void viewer.refreshFolder()} />
+    <BatchSheet bind:open={batching} entries={stillEntries} onwritten={() => void viewer.refreshFolder()} />
   {/if}
   {#if scrubbing && image}
     {@const file = image}
@@ -1679,7 +1913,7 @@
       cancelLabel={t('trash.cancel')}
       onconfirm={() => {
         if (dontAskAgain) askBeforeSave = false;
-        void saveEdits();
+        void (videoEdit ? saveVideoEdits() : saveEdits());
       }}
     >
       <Checkbox checked={dontAskAgain} onCheckedChange={(checked) => (dontAskAgain = checked)} label={t('save.dontAsk')} />

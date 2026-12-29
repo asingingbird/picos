@@ -204,7 +204,8 @@
 
   /** Picks the second image from any folder through the open dialog. */
   async function chooseFile(): Promise<void> {
-    const extensions = await api.supportedExtensions();
+    const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm']);
+    const extensions = (await api.supportedExtensions()).filter((ext) => !VIDEO_EXTS.has(ext));
     const [path] = await api.dialogOpenFiles({
       multiple: false,
       defaultPath: defaultOpenDir(),

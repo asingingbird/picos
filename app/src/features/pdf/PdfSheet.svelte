@@ -67,7 +67,8 @@
   }
 
   async function addImages(): Promise<void> {
-    const extensions = await api.supportedExtensions();
+    const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm']);
+    const extensions = (await api.supportedExtensions()).filter((ext) => !VIDEO_EXTS.has(ext));
     const list = await api.dialogOpenFiles({
       multiple: true,
       defaultPath: defaultOpenDir(),

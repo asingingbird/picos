@@ -28,6 +28,13 @@ export type ActionId =
   | 'flipHorizontal'
   | 'flipVertical'
   | 'compare'
+  | 'playLivePhoto'
+  | 'videoPrevFrame'
+  | 'videoNextFrame'
+  | 'videoSlower'
+  | 'videoFaster'
+  | 'videoMute'
+  | 'videoLoop'
   | 'fullscreen'
   | 'slideshow'
   | 'info'
@@ -51,6 +58,8 @@ export type ActionId =
   | 'adjust'
   | 'watermark'
   | 'export'
+  | 'exportLiveVideo'
+  | 'exportVideoFrame'
   | 'save'
   | 'removeMetadata'
   | 'screenshot'
@@ -107,6 +116,13 @@ export const ACTIONS: readonly ActionSpec[] = [
   { id: 'flipHorizontal', label: 'action.flipHorizontal', group: 'view', keys: ['H'] },
   { id: 'flipVertical', label: 'action.flipVertical', group: 'view', keys: ['V'] },
   { id: 'compare', label: 'action.compare', group: 'view', keys: [] },
+  { id: 'playLivePhoto', label: 'action.playLivePhoto', group: 'view', keys: ['Space'] },
+  { id: 'videoPrevFrame', label: 'action.videoPrevFrame', group: 'view', keys: [','] },
+  { id: 'videoNextFrame', label: 'action.videoNextFrame', group: 'view', keys: ['.'] },
+  { id: 'videoSlower', label: 'action.videoSlower', group: 'view', keys: ['['] },
+  { id: 'videoFaster', label: 'action.videoFaster', group: 'view', keys: [']'] },
+  { id: 'videoMute', label: 'action.videoMute', group: 'view', keys: ['M'] },
+  { id: 'videoLoop', label: 'action.videoLoop', group: 'view', keys: ['L'] },
   { id: 'edit', label: 'action.edit', group: 'edit', keys: ['E'] },
   { id: 'undo', label: 'action.undo', group: 'edit', keys: ['Mod+Z'] },
   { id: 'redo', label: 'action.redo', group: 'edit', keys: ['Mod+Shift+Z'] },
@@ -118,6 +134,8 @@ export const ACTIONS: readonly ActionSpec[] = [
   // W for watermark, as C crops and A annotates.
   { id: 'watermark', label: 'action.watermark', group: 'edit', keys: ['W'] },
   { id: 'export', label: 'action.export', group: 'file', keys: ['Mod+Shift+S'] },
+  { id: 'exportLiveVideo', label: 'action.exportLiveVideo', group: 'file', keys: [] },
+  { id: 'exportVideoFrame', label: 'action.exportVideoFrame', group: 'file', keys: [] },
   { id: 'save', label: 'action.save', group: 'file', keys: ['Mod+S'] },
   { id: 'removeMetadata', label: 'action.removeMetadata', group: 'file', keys: [] },
   { id: 'screenshot', label: 'action.screenshot', group: 'tools', keys: ['Mod+Shift+X'] },

@@ -1,18 +1,24 @@
 <script lang="ts">
-  import { TriangleExclamationPoint } from '@lucide/svelte';
+  import { CircleDot, TriangleExclamationPoint, Volume2, VolumeX } from '@lucide/svelte';
   import { openUrl } from '@tauri-apps/plugin-opener';
+  import { Tooltip } from 'bits-ui';
   import { untrack } from 'svelte';
 
   import Button from '../../lib/design/Button.svelte';
+  import TooltipContent from '../../lib/design/TooltipContent.svelte';
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
   import { api, type CodecHint, type OcrDocument, type OpenedImage } from '../../lib/ipc/api';
-  import { decodeImage, displayUrl, fullUrl, tileUrl } from '../../lib/ipc/protocol';
+  import { decodeImage, displayUrl, fullUrl, motionUrl, tileUrl, videoUrl } from '../../lib/ipc/protocol';
   import { reducedMotion } from '../../lib/motion';
+  import { settings } from '../../lib/settings.svelte';
+  import { shortcutLabel } from '../../lib/shortcuts';
   import PickLayer from '../color/PickLayer.svelte';
   import WatermarkLayer from '../edit/WatermarkLayer.svelte';
   import type { WatermarkTool } from '../edit/watermark-tool.svelte';
   import ScanSweep from '../ocr/ScanSweep.svelte';
   import TextLayer from '../ocr/TextLayer.svelte';
+  import { frameStepTime, stepSpeedRate, type VideoEditDocument } from '../video/video-edit.svelte';
+  import VideoControls from '../video/VideoControls.svelte';
   import EmptyState from './EmptyState.svelte';
   import Hud from './Hud.svelte';
   import { glide, isMoving, recentSamples, releaseVelocity, type Sample } from './inertia';
@@ -94,6 +100,14 @@
     keepView?: boolean;
     /** The watermark tool's mark, or its tiles, which a drag on the image moves (DESIGN.md §6.10). */
     watermark?: WatermarkTool | null;
+    /** Called when a Live Photo or Motion Photo video fails to play. */
+    onmotionerror?: () => void;
+    /** Active lossless video edit session (`VideoEditPanel`), when open. */
+    videoEdit?: VideoEditDocument | null;
+    /** Called when the user clicks "Save Current Frame" in the video controls. */
+    oncaptureframe?: () => void;
+    /** Called when a standalone video fails to load or play. */
+    onvideoerror?: () => void;
   }
 
   let {
@@ -113,6 +127,10 @@
     onpick,
     keepView = false,
     watermark = null,
+    onmotionerror,
+    videoEdit = null,
+    oncaptureframe,
+    onvideoerror,
   }: Props = $props();
 
   /** The image to show. */
@@ -168,11 +186,41 @@
   let pickedImage: number | null = null;
   let pickLayer = $state<ReturnType<typeof PickLayer>>();
   let hudTimer: ReturnType<typeof setTimeout> | undefined;
+  let motionPlaying = $state(false);
+  let motionMuted = $state(false);
+  let videoEl = $state<HTMLVideoElement | null>(null);
+
+  // Standalone video playback state.
+  let standaloneVideoEl = $state<HTMLVideoElement | null>(null);
+  let videoPlaying = $state(false);
+  let videoTime = $state(0);
+  let videoDuration = $state(0);
+  let videoBuffered = $state(0);
+  let videoRate = $state(1);
+  let videoLoop = $state(false);
+  let videoMuted = $state(false);
+  let videoVolume = $state(1);
+  let videoDims = $state<Size | null>(null);
+  let videoRaf = 0;
+
+  const isVideo = $derived(Boolean(shown?.image.info.video));
+  const videoInfo = $derived(shown?.image.info.video ?? null);
+
+  const motionKind = $derived(
+    shown && !isVideo && edited === null && !picking && !watermark && !text
+      ? (shown.image.info.motion ?? null)
+      : null,
+  );
+  const motionShortcut = $derived(shortcutLabel('playLivePhoto', settings.value.shortcuts));
 
   const ready = $derived(viewport.width > 0 && viewport.height > 0);
-  /** The image's own size, which the `<img>` element and the tiles use. */
+  /** The image's or video's own size, which the media element and the tiles use. */
   const imageSize = $derived<Size | null>(
-    shown ? { width: shown.image.info.width, height: shown.image.info.height } : null,
+    shown
+      ? isVideo && videoDims
+        ? videoDims
+        : { width: shown.image.info.width, height: shown.image.info.height }
+      : null,
   );
   /** The size on screen, after turning; all zoom and pan math uses this. */
   const size = $derived<Size | null>(imageSize && orientedSize(imageSize, orientation));
@@ -192,7 +240,10 @@
   const zoom = $derived(view.scale * dpr);
   /** Zoomed past the pixels the `<img>` element holds. */
   const zoomedPast = $derived(
-    shown !== null && !shown.full && pastRendition(zoom, shown.image.info.width, shown.pixels),
+    shown !== null &&
+      !isVideo &&
+      !shown.full &&
+      pastRendition(zoom, shown.image.info.width, shown.pixels),
   );
   /**
    * Formats decoded in Rust get full-resolution tiles over the rendition
@@ -265,7 +316,56 @@
   $effect(() => () => {
     clearTimeout(hudTimer);
     stopGlide();
+    cancelAnimationFrame(videoRaf);
     releaseTiles();
+  });
+
+  // Keep standalone video orientation synced with the active lossless edit session.
+  $effect(() => {
+    if (!isVideo || !videoEdit) return;
+    const next = videoEdit.orientation;
+    untrack(() => {
+      if (next.turns !== orientation.turns || next.mirrored !== orientation.mirrored) {
+        reorient({ turns: next.turns, mirrored: next.mirrored });
+      }
+    });
+  });
+
+  // Reflect audio stripping immediately during edit preview.
+  $effect(() => {
+    if (!standaloneVideoEl || !isVideo) return;
+    standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+  });
+
+  // Smooth playhead updates and edit-trim loop clamping while playing.
+  $effect(() => {
+    if (!videoPlaying || !standaloneVideoEl) {
+      cancelAnimationFrame(videoRaf);
+      videoRaf = 0;
+      return;
+    }
+    const tick = () => {
+      const el = standaloneVideoEl;
+      if (!el || !videoPlaying) return;
+      videoTime = el.currentTime;
+      if (videoEdit && el.currentTime >= videoEdit.trimEnd - 0.005) {
+        if (videoLoop) {
+          el.currentTime = videoEdit.trimStart;
+          videoTime = videoEdit.trimStart;
+        } else {
+          el.pause();
+          el.currentTime = videoEdit.trimEnd;
+          videoTime = videoEdit.trimEnd;
+          return;
+        }
+      }
+      videoRaf = requestAnimationFrame(tick);
+    };
+    videoRaf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(videoRaf);
+      videoRaf = 0;
+    };
   });
 
   // A newly selected image, or a new edit of it: decode its display
@@ -301,10 +401,10 @@
   });
 
   $effect(() => {
-    if (zoomedPast && shown?.image.webviewNative) untrack(loadFull);
+    if (zoomedPast && !isVideo && shown?.image.webviewNative) untrack(loadFull);
   });
 
-  // Decode the neighbors' display renditions ahead of time when browsing; skip live edit preview ticks.
+  // Decode the neighbors' display renditions ahead of time when browsing; skip live edit preview ticks and videos.
   $effect(() => {
     const id = viewer.current?.id;
     if (id === undefined || edited !== null) return;
@@ -312,9 +412,13 @@
       const width = viewport.width * dpr;
       const height = viewport.height * dpr;
       for (const offset of PREFETCH_OFFSETS) {
+        const entry = viewer.entries[viewer.index + offset];
+        if (!entry || entry.video) continue;
         viewer
           .neighbor(offset)
-          ?.then((next) => decodeImage(displayUrl(next.id, width, height)))
+          ?.then((next) => {
+            if (!next.info.video) return decodeImage(displayUrl(next.id, width, height));
+          })
           .catch(() => {});
       }
     });
@@ -324,6 +428,30 @@
     const token = ++loadToken;
     if (tiledImage !== image.id) releaseTiles();
     loadedTiles = new Set();
+
+    if (image.info.video) {
+      failed = false;
+      stopGlide();
+      videoPlaying = false;
+      videoTime = 0;
+      videoDuration = image.info.video.durationSecs;
+      videoBuffered = 0;
+      videoDims =
+        image.info.width > 0 && image.info.height > 0
+          ? { width: image.info.width, height: image.info.height }
+          : null;
+      const next = videoDims ?? { width: 1, height: 1 };
+      mode = mode === 'fill' ? 'fill' : 'fit';
+      orientation = UPRIGHT;
+      view = videoDims ? modeView(mode, next, viewport, dpr) : { scale: 1, x: 0, y: 0 };
+      shown = { image, url: videoUrl(image.id), pixels: next.width, full: true };
+      fullRequestedFor = null;
+      ondisplay?.({ image, variant: 'display' });
+      return;
+    }
+
+    videoDims = null;
+    videoPlaying = false;
     const url = displayUrl(image.id, viewport.width * dpr, viewport.height * dpr);
     try {
       const bitmap = await displays.request(url);
@@ -400,6 +528,71 @@
       pickedImage = id;
     });
   });
+
+  // Stop Live/Motion Photo playback when switching images or entering tools/overlays.
+  $effect(() => {
+    const active = motionKind !== null;
+    const _id = shown?.image.id;
+    void _id;
+    if (!active) untrack(stopMotion);
+    else untrack(stopMotion);
+  });
+
+  function stopMotion(): void {
+    motionPlaying = false;
+    if (videoEl) {
+      videoEl.pause();
+      try {
+        videoEl.currentTime = 0;
+      } catch {
+        // Metadata may not be loaded yet.
+      }
+    }
+  }
+
+  function toggleMute(event: MouseEvent): void {
+    event.stopPropagation();
+    motionMuted = !motionMuted;
+    if (videoEl) videoEl.muted = motionMuted;
+  }
+
+  /** Starts or stops Live Photo / Motion Photo video playback. */
+  export function toggleMotion(): void {
+    if (!motionKind || !videoEl) return;
+    if (motionPlaying) {
+      stopMotion();
+      return;
+    }
+    const video = videoEl;
+    motionPlaying = true;
+    try {
+      video.currentTime = 0;
+    } catch {
+      // Metadata may still be loading.
+    }
+    video.muted = motionMuted;
+    const play = video.play();
+    if (!play) return;
+    play.catch((error: unknown) => {
+      if (!motionPlaying || video !== videoEl) return;
+      const name = error instanceof DOMException ? error.name : '';
+      if (name === 'AbortError') return;
+      if (name === 'NotAllowedError' && !motionMuted) {
+        motionMuted = true;
+        video.muted = true;
+        video.play().catch((retryError: unknown) => {
+          if (!motionPlaying || video !== videoEl) return;
+          const retryName = retryError instanceof DOMException ? retryError.name : '';
+          if (retryName === 'AbortError') return;
+          stopMotion();
+          onmotionerror?.();
+        });
+        return;
+      }
+      stopMotion();
+      onmotionerror?.();
+    });
+  }
 
   /** Zooms around `anchor`, the viewport center by default. */
   function zoomTo(
@@ -640,6 +833,144 @@
   export function pickKey(event: KeyboardEvent): boolean {
     return pickLayer?.key(event) ?? false;
   }
+
+  function onVideoMetadata(): void {
+    const el = standaloneVideoEl;
+    if (!el || !shown?.image.info.video) return;
+    if (Number.isFinite(el.duration) && el.duration > 0) videoDuration = el.duration;
+    el.playbackRate = videoRate;
+    el.loop = videoLoop && !videoEdit;
+    el.volume = videoVolume;
+    el.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+    if (!videoDims && el.videoWidth > 0 && el.videoHeight > 0) {
+      const next = { width: el.videoWidth, height: el.videoHeight };
+      videoDims = next;
+      mode = 'fit';
+      view = modeView('fit', orientedSize(next, orientation), viewport, dpr);
+    }
+  }
+
+  function onVideoProgress(): void {
+    const el = standaloneVideoEl;
+    if (!el || el.buffered.length === 0) return;
+    videoBuffered = el.buffered.end(el.buffered.length - 1);
+  }
+
+  export function toggleVideoPlayback(): void {
+    const el = standaloneVideoEl;
+    if (!el || !isVideo) return;
+    if (el.paused) {
+      if (videoEdit && (el.currentTime < videoEdit.trimStart || el.currentTime >= videoEdit.trimEnd - 0.01)) {
+        el.currentTime = videoEdit.trimStart;
+      } else if (el.ended) {
+        el.currentTime = 0;
+      }
+      el.playbackRate = videoRate;
+      el.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+      el.play().catch((error: unknown) => {
+        const name = error instanceof DOMException ? error.name : '';
+        if (name === 'AbortError') return;
+        if (name === 'NotAllowedError' && !videoMuted) {
+          videoMuted = true;
+          el.muted = true;
+          el.play().catch(() => onvideoerror?.());
+          return;
+        }
+        onvideoerror?.();
+      });
+    } else {
+      el.pause();
+    }
+  }
+
+  export function seekVideoTo(time: number): void {
+    const el = standaloneVideoEl;
+    if (!el || !isVideo) return;
+    const maxTime = videoDuration > 0 ? videoDuration : el.duration || 0;
+    const clamped = Math.max(0, Math.min(maxTime, time));
+    el.currentTime = clamped;
+    videoTime = clamped;
+    revealHud();
+  }
+
+  export function seekVideoBy(deltaSecs: number): void {
+    seekVideoTo((standaloneVideoEl?.currentTime ?? videoTime) + deltaSecs);
+  }
+
+  export function stepVideoFrame(delta: -1 | 1): void {
+    const el = standaloneVideoEl;
+    if (!el || !isVideo) return;
+    el.pause();
+    const fps = videoInfo?.fps || 30;
+    const next = frameStepTime(el.currentTime, videoDuration || el.duration || 0, fps, delta);
+    el.currentTime = next;
+    videoTime = next;
+    revealHud();
+  }
+
+  export function setVideoRate(rate: number): void {
+    videoRate = rate;
+    if (standaloneVideoEl) standaloneVideoEl.playbackRate = rate;
+    revealHud();
+  }
+
+  export function stepVideoSpeed(delta: -1 | 1): void {
+    setVideoRate(stepSpeedRate(videoRate, delta));
+  }
+
+  export function toggleVideoMute(): void {
+    videoMuted = !videoMuted;
+    if (standaloneVideoEl) {
+      standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+    }
+    revealHud();
+  }
+
+  export function setVideoVolume(vol: number): void {
+    const clamped = Math.max(0, Math.min(1, vol));
+    videoVolume = clamped;
+    if (clamped > 0 && videoMuted) videoMuted = false;
+    if (standaloneVideoEl) {
+      standaloneVideoEl.volume = clamped;
+      standaloneVideoEl.muted = videoMuted || Boolean(videoEdit?.muteAudio);
+    }
+    revealHud();
+  }
+
+  export function toggleVideoLoop(): void {
+    videoLoop = !videoLoop;
+    if (standaloneVideoEl) standaloneVideoEl.loop = videoLoop && !videoEdit;
+    revealHud();
+  }
+
+  export function getVideoCurrentTime(): number {
+    return standaloneVideoEl?.currentTime ?? videoTime;
+  }
+
+  export async function captureVideoFrame(
+    format: 'png' | 'jpeg' = 'png',
+    quality = 92,
+  ): Promise<Uint8Array | null> {
+    const el = standaloneVideoEl;
+    if (!el || !isVideo || el.videoWidth === 0 || el.videoHeight === 0) return null;
+    const w = el.videoWidth;
+    const h = el.videoHeight;
+    const outSize = orientedSize({ width: w, height: h }, orientation);
+    const canvasEl = document.createElement('canvas');
+    canvasEl.width = outSize.width;
+    canvasEl.height = outSize.height;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return null;
+    const mat = orientationMatrix(orientation, { width: w, height: h });
+    ctx.setTransform(mat.a, mat.b, mat.c, mat.d, mat.e, mat.f);
+    ctx.drawImage(el, 0, 0, w, h);
+    const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvasEl.toBlob(resolve, mime, format === 'jpeg' ? quality / 100 : undefined),
+    );
+    if (!blob) return null;
+    return new Uint8Array(await blob.arrayBuffer());
+  }
 </script>
 
 <div class="viewer">
@@ -666,16 +997,70 @@
         {/if}
       </div>
     {:else if shown}
-      <img
-        class="image"
-        src={shown.url}
-        alt={shown.image.name}
-        draggable="false"
-        class:pixelated={zoom >= 4}
-        style:width="{shown.image.info.width}px"
-        style:height="{shown.image.info.height}px"
-        style:transform={transform}
-      />
+      {#if isVideo && imageSize}
+        {#key shown.image.id}
+          <video
+            bind:this={standaloneVideoEl}
+            class="image"
+            class:pixelated={zoom >= 4}
+            src={shown.url}
+            crossorigin="anonymous"
+            playsinline
+            preload="auto"
+            loop={videoLoop && !videoEdit}
+            muted={videoMuted || Boolean(videoEdit?.muteAudio)}
+            style:width="{imageSize.width}px"
+            style:height="{imageSize.height}px"
+            style:transform={transform}
+            onloadedmetadata={onVideoMetadata}
+            onprogress={onVideoProgress}
+            onplay={() => (videoPlaying = true)}
+            onpause={() => (videoPlaying = false)}
+            onended={() => {
+              videoPlaying = false;
+              videoTime = standaloneVideoEl?.currentTime ?? videoDuration;
+            }}
+            ontimeupdate={() => {
+              if (!videoPlaying && standaloneVideoEl) videoTime = standaloneVideoEl.currentTime;
+            }}
+            onerror={() => onvideoerror?.()}
+          ></video>
+        {/key}
+      {:else}
+        <img
+          class="image"
+          src={shown.url}
+          alt={shown.image.name}
+          draggable="false"
+          class:pixelated={zoom >= 4}
+          style:width="{shown.image.info.width}px"
+          style:height="{shown.image.info.height}px"
+          style:transform={transform}
+        />
+      {/if}
+      {#if motionKind}
+        {#key shown.image.id}
+          <video
+            bind:this={videoEl}
+            class="motion-video"
+            class:playing={motionPlaying}
+            src={motionUrl(shown.image.id)}
+            playsinline
+            preload="metadata"
+            muted={motionMuted}
+            style:width="{shown.image.info.width}px"
+            style:height="{shown.image.info.height}px"
+            style:transform={transform}
+            onended={stopMotion}
+            onerror={() => {
+              if (motionPlaying) {
+                stopMotion();
+                onmotionerror?.();
+              }
+            }}
+          ></video>
+        {/key}
+      {/if}
       {#if tiles.length > 0}
         <div
           class="tiles"
@@ -726,25 +1111,118 @@
     {/if}
   </div>
 
+  {#if shown && motionKind && !viewer.error && !failed && !dropping}
+    <div
+      class="motion-pill"
+      class:playing={motionPlaying}
+      class:faded={immersive && !hudRecent && !hudHovered && !motionPlaying}
+      role="group"
+      aria-label={t(motionKind === 'livePhoto' ? 'motion.live' : 'motion.motion')}
+      onpointerdown={(event) => event.stopPropagation()}
+      onpointerenter={() => (hudHovered = true)}
+      onpointerleave={() => (hudHovered = false)}
+    >
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <button
+              {...props}
+              type="button"
+              class="motion-toggle"
+              aria-pressed={motionPlaying}
+              onclick={() => toggleMotion()}
+            >
+              <CircleDot size={14} strokeWidth={1.75} />
+              <span>{t(motionKind === 'livePhoto' ? 'motion.live' : 'motion.motion')}</span>
+            </button>
+          {/snippet}
+        </Tooltip.Trigger>
+        <TooltipContent
+          text={t(motionPlaying ? 'motion.stopTooltip' : 'motion.playTooltip')}
+          shortcut={motionShortcut}
+          side="bottom"
+        />
+      </Tooltip.Root>
+      <span class="motion-divider"></span>
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <button
+              {...props}
+              type="button"
+              class="motion-mute"
+              aria-label={t(motionMuted ? 'motion.unmute' : 'motion.mute')}
+              aria-pressed={motionMuted}
+              onclick={toggleMute}
+            >
+              {#if motionMuted}
+                <VolumeX size={13} strokeWidth={1.75} />
+              {:else}
+                <Volume2 size={13} strokeWidth={1.75} />
+              {/if}
+            </button>
+          {/snippet}
+        </Tooltip.Trigger>
+        <TooltipContent text={t(motionMuted ? 'motion.unmute' : 'motion.mute')} side="bottom" />
+      </Tooltip.Root>
+    </div>
+  {/if}
+
   {#if shown && !viewer.error && !failed}
-    <Hud
-      visible={hudRecent || hudHovered}
-      zoomPercent={zoomPercent(view.scale, dpr)}
-      canPrevious={edited === null && viewer.hasPrevious}
-      canNext={edited === null && viewer.hasNext}
-      onprevious={() => viewer.go(-1)}
-      onnext={() => viewer.go(1)}
-      onzoomin={zoomIn}
-      onzoomout={zoomOut}
-      fitted={mode === 'fit'}
-      ontogglefit={toggleFit}
-      ontogglezoom={toggleZoom}
-      onzoompercent={(percent) => zoomTo(percent / 100 / dpr)}
-      onturn={onturn ?? (() => turn(1))}
-      canTurn={turnable}
-      onhoverchange={(hovering) => (hudHovered = hovering)}
-      onrecenter={revealHud}
-    />
+    {#if isVideo && videoInfo}
+      <VideoControls
+        visible={hudRecent || hudHovered}
+        playing={videoPlaying}
+        currentTime={videoTime}
+        duration={videoDuration}
+        bufferedEnd={videoBuffered}
+        playbackRate={videoRate}
+        loop={videoLoop}
+        muted={videoMuted || Boolean(videoEdit?.muteAudio)}
+        volume={videoVolume}
+        hasAudio={videoInfo.hasAudio}
+        keyframes={videoInfo.keyframes}
+        trim={videoEdit}
+        zoomPercent={zoomPercent(view.scale, dpr)}
+        fitted={mode === 'fit'}
+        canPrevious={!videoEdit && viewer.hasPrevious}
+        canNext={!videoEdit && viewer.hasNext}
+        onprevious={() => viewer.go(-1)}
+        onnext={() => viewer.go(1)}
+        ontoggleplay={toggleVideoPlayback}
+        onprevframe={() => stepVideoFrame(-1)}
+        onnextframe={() => stepVideoFrame(1)}
+        onseek={seekVideoTo}
+        onratechange={setVideoRate}
+        ontoggleloop={toggleVideoLoop}
+        ontogglemute={toggleVideoMute}
+        onvolumechange={setVideoVolume}
+        oncaptureframe={() => oncaptureframe?.()}
+        ontogglefit={toggleFit}
+        ontogglezoom={toggleZoom}
+        onturn={onturn ?? (() => turn(1))}
+        onhoverchange={(hovering) => (hudHovered = hovering)}
+      />
+    {:else}
+      <Hud
+        visible={hudRecent || hudHovered}
+        zoomPercent={zoomPercent(view.scale, dpr)}
+        canPrevious={edited === null && viewer.hasPrevious}
+        canNext={edited === null && viewer.hasNext}
+        onprevious={() => viewer.go(-1)}
+        onnext={() => viewer.go(1)}
+        onzoomin={zoomIn}
+        onzoomout={zoomOut}
+        fitted={mode === 'fit'}
+        ontogglefit={toggleFit}
+        ontogglezoom={toggleZoom}
+        onzoompercent={(percent) => zoomTo(percent / 100 / dpr)}
+        onturn={onturn ?? (() => turn(1))}
+        canTurn={turnable}
+        onhoverchange={(hovering) => (hudHovered = hovering)}
+        onrecenter={revealHud}
+      />
+    {/if}
   {/if}
 </div>
 
@@ -777,6 +1255,7 @@
   }
 
   .image,
+  .motion-video,
   .tiles {
     position: absolute;
     top: 0;
@@ -785,6 +1264,91 @@
     transform-origin: 0 0;
     will-change: transform;
     pointer-events: none;
+  }
+
+  .motion-video {
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease);
+  }
+
+  .motion-video.playing {
+    opacity: 1;
+  }
+
+  .motion-pill {
+    position: absolute;
+    top: var(--space-4);
+    left: var(--space-4);
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-floating);
+    color: var(--text);
+    overflow: hidden;
+    transition:
+      opacity var(--duration-medium) var(--ease),
+      border-color var(--duration-fast) var(--ease),
+      background-color var(--duration-fast) var(--ease);
+  }
+
+  .motion-pill.playing {
+    border-color: var(--accent-text);
+  }
+
+  .motion-pill.faded {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .motion-toggle,
+  .motion-mute {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(5px * var(--ui-scale));
+    height: calc(28px * var(--ui-scale));
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    cursor: default;
+    transition:
+      background-color var(--duration-fast) var(--ease),
+      color var(--duration-fast) var(--ease);
+  }
+
+  .motion-toggle {
+    padding: 0 calc(8px * var(--ui-scale)) 0 calc(10px * var(--ui-scale));
+  }
+
+  .motion-pill.playing .motion-toggle {
+    color: var(--accent-text);
+  }
+
+  .motion-mute {
+    padding: 0 calc(9px * var(--ui-scale)) 0 calc(7px * var(--ui-scale));
+    color: var(--text-secondary);
+  }
+
+  .motion-toggle:hover,
+  .motion-mute:hover {
+    background: var(--fill-hover);
+  }
+
+  .motion-toggle:active,
+  .motion-mute:active {
+    background: var(--fill-pressed);
+  }
+
+  .motion-divider {
+    width: 1px;
+    height: calc(14px * var(--ui-scale));
+    background: var(--border);
   }
 
   .tiles img {

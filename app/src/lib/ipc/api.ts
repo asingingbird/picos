@@ -8,7 +8,56 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 /** Camera RAW formats, which picos shows through the preview the camera embeds. */
 export type RawFormat = 'dng' | 'cr2' | 'cr3' | 'nef' | 'arw' | 'orf' | 'rw2' | 'pef' | 'srw' | 'raf';
 
-export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'ico' | 'tiff' | 'avif' | 'jxl' | 'heif' | RawFormat;
+/** Video container formats played natively by the webview. */
+export type VideoFormat = 'mp4' | 'mov' | 'webm';
+
+export type ImageFormat =
+  | 'jpeg'
+  | 'png'
+  | 'gif'
+  | 'webp'
+  | 'bmp'
+  | 'ico'
+  | 'tiff'
+  | 'avif'
+  | 'jxl'
+  | 'heif'
+  | RawFormat
+  | VideoFormat;
+
+/** Kind of motion video attached to a still photo (`picos_core::MotionKind`). */
+export type MotionKind = 'livePhoto' | 'motionPhoto';
+
+/** Container metadata for standalone video files (`picos_core::VideoInfo`). */
+export interface VideoInfo {
+  durationSecs: number;
+  fps: number;
+  frameCount: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  hasAudio: boolean;
+  editable: boolean;
+  keyframes: number[];
+}
+
+/** Lossless container-only edit plan for MP4/MOV (`picos_core::VideoEditPlan`). */
+export interface VideoEditPlan {
+  trimStartSecs?: number;
+  trimEndSecs?: number;
+  rotateQuarters: number;
+  mirrorHorizontal: boolean;
+  muteAudio: boolean;
+}
+
+/** Outcome of writing an edited video container (`picos_core::VideoEditResult`). */
+export interface VideoEditResult {
+  durationSecs: number;
+  actualStartSecs: number;
+  actualEndSecs: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+}
 
 export interface ImageInfo {
   format: ImageFormat;
@@ -22,6 +71,10 @@ export interface ImageInfo {
   animated: boolean;
   /** The file embeds an ICC profile for its RGB pixels; renditions keep it. */
   iccProfile: boolean;
+  /** Apple Live Photo (companion `.mov`) or Android Motion Photo (embedded MP4). */
+  motion?: MotionKind;
+  /** Container metadata when `format` is a standalone video. */
+  video?: VideoInfo;
 }
 
 export interface OpenedImage {
@@ -41,6 +94,8 @@ export interface FolderEntry {
   name: string;
   /** Opaque ID of the entry's thumbnail for `thumbUrl`. */
   thumb: number;
+  /** Whether this entry is a standalone video file. */
+  video?: boolean;
 }
 
 export interface FolderListing {
@@ -395,6 +450,9 @@ export const api = {
   clearRecent: () => invoke<void>('clear_recent'),
   /** Puts the decoded image on the clipboard; Rust reads the file itself. */
   copyImage: (id: number) => invoke<void>('copy_image', { id }),
+  /** Puts a captured PNG video frame on the clipboard. */
+  copyVideoFrame: (bytes: Uint8Array) =>
+    invoke<void>('copy_video_frame', { bytes: Array.from(bytes) }),
   copyPath: (id: number) => invoke<void>('copy_path', { id }),
   revealInFolder: (id: number) => invoke<void>('reveal_in_folder', { id }),
   /** Moves the file to the OS trash (Recycle Bin on Windows). */
@@ -471,6 +529,17 @@ export const api = {
     invoke<void>('export_image', { id, path, options }),
   /** Writes the edited version `id` over its file, in the file's format; `unsupportedFormat` when picos does not write it. */
   saveImage: (id: number) => invoke<void>('save_image', { id }),
+  /** Streams a Live Photo or Motion Photo's video clip to `path`. */
+  exportMotionVideo: (id: number, path: string) => invoke<void>('export_motion_video', { id, path }),
+  /** Applies lossless container edits to video `id` and writes a copy to `path`. */
+  exportVideo: (id: number, path: string, plan: VideoEditPlan) =>
+    invoke<VideoEditResult>('export_video', { id, path, plan }),
+  /** Applies lossless container edits to video `id` and replaces the original file. */
+  saveVideo: (id: number, plan: VideoEditPlan) =>
+    invoke<VideoEditResult>('save_video', { id, plan }),
+  /** Writes a captured PNG or JPEG video frame to `path`. */
+  saveVideoFrame: (path: string, bytes: Uint8Array) =>
+    invoke<void>('save_video_frame', { path, bytes: Array.from(bytes) }),
   /**
    * Captures every monitor, picos included, and covers each with an overlay window (DESIGN.md §6.5), to save a
    * screenshot, scan for codes, or pick a color.

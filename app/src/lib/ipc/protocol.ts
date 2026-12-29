@@ -39,6 +39,16 @@ export function fullUrl(id: number, encoding?: Encoding): string {
   return `${base}img/${id}/full${encoding ? `?enc=${encoding}` : ''}`;
 }
 
+/** The paired Live Photo `.mov` or embedded Motion Photo MP4 stream (supports HTTP Range). */
+export function motionUrl(id: number): string {
+  return `${base}img/${id}/motion`;
+}
+
+/** A standalone video stream (MP4, MOV, or WebM) supporting HTTP Range requests. */
+export function videoUrl(id: number): string {
+  return `${base}img/${id}/video`;
+}
+
 /** Column `x`, row `y` of `level`, where level 0 is full resolution and each level halves it. */
 export function tileUrl(id: number, level: number, x: number, y: number, encoding?: Encoding): string {
   return `${base}img/${id}/tile?l=${level}&x=${x}&y=${y}${encoding ? `&enc=${encoding}` : ''}`;

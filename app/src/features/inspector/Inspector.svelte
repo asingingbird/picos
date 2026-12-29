@@ -1,6 +1,7 @@
 <script lang="ts">
   import { i18n, t } from '../../lib/i18n/index.svelte';
   import { api, type ImageMetadata, type OpenedImage } from '../../lib/ipc/api';
+  import { formatTimecode } from '../video/video-edit.svelte';
   import { inspectorSections } from './format';
 
   let { image }: { image: OpenedImage | null } = $props();
@@ -68,6 +69,16 @@
       <div class="summary-name" title={described.image.name}>{described.image.name}</div>
       <div class="badges">
         <span class="picos-pill-badge accent">{described.image.info.format.toUpperCase()}</span>
+        {#if described.image.info.motion}
+          <span class="picos-pill-badge accent">
+            {t(described.image.info.motion === 'livePhoto' ? 'motion.live' : 'motion.motion')}
+          </span>
+        {/if}
+        {#if described.image.info.video}
+          <span class="picos-pill-badge accent tabular">
+            {formatTimecode(described.image.info.video.durationSecs)}
+          </span>
+        {/if}
         <span class="picos-pill-badge tabular">{described.image.info.width} × {described.image.info.height}</span>
       </div>
     </div>
